@@ -3116,11 +3116,35 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
       }
       // Chinese text of the module is at least 11 px.
       if (locale.startsWith('zh')) {
-        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h, [data-zone=left] .sec-sum, [data-zone=left] .hint, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .kv, .channel-zone .kv > .slot.route')]
+        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h, [data-zone=left] .sec-sum, [data-zone=left] .hint, [data-zone=left] .i-name small, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .kv, .channel-zone .kv > .slot.route, .channel-zone .panrow, .channel-zone .panrow > .lab, .channel-zone .readout, .channel-zone .readout > *, .channel-zone .nametag')]
           .filter((el) => el.getClientRects().length > 0 && parseFloat(getComputedStyle(el).fontSize) < 11)
-          .map((el) => `${el.className} ${getComputedStyle(el).fontSize}`));
+          .map((el) => `${el.tagName.toLowerCase()}.${el.className} ${getComputedStyle(el).fontSize}`));
         for (const entry of small) failures.push(`${locale} ${size.width}x${size.height}: under 11 px: ${entry}`);
       }
+      // Small text that carries meaning has 4.5:1 (11.2): the zone's pan label,
+      // peak value and scale labels (channel-a's --tx-label), the Inspector's
+      // shut heads and its mono/stereo tag (inspector-a's --tx-2).
+      for (const selector of ['.channel-zone .panrow > .lab', '.channel-zone .readout .pk', '.channel-zone .scale > span', '[data-zone=left] .sec.shut > .sec-h', '[data-zone=left] .i-name small']) {
+        const all = await page.locator(selector).all();
+        if (all.length === 0) failures.push(`${locale} ${size.width}x${size.height}: nothing to measure at ${selector}`);
+        for (const one of all) {
+          if (!(await one.isVisible())) continue;
+          const ratio = await contrastOf(one);
+          if (ratio < 4.5) failures.push(`${locale} ${size.width}x${size.height}: ${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+        }
+      }
+      // The scale's labels are the strip's: --fs-micro (10 px) in --font-num.
+      const scale = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.channel-zone .scale')].map((el) => parseFloat(getComputedStyle(el).fontSize)));
+      if (scale.length === 0 || scale.some((px) => px < 10)) failures.push(`${locale} ${size.width}x${size.height}: the zone's scale labels are ${scale.join(', ')} px`);
+      // The fader and the pan knob take a drag as the strip's do.
+      const drag = await page.evaluate(() => (['.channel-zone .ftrack:ns-resize', '.channel-zone .knob:ew-resize'] as const).map((spec) => {
+        const [selector, cursor] = spec.split(':') as [string, string];
+        const el = document.querySelector<HTMLElement>(selector);
+        if (!el) return `${selector}: absent`;
+        const style = getComputedStyle(el);
+        return style.cursor === cursor && style.touchAction === 'none' ? null : `${selector}: cursor ${style.cursor}, touch-action ${style.touchAction}`;
+      }).filter((entry): entry is string => entry !== null));
+      for (const entry of drag) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       // The Channel zone's text stays inside the zone.
       const inside = await page.evaluate(() => {
         const zone = document.querySelector('[data-zone=channel]')?.getBoundingClientRect();
