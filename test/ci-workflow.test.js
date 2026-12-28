@@ -471,7 +471,7 @@ test('the spec and the test matrix describe the arm64 job', () => {
   assert.match(section, /ubuntu-24\.04-arm/);
   assert.match(section, /native-arm64/);
   const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
-  const never = matrix.split('\n- ').find((bullet) => bullet.startsWith('**Never**'));
+  const never = matrix.split('\n- ').find((bullet) => bullet.startsWith('**Never**'))?.split('\n\n')[0];
   assert.ok(never, 'section 3 has a "Never" bullet');
   assert.doesNotMatch(never, /arm64/i, 'Linux arm64 runs now');
   const layerN = matrix.split('\n').find((line) => line.startsWith('| **N** |'));

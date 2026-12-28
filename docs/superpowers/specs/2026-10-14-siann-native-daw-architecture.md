@@ -6256,9 +6256,13 @@ Not used: Taskflow (allocates at runtime).
   `-DSIANN_WERROR=ON`, builds it, runs the whole ctest suite with
   `--no-tests=error`, checks that the runner is `aarch64` and that the built
   `siann-engine` is an aarch64 binary linking no X11, xcb or JUCE library, and is
-  selected by the same `native` path output as the x64 native job. The headless
-  host's targets and tests (m7-headless-host) join it when they land in the
-  default core-only tree.
+  selected by the same `native` path output as the x64 native job; a pull
+  request that changes `ci.yml` or `.github/actions/` takes every job, so the
+  job runs on its own pull request. Until m7-headless-host lands, the job builds
+  the core only, not the embedded target ("Embedded Linux"):
+  m7-headless-host adds `siann-host-headless`'s targets and tests to it, with
+  the headless packages they need (ALSA, lilv) and no desktop package (its
+  second acceptance item; test matrix, section 6).
   Plus a Linux x64 RealtimeSanitizer job ("Native core RTSan (ubuntu, Clang 20)"):
   Clang 20 from apt.llvm.org, the core built with `-DSIANN_RTSAN=ON`
   (`-fsanitize=realtime` on every target, third-party code included), the whole

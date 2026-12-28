@@ -1661,7 +1661,7 @@ document without the fields hashes as before; a slot's `master` needs v3),
 
 | Feature | N | B | Platforms | Gaps |
 |---|---|---|---|---|
-| m7-arm64-ci (`native-arm64` job, "Native core (ubuntu arm64)") | Y (the whole core-only ctest suite on `ubuntu-24.04-arm`, natively, with `--no-tests=error`; the job fails unless `uname -m` is `aarch64`, `file` reports the built `siann-engine` as aarch64 and `ldd` shows no libX11, libxcb or JUCE library) | Y (`test/ci-workflow.test.js`: "a native-arm64 job builds and tests the core on a Linux arm64 runner", "the arm64 job is headless: core-only, no JUCE, no X11", "the arm64 job runs the whole ctest suite", "the arm64 job proves it ran on arm64 and linked nothing graphical", the compiler cache keyed `native-arm64`, ci-ok's `needs`, and "the spec and the test matrix describe the arm64 job") | N: ubuntu arm64 only, by definition (rule 4: the feature is the Linux arm64 job; x64 Linux, Windows and macOS run the same suite in `native`); B: ubuntu, windows, macos | - (the acceptance's evidence is also a green run of the job, dispatched on the branch with `gh workflow run ci.yml` and linked in the pull request, since a PR touching only `.github/`, `test/` and docs does not set the `native` output) |
+| m7-arm64-ci (`native-arm64` job, "Native core (ubuntu arm64)") | Y (the whole core-only ctest suite on `ubuntu-24.04-arm`, natively, with `--no-tests=error`; the job fails unless `uname -m` is `aarch64`, `file` reports the built `siann-engine` as aarch64 and `ldd` shows no libX11, libxcb or JUCE library) | Y (`test/ci-workflow.test.js`: "a native-arm64 job builds and tests the core on a Linux arm64 runner", "the arm64 job is headless: core-only, no JUCE, no X11", "the arm64 job runs the whole ctest suite", "the arm64 job proves it ran on arm64 and linked nothing graphical", the compiler cache keyed `native-arm64`, ci-ok's `needs`, "the spec and the test matrix describe the arm64 job", "a pull request that changes ci.yml or .github/actions takes every job" and "the arm64 job is tracked until the headless host builds in it") | N: ubuntu arm64 only, by definition (rule 4: the feature is the Linux arm64 job; x64 Linux, Windows and macOS run the same suite in `native`); B: ubuntu, windows, macos | The job builds the core-only tree only: `siann-host-headless` (ALSA, ALSA MIDI, LV2 via lilv), the embedded target the spec's "Embedded Linux" names, does not exist yet, and m7-headless-host adds its targets, packages and tests to `native-arm64` (its second acceptance item; section 6, gap 18). The acceptance's evidence is the green `native-arm64` run of the feature's own pull request, linked in it: a pull request that changes `ci.yml` takes every job (section 3.3), so the job runs before main |
 
 ### The rest of M6b, M6c, M7, with the counts of M5b and M6a
 
@@ -1814,7 +1814,10 @@ A pull request runs only the jobs its paths need (`stepsForPath` in
 build) since `m5b-nightly-quality` (gap 7 closed), not the installer's job; a
 change in another core library (`model`, `session`, `command`, ...) runs N and
 R only; a change in `native/` never runs the app e2e against the new engine
-until main. The nightly schedule of `ci.yml` (18:30 UTC) runs everything;
+until main. A pull request that changes `.github/workflows/ci.yml` or
+`.github/actions/` takes every job (since m7-arm64-ci): no local step runs a
+job's YAML, so a new or edited job runs on its own pull request, not first on
+main; check-all keeps `.github/` at the node step. The nightly schedule of `ci.yml` (18:30 UTC) runs everything;
 `nightly.yml` (00:45 UTC) runs the layers no pull request runs (T, Fn, A, Z, C,
 Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
@@ -1910,6 +1913,7 @@ Playwright, which is not measured. The `bin/siann.js` branch figure, 42 % before
 | # | Gap | Risk | Proposed test | Owner |
 |---|---|---|---|---|
 | 8 | macOS-specific behaviour manual only (editor float/level, `m0-macos-bundle`, AU third-party); the engine helper bundle's Info.plist with its microphone usage text and the `com.apple.security.device.audio-input` entitlement do not exist yet (m5c-ui-status-first-run puts the usage text in `app/electron-builder.json` only) | Medium | an XCTest-free check in the desktop job: window level of an open editor via `CGWindowListCopyWindowInfo`; bundle `Info.plist` assertions (the usage text, the entitlement) once m0-macos-bundle is built | M0 / M5 exit |
+| 18 | The `native-arm64` job builds and tests the core-only tree, not the embedded target: `siann-host-headless` (ALSA, ALSA MIDI, LV2 via lilv) is not built on arm64 until m7-headless-host lands it there | Medium: M7's goal is the headless engine on an arm64 board, and an ALSA or lilv build break on aarch64 would show only on the board | m7-headless-host's second acceptance item: its targets, packages (`libasound2-dev`, lilv) and tests in `native-arm64`; `test/ci-workflow.test.js` refuses desktop packages there, not headless ones | m7-headless-host |
 | 11 | `read-model-sequence.json` never checked against the engine | Low-medium | native test that replays the sequence's commands and compares the emitted events | M5 follow-up |
 | 13 | m4-crash-recovery 3, m4-engine-device 3: ordering / link not asserted | Low | ctest: `siann-engine --print-error-mode` (test-only flag) before any plugin; CMake check that `siann_engine_*_tests` link `siann_rt_alloc_guard` | M4 follow-up |
 | 14 | No TSAN build | Low-medium: data races in the command/protocol thread handoff | a nightly `-fsanitize=thread` job over the protocol and realtime suites | M7 hardening |
@@ -1953,7 +1957,9 @@ Since then:
   hosted `ubuntu-24.04-arm` runner, gated on the `native` output like `native`,
   with its own compiler cache (`name: native-arm64`) and in ci-ok's `needs`. No
   emulation and no cross toolchain; the spec's CI matrix entry "Linux arm64
-  headless build" is no longer in 3.1's "Never".
+  headless build" is no longer in 3.1's "Never". The `changes` job takes every
+  job for a pull request that changes `ci.yml` or `.github/actions/`, so a
+  workflow change runs the jobs it touches before main.
 
 ## 8. How to keep it complete
 

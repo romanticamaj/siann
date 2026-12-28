@@ -27,8 +27,11 @@ env:
 jobs:
   # Which jobs a pull request needs, from the paths it changes: the table in
   # scripts/check-all.js (`--changed`), the same one agents run locally. Pushes to
-  # main, the nightly schedule and manual runs take every job. A plain git diff
-  # in a step: no third-party action.
+  # main, the nightly schedule and manual runs take every job, and so does a pull
+  # request that changes this workflow or .github/actions: no local step runs a
+  # job's YAML, so a job is checked only by running it, before it reaches main
+  # (check-all keeps .github/ at node). A plain git diff in a step: no
+  # third-party action.
   changes:
     name: Changed paths
     timeout-minutes: 10
@@ -48,7 +51,7 @@ jobs:
         id: pick
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
+          if [ "${{ github.event_name }}" = pull_request ] && git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml .github/actions; then
             node scripts/check-all.js --changed --base HEAD^1 --plan --json > "$RUNNER_TEMP/plan.json"
           else
             echo '{"steps":["node","native","bridge","desktop","app","package","gcc"],"changed":null}' > "$RUNNER_TEMP/plan.json"
