@@ -26,6 +26,9 @@ elseif(NOT SIANN_WITH_HEADLESS)
   endif()
 endif()
 set(SIANN_TEST_PLUGIN_X11 ${SIANN_TEST_PLUGIN_X11} PARENT_SCOPE)
+# The headless build leaves X11 out on purpose: its gui case checks that the plugin
+# offers no gui extension instead of skipping (test matrix, 3.1).
+set(SIANN_TEST_PLUGIN_HEADLESS ${SIANN_WITH_HEADLESS} PARENT_SCOPE)
 set_target_properties(siann_test_plugin_CLAP PROPERTIES OUTPUT_NAME siann_test_plugin)
 if(APPLE)
   # A CLAP on macOS is a bundle; CMake writes its minimal Info.plist.

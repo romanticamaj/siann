@@ -9,7 +9,8 @@
 //   "tail" (state only); "midiSysex" (one sysex of 10 data bytes in every block's
 //   MIDI output); "midiFlood" (3000 note-ons in every block's output, until the
 //   buffer is full: more than a host takes in one block); "watchRestore" (the state
-//   interface's restore then takes restoreWatch); the outputs "latencyReport" and
+//   interface's save and restore then take restoreWatch each, so a test can tell a
+//   block held out during either); the outputs "latencyReport" and
 //   "heldNotes" (the keys down, 0 to 2048).
 // - urn:siann:test-plugin-instrument: the same ports; no latency with "latency" off,
 //   and each note-on adds 1 to the input at its own sample, before the delay and
@@ -304,6 +305,9 @@ void cleanup(LV2_Handle handle) {
 LV2_State_Status save(LV2_Handle handle, LV2_State_Store_Function store, LV2_State_Handle state, std::uint32_t,
                       const LV2_Feature* const*) {
     const auto* plugin = static_cast<const Plugin*>(handle);
+    if (plugin->on(watchRestore)) {
+        std::this_thread::sleep_for(restoreWatch);
+    }
     const std::int32_t value = 1;
     return store(state, plugin->version, &value, sizeof(value), plugin->atomInt,
                  LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);

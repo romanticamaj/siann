@@ -4106,9 +4106,14 @@ M7 amendments (m7-headless-host):
    `openEditor` is `editor_failed`. Threading: `instantiate`, `scanPath`,
    `getState`, `setState` and `setParameter` are the main thread's; `run()` is
    the audio thread's and takes no lock and allocates nothing (all buffers are
-   made at instantiation). `setState` and `setEventSink` hold `process()` out as
-   every host does (a block in flight finishes first; later ones pass input
-   through and owe their note-offs). A latency change follows `setParameter` by
+   made at instantiation). `getState`, `setState` and `setEventSink` hold
+   `process()` out (a block in flight finishes first; later ones pass input
+   through and owe their note-offs). `getState` too, unlike CLAP's: LV2's
+   `state:interface` is in the instantiation threading class, so its `save` must
+   not run beside `run()`, and a save during playback passes blocks through dry
+   for as long as each LV2 instance's save takes (`lv2_plugin_host_test` "LV2
+   getState holds process() out: a block during a save passes its input through
+   dry"). A latency change follows `setParameter` by
    its return: while blocks are coming a block reports it, otherwise a silent
    block run under a pause does.
 5. Errors. The headless build answers `no_plugin_host` for `vst3` and `au` and

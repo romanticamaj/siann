@@ -929,9 +929,10 @@ TEST_CASE("clap host: without a window factory there is no editor", "[clap][plug
     CHECK_FALSE(instance->control().editorOpen());
 }
 
-// Only where the test plugin has a platform view: a Linux build without X11 never
-// calls these, and g++ -Werror rejects an unused function.
-#if defined(_WIN32) || defined(__APPLE__) || defined(SIANN_TEST_PLUGIN_X11)
+// Where the test plugin has a platform view, and in the headless build, which checks
+// it has none: a Linux core build without X11 never calls these, and g++ -Werror
+// rejects an unused function.
+#if defined(_WIN32) || defined(__APPLE__) || defined(SIANN_TEST_PLUGIN_X11) || defined(SIANN_TEST_PLUGIN_HEADLESS)
 namespace {
 
 const clap_host_t* bareHost() {
@@ -950,6 +951,7 @@ const clap_host_t* bareHost() {
     return &host;
 }
 
+#if !defined(SIANN_TEST_PLUGIN_HEADLESS)
 // The test plugin's gui extension asked directly through the SDK, as a host with a
 // window would ask it.
 void checkGuiExtension(const char* api) {
@@ -973,6 +975,21 @@ void checkGuiExtension(const char* api) {
     CHECK_FALSE(floating);
     plugin->destroy(plugin);
 }
+#endif
+
+#if defined(SIANN_TEST_PLUGIN_HEADLESS)
+// The headless build (M7) leaves X11 out on purpose: the plugin offers no gui
+// extension, so a host asking for one finds none.
+void checkNoGuiExtension() {
+    const auto library = host::ClapLibrary::open(std::filesystem::path(SIANN_TEST_PLUGIN_CLAP));
+    const clap_plugin_factory_t* factory = library->factory();
+    const clap_plugin_t* plugin = factory->create_plugin(factory, bareHost(), testPluginUid);
+    REQUIRE(plugin != nullptr);
+    REQUIRE(plugin->init(plugin));
+    CHECK(plugin->get_extension(plugin, CLAP_EXT_GUI) == nullptr);
+    plugin->destroy(plugin);
+}
+#endif
 
 }  // namespace
 #endif
@@ -982,6 +999,8 @@ TEST_CASE("clap host: the test plugin offers the gui extension for the platform 
     checkGuiExtension(CLAP_WINDOW_API_WIN32);
 #elif defined(__APPLE__)
     checkGuiExtension(CLAP_WINDOW_API_COCOA);
+#elif defined(SIANN_TEST_PLUGIN_HEADLESS)
+    checkNoGuiExtension();
 #elif defined(SIANN_TEST_PLUGIN_X11)
     checkGuiExtension(CLAP_WINDOW_API_X11);
 #else
