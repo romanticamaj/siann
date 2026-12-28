@@ -40,9 +40,14 @@
 // it: so the meter keeps a well beside the button. Open, the header leaves
 // their height free below it, and one .take-lanes per track, after every .th
 // and .lane-head in the DOM, holds a .tk-head per lane in use (the colour
-// bar, the take's number, "Take N", its length and Use, lit while it is
-// heard) and the .tk-foot with Keep chosen and Takes to tracks; a take's name
-// and the foot's commands shorten with an ellipsis, their text in the title.
+// bar, the take's number, "Take N", its length, the listen button and Use,
+// lit while it is heard) and the .tk-foot with Keep chosen and Takes to
+// tracks; a take's name and the foot's commands shorten with an ellipsis,
+// their text in the title. The listen button (takes-a's .msr.s with the
+// speaker; 3.5 (f)) plays its take without choosing it: one audition.take, or
+// audition.hear main on the take heard; it is lit and aria-pressed only while
+// the engine says that take is heard, aria-disabled with the edit guard's
+// reason while a proposal is heard, and absent without audition.take.
 // Nothing of it exists without features.clipLanes and clip.set_mute (11.2),
 // and the commands are disabled with the edit guard's reason.
 //
@@ -91,7 +96,7 @@ import {
 
 import { formatDb, formatPan } from '../format';
 import { useT } from '../i18n/t';
-import { tipWithKey } from '../keys/chord-label';
+import { CANCEL_CHORD, currentPlatform, formatChord, tipWithKey } from '../keys/chord-label';
 import type { TrackEntity } from '../model/document';
 import type { RealtimeClient } from '../model/realtime-client';
 import type { Snapshot } from '../model/read-model';
@@ -99,7 +104,7 @@ import type { SessionClient } from '../model/session-client';
 import { ghostAttrs, NO_GHOSTS, useGhostView, type GhostView } from '../plans/ghost-context';
 import { trackGhosts, type Ghost, type TrackGhosts } from '../plans/ghosts';
 import { ISOLATE } from '../plans/isolate';
-import { useEditGuard } from '../plans/heard-context';
+import { useEditGuard, useHeardTake } from '../plans/heard-context';
 import { RenameGhost, renameTitle } from '../plans/RenameGhost';
 import { automationGates } from '../model/automation';
 import type { EngineStatusSource } from '../model/engine-status';
@@ -125,6 +130,7 @@ import type { TimelineCanvas } from './TimelineCanvas';
 import { TAKE_FOOT_HEIGHT, TAKE_LANE_HEIGHT, takeRowTop } from './geometry';
 import { chooseLaneCommand, keepChosenCommand, takeLaneGates, takeLaneRows, takesToTracksCommand, type TakeLaneRow } from './take-lanes';
 import { newTrackId } from './track-commands';
+import { isHeardTake, listenRequest, takeAuditionGate } from './take-audition';
 
 export interface TrackListProps {
   readonly client: SessionClient;
@@ -149,6 +155,8 @@ export interface TrackListProps {
   readonly onMenu?: (trackId: string, x: number, y: number) => void;
   // Tracks just added, whose headers flash once.
   readonly fresh?: ReadonlySet<string>;
+  // The engine refused to play a take (audition.take; 3.5 (f)): the error, for a message.
+  readonly onListenRefused?: (error: unknown) => void;
 }
 
 // Registers a header's .hmeter well with the meter surface; returns its removal.
@@ -178,7 +186,7 @@ function wellIn(well: HTMLElement, canvas: HTMLCanvasElement | null): SlotRect |
 // The column's own coordinates: no ruler above, no scroll.
 const COLUMN: Viewport = { framesPerPixel: 1, scrollFrames: '0', rulerHeight: 0, laneHeight: DEFAULT_LANE_HEIGHT, width: 0 };
 
-export function TrackList({ client, realtime, timeline, layout, sessionId = null, selectedTrackId, selectedTrackIds, onSelectTrack, engineStatus = NO_STATUS, adding = false, onAdd = IGNORE, renaming = null, onRenaming = IGNORE, onMenu = IGNORE, fresh = NO_FRESH }: TrackListProps) {
+export function TrackList({ client, realtime, timeline, layout, sessionId = null, selectedTrackId, selectedTrackIds, onSelectTrack, engineStatus = NO_STATUS, adding = false, onAdd = IGNORE, renaming = null, onRenaming = IGNORE, onMenu = IGNORE, fresh = NO_FRESH, onListenRefused }: TrackListProps) {
   const t = useT();
   const can = useCapabilities();
   const snapshot = useSyncExternalStore(
@@ -328,6 +336,14 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
     if (event.target instanceof Element && event.target.closest('.th, .lane-head, .take-lanes')) return;
     onAdd();
   };
+  // A take lane's listen button (3.5 (f)): one request, and what is heard comes back from the engine.
+  const heardTake = useHeardTake();
+  const canListen = takeAuditionGate(can);
+  const listenTake = (trackId: string, lane: number) => {
+    if (guard !== null) return;
+    const request = listenRequest(heardTake, trackId, lane);
+    void client.request(request.method, request.params).catch((error: unknown) => onListenRefused?.(error));
+  };
   // A take lane's command (Use, Keep the chosen one, Takes to tracks): one command.execute.
   const runTake = (build: (current: Snapshot) => { readonly commands: ReadonlyArray<Record<string, unknown>>; readonly expectedRevision: string } | null) => {
     const current = client.model.getSnapshot();
@@ -455,6 +471,20 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                     <div className="b">
                       <span {...ISOLATE} title={t('takes.take', { n: row.lane + 1 })}>{t('takes.take', { n: row.lane + 1 })}</span>
                       <small>{row.length}</small>
+                      {canListen ? (
+                        <button
+                          type="button"
+                          className={isHeardTake(heardTake, trackId, row.lane) ? 'msr s on' : 'msr s'}
+                          data-testid={`take-listen-${trackId}-${row.lane}`}
+                          aria-label={t('takes.listen', { n: row.lane + 1 })}
+                          aria-pressed={isHeardTake(heardTake, trackId, row.lane)}
+                          aria-disabled={guard !== null ? true : undefined}
+                          title={guard ?? `${t('takes.listen', { n: row.lane + 1 })}\n${isHeardTake(heardTake, trackId, row.lane) ? t('takes.listenStop', { key: formatChord(CANCEL_CHORD, currentPlatform()) }) : t('takes.listenHint')}`}
+                          onClick={() => listenTake(trackId, row.lane)}
+                        >
+                          <Icon name="spk" small />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className={row.used ? 'use on' : 'use'}

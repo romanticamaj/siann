@@ -31,6 +31,9 @@ export const en = {
   'status.hearing': 'Hearing',
   'status.hearMain': 'main',
   'status.hearProposal': 'proposal',
+  // While a take is heard without being chosen (take audition): "Hearing take 2".
+  'status.hearTake': 'take {n}',
+  'status.hearTakeTitle': 'Take {n} of {track} is heard, not chosen. {key} stops.',
   'status.saved': 'Saved',
   'status.source': 'source',
   'about.diagnostics': 'Diagnostics',
@@ -391,6 +394,7 @@ export const en = {
   'agent.tool.propose_plan': 'proposed a plan',
   'agent.tool.audition': 'switched what is heard',
   'agent.tool.audition_plan': 'played a plan before approval',
+  'agent.tool.audition_take': 'listened to a take',
   'agent.tool.merge_proposal': 'merged a proposal',
   'agent.tool.discard_proposal': 'discarded a proposal',
   'agent.tool.execute': 'ran commands',
@@ -1203,6 +1207,11 @@ export const en = {
   'takes.take': 'Take {n}',
   'takes.use': 'Use',
   'takes.used': 'Used',
+  // A take lane's listen button (take audition; 3.5 (f)): its name, and its
+  // tooltip's second line while it is not heard and while it is.
+  'takes.listen': 'Listen to take {n}',
+  'takes.listenHint': 'Hear this take without choosing it',
+  'takes.listenStop': 'Heard without being chosen: press again or {key} to stop',
   'takes.keep': 'Keep chosen',
   'takes.toTracks': 'Takes to tracks',
   'takes.trackName': '{track} Take {n}',

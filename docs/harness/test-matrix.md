@@ -1312,6 +1312,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-midi-input (`engine.midi_inputs`, `engine.select_midi_inputs`, `midiInbox`, thru, `features.midiInput`) | Y (`[midi]` in `fake_midi_device_test`, realtime `midi_inbox_test` and `midi_input_test`, graph `midi_input_node_test`, playback `midi_thru_test`, `midi_input_methods_test`, `transport_methods_test`, `mcp_adapter_test`, `engine_midi_input_test`, `engine_launch_test`) | Y (realtime, graph, playback and engine host tests with `siann_rt_alloc_guard`; SiannNoLocks) | Y (`juce_midi_device_test`: the forwarder alone and a device on a MIDI system of the test's own; the list and the `not_found` refusal on this machine's own MIDI system, with or without devices) | Y (`midi-input-fixtures` against `scripts/generate-midi-input-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3 | - (a real keyboard is the maintainer's, 3.2; opening a real `juce::MidiInput` runs nowhere else; no UI and no part of the mockup; tour states changed: none) |
 | m6b-midi-record (MIDI takes, `kind`, `features.midiRecording`, `siann.midi_take.v1`, `--test-midi-script`) | Y (`[midi]` in realtime `midi_record_test`, session `midi_takes_test`, `engine_record_test`, `record_methods_test`, `mcp_adapter_test`, `engine_launch_test`; `[midi][record][monitor]` in `engine_midi_input_test`) | Y (`midi_record_test`, `engine_record_test` and `engine_midi_input_test` with `siann_rt_alloc_guard`) | - (no device of its own: the fake MIDI input and a scripted one) | Y (`protocol-parity`; app unit `capabilities`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 | m6b-ui-take-lanes | - (no engine change) | - | Y (`take-lanes`, `timeline-take-rows`, `timeline-geometry`, `glue-commands`, `track-list-port`, `capabilities`, `layout`, `key-preset`, `key-audit`, `key-commands-list`, `i18n-catalogs`; e2e `take-lanes.spec`, `i18n-fit.spec`) | Y (`protocol-parity` with `capabilities-no-clip-lanes.json`, `ui-tokens`, `mockup-fidelity`) | 3 | - (no new method, so no MCP tool (rule 2); F: the arrange mockup's `takes-a` carries no `data-part` ids (UI redesign 11.2), so the structure tests and the side-by-side screenshots against `takes-a.png` and `takes-a-state1.png` stand for it; tour states added, `feature: 'm6b-ui-take-lanes'`: lanes open, lanes closed with the title menu, after Takes to tracks) |
+| take audition (`audition.take`, the take lanes' listen button; follow-up 1 of m6b-ui-take-lanes; UI redesign 3.5 (f); spec Protocol v0 item 47, decision of 2026-12-27) | Y (`take_test` `[take]`: the document choosing the lane would commit, the chosen lane is the head itself, unknown track and lane without a take are `not_found`; `audition_test` `[take]`: the switch is a duck-and-swap and the output is the offline reference of the take's document, no revision, branch, undo entry or plan, one side heard at a time, a main commit ends it and a branch commit does not, refusals and the budget; `audition_methods_test` `[take]`: result, `session.inspect` `take`, `audition.changed`, `invalid_params`, `not_found`, `audition_unavailable`, ended by a commit, `audition.hear` main, the owner's connection and MCP session, capabilities; `mcp_adapter_test` tool list and scope; `protocol_parity_test`) | Y (`audition_test` `[take]` with `siann_rt_alloc_guard`: no allocation on the audio thread across the switch) | Y (`take-audition`, `plan-store`, `track-list-port`, `status-bar`, `key-literals`, `i18n-catalogs`; e2e `take-lanes.spec` "a lane's listen button plays its take without choosing it ...", `i18n-fit.spec`) | Y (`protocol-parity` with the capability fixtures, `ui-tokens`, `mockup-fidelity`) | 3 | - (MCP tool `audition_take`, scope `propose`, mutates nothing; no Node bridge client change: `src/runtime` drives no audition; that the take is the one heard at the device is asserted on the engine's block output in `audition_test`, the e2e asserts the engine's state, not sound; Escape stops it with the project or the lower zone focused, not from the left or right zone; tour state added to the Take lanes tour: a take listened to) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1511,7 +1512,7 @@ three-pass loop recording. 1 `take-lanes.spec` "after a three-pass loop recordin
 lanes open once, each pass in its own row; a click chooses it, the button closes and
 opens them, the title menu and Up and Down change the take ..."; `track-list-port` "the
 header of a track with lanes carries takes-a's button ...", "the take lanes follow
-takes-a's markup ... without the listen button", "closed, no row is in the DOM ...";
+takes-a's markup ... with the listen button before Use", "closed, no row is in the DOM ...";
 `take-lanes` "Up and Down with one take clip selected ...", "Up and Down without a take
 clip selected ...", "a take clip's title names its take ...", "when the lanes open by
 themselves the message counts the rows and names the heard take ..."; `layout` "the take
@@ -1887,12 +1888,14 @@ Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
 ## 4. Parity: protocol method x MCP tool x clients
 
-Closed by `m5b-protocol-parity` (gap 2). The engine serves 63 methods
+Closed by `m5b-protocol-parity` (gap 2). The engine serves 68 methods
 (`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order; m5c-engine-audition-ticked
-added `audition.preview`, the tool `audition_plan`); 42 are MCP
-tools (`kTools`, `mcp_adapter.cpp`) and the other 21 have a reasoned entry in
-`kNotMcp` beside the tool table (`engine.about`, the five `gesture.*`, six
-`plugin.*`, `session.sync`, `session.fetch`, `record.recover_take`,
+added `audition.preview`, the tool `audition_plan`; take audition added `audition.take`,
+the tool `audition_take`); 43 are MCP
+tools (`kTools`, `mcp_adapter.cpp`) and the other 25 have a reasoned entry in
+`kNotMcp` beside the tool table (`engine.about`, `engine.open_control_panel`,
+`engine.set_main_output`, `engine.test_tone`, `engine.input_meters`, the five
+`gesture.*`, six `plugin.*`, `session.sync`, `session.fetch`, `record.recover_take`,
 `meter.reset_loudness`, the two `automation.*`, and the user's side of agent requests: `agent.request`,
 `agent.cancel_request`, `agent.requests`). Every method
 has a native test. What the parity tests assert:

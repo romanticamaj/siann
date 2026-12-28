@@ -579,3 +579,297 @@ TEST_CASE("a plan preview ended by a commit outside a request publishes audition
     rig.harness.server.pump();
     CHECK(heardChanges(rig.harness, watcher, mark).empty());
 }
+
+// audition.take (take audition; spec, Protocol v0 item 47 and "Proposal
+// audition (A/B)", decided 2026-12-27): one take of a track heard in place of
+// the chosen one, with no revision, no plan and no change of the document.
+namespace {
+
+std::string placeOnLane(const std::string& clipId, std::int64_t from, int lane) {
+    return R"({"op":"clip.place","clipId":")" + clipId +
+           R"(","trackId":"trk_a","mediaId":"med_st","position":{"domain":"audio","value":"0"},"sourceStart":")" +
+           std::to_string(from) + R"(","length":"50000","lane":)" + std::to_string(lane) + "}";
+}
+
+std::string muteClip(const std::string& clipId, bool muted) {
+    return R"({"op":"clip.set_mute","clipId":")" + clipId + R"(","muted":)" + (muted ? "true" : "false") + "}";
+}
+
+// trk_a's clp_a (lane 0, heard) gets two muted takes over it: clp_t2 on lane 1
+// and clp_t3 on lane 2. Committed before any client connects.
+void addTakes(Rig& rig) {
+    rig.media.session.commit({live_rig::cmd(placeOnLane("clp_t2", 5'000, 1)), live_rig::cmd(muteClip("clp_t2", true)),
+                              live_rig::cmd(placeOnLane("clp_t3", 9'000, 2)), live_rig::cmd(muteClip("clp_t3", true))},
+                             "test", "t");
+    rig.port.mainCommitted();
+}
+
+Value takeOf(const std::string& trackId, int lane) {
+    return Value(Object{{"trackId", Value(trackId)}, {"lane", Value(lane)}});
+}
+
+Value commandsOf(const std::string& command) {
+    return Value(Object{{"commands", Value(Array{json::parse(command)})}});
+}
+
+const std::string kGainOfB = R"({"op":"track.set_gain","trackId":"trk_b","gainMilliDb":-3000})";
+
+}  // namespace
+
+TEST_CASE("audition.take hears a take and leaves the document, the plans and the history as they were",
+          "[protocol][audition][take]") {
+    Rig rig;
+    addTakes(rig);
+    rig.live.pump(20);
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    const std::string inspectBefore = canonical(rig.harness.ok(c, "session.inspect"));
+    const std::string listBefore = canonical(rig.harness.ok(c, "plan.list"));
+    const std::string journal = io::readFile(rig.media.bundle() / "journal.ndjson");
+    const model::Document mainDoc = rig.media.doc();
+    const std::size_t mark = rig.harness.events(watcher).size();
+    const auto allocations = rt::allocationViolations();
+
+    const Value heard = rig.harness.ok(c, "audition.take", takeOf("trk_a", 1));
+    CHECK(canonical(heard) == R"({"heard":"take","lane":1,"trackId":"trk_a"})");
+    REQUIRE(rig.auditioner.taken().has_value());
+    rig.live.pump(30);
+    CHECK(rt::allocationViolations() == allocations);
+    // The take is what plays: the document choosing it would commit.
+    const model::Document takeDoc =
+        command::prepareTransaction(mainDoc, {live_rig::cmd(muteClip("clp_t2", false)), live_rig::cmd(muteClip("clp_a", true))})
+            .result;
+    const auto takeRef = live_rig::offline(takeDoc, rig.media.bundle(), live_rig::framesOf(rig.live));
+    CHECK(live_rig::matches(rig.live, takeRef, rig.live.lastDuckBlock() + 2, rig.live.blockCount()));
+    CHECK(live_rig::offline(mainDoc, rig.media.bundle(), live_rig::framesOf(rig.live)) != takeRef);
+
+    const Value inspect = rig.harness.ok(c, "session.inspect");
+    CHECK(at(inspect, "heard").asString() == "take");
+    CHECK(canonical(at(inspect, "take")) == R"({"lane":1,"trackId":"trk_a"})");
+    for (const char* key : {"revision", "documentHash", "revisions", "branches"}) {
+        INFO(key);
+        CHECK(canonical(at(inspect, key)) == canonical(at(json::parse(inspectBefore), key)));
+    }
+    CHECK(canonical(rig.harness.ok(c, "plan.list")) == listBefore);
+    CHECK(rig.media.doc().documentHash() == mainDoc.documentHash());
+    CHECK(io::readFile(rig.media.bundle() / "journal.ndjson") == journal);
+
+    const auto events = rig.harness.events(watcher);
+    REQUIRE(typesOf(events, mark) == std::vector<std::string>{"audition.changed"});
+    CHECK(canonical(events.back()).find(R"("heard":"take")") != std::string::npos);
+    CHECK(at(events.back(), "trackId").asString() == "trk_a");
+    CHECK(at(events.back(), "lane").asNumber() == 1);
+
+    // The take already heard is no change; another take is one.
+    rig.harness.ok(c, "audition.take", takeOf("trk_a", 1));
+    CHECK(rig.harness.events(watcher).size() == events.size());
+    CHECK(canonical(rig.harness.ok(c, "audition.take", takeOf("trk_a", 2))) ==
+          R"({"heard":"take","lane":2,"trackId":"trk_a"})");
+    const auto more = rig.harness.events(watcher);
+    REQUIRE(typesOf(more, events.size()) == std::vector<std::string>{"audition.changed"});
+    CHECK(at(more.back(), "lane").asNumber() == 2);
+
+    // Hearing main ends it; the session is as it was.
+    CHECK(at(rig.harness.ok(c, "audition.hear", side("main")), "heard").asString() == "main");
+    CHECK_FALSE(rig.auditioner.taken().has_value());
+    CHECK(canonical(rig.harness.ok(c, "session.inspect")) == inspectBefore);
+    const auto last = rig.harness.events(watcher);
+    REQUIRE(typesOf(last, more.size()) == std::vector<std::string>{"audition.changed"});
+    CHECK(canonical(last.back()).find(R"("heard":"main")") != std::string::npos);
+    CHECK(last.back().find("trackId") == nullptr);
+    rig.live.pump(30);
+    const auto mainRef = live_rig::offline(mainDoc, rig.media.bundle(), live_rig::framesOf(rig.live));
+    CHECK(live_rig::matches(rig.live, mainRef, rig.live.lastDuckBlock() + 2, rig.live.blockCount()));
+    CHECK(io::readFile(rig.media.bundle() / "journal.ndjson") == journal);
+}
+
+TEST_CASE("audition.take refuses bad params, an unknown track and a lane without a take, changing nothing",
+          "[protocol][audition][take]") {
+    Rig rig;
+    addTakes(rig);
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    std::size_t mark = rig.harness.events(watcher).size();
+
+    for (const char* params :
+         {R"({})", R"({"trackId":"trk_a"})", R"({"lane":1})", R"({"trackId":7,"lane":1})",
+          R"({"trackId":"trk_a","lane":"1"})", R"({"trackId":"trk_a","lane":1.5})", R"({"trackId":"trk_a","lane":-1})",
+          R"({"trackId":"trk_a","lane":256})", R"({"trackId":"trk_a","lane":1,"takeId":"x"})"}) {
+        INFO(params);
+        CHECK(errorCode(rig.harness.call(c, "audition.take", json::parse(params))) == "invalid_params");
+    }
+    CHECK(errorCode(rig.harness.call(c, "audition.take", takeOf("trk_none", 0))) == "not_found");
+    CHECK(errorCode(rig.harness.call(c, "audition.take", takeOf("trk_a", 9))) == "not_found");
+    CHECK(errorCode(rig.harness.call(c, "audition.take", takeOf("trk_b", 0))) == "not_found");
+    CHECK_FALSE(rig.auditioner.taken().has_value());
+    CHECK(at(rig.harness.ok(c, "session.inspect"), "heard").asString() == "main");
+    CHECK(heardChanges(rig.harness, watcher, mark).empty());
+
+    // A refusal leaves the take heard as it was.
+    rig.harness.ok(c, "audition.take", takeOf("trk_a", 2));
+    CHECK(errorCode(rig.harness.call(c, "audition.take", takeOf("trk_a", 9))) == "not_found");
+    REQUIRE(rig.auditioner.taken().has_value());
+    CHECK(rig.auditioner.taken()->lane == 2);
+}
+
+TEST_CASE("audition.take over the budget is audition_budget_exceeded with its data", "[protocol][audition][take]") {
+    playback::PlaybackOptions options = live_rig::testOptions();
+    options.auditionBudget.maxNodes = 1;
+    Rig rig(options);
+    addTakes(rig);
+    const ConnectionId c = rig.harness.authed();
+    const Value response = rig.harness.call(c, "audition.take", takeOf("trk_a", 1));
+    INFO(canonical(response));
+    CHECK(at(at(response, "error"), "code").asString() == "audition_budget_exceeded");
+    CHECK(at(at(at(response, "error"), "data"), "resource").asString() == "cpu");
+    CHECK_FALSE(rig.auditioner.taken().has_value());
+}
+
+TEST_CASE("a take audition ends on any commit on main, and is replaced by a branch or a preview",
+          "[protocol][audition][take]") {
+    Rig rig;
+    addTakes(rig);
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId other = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    std::size_t mark = rig.harness.events(watcher).size();
+    rig.harness.ok(c, "audition.take", takeOf("trk_a", 1));
+    REQUIRE(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"take"});
+
+    SECTION("an edit of another track, by another connection") {
+        rig.harness.ok(other, "command.execute", commandsOf(kGainOfB));
+        CHECK_FALSE(rig.auditioner.taken().has_value());
+        CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+        CHECK(at(rig.harness.ok(c, "session.inspect"), "heard").asString() == "main");
+    }
+    SECTION("choosing the take") {
+        rig.harness.ok(c, "command.execute",
+                       Value(Object{{"commands", Value(Array{json::parse(muteClip("clp_t2", false)),
+                                                            json::parse(muteClip("clp_a", true))})}}));
+        CHECK_FALSE(rig.auditioner.taken().has_value());
+        CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+        CHECK_FALSE(rig.media.doc().clip("clp_t2")->muted);
+    }
+    SECTION("undo") {
+        rig.harness.ok(c, "session.undo");
+        CHECK_FALSE(rig.auditioner.taken().has_value());
+        CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+    }
+    SECTION("a refused command does not end it") {
+        CHECK(errorCode(rig.harness.call(c, "command.execute", commandsOf(muteClip("clp_none", true)))) == "not_found");
+        CHECK(rig.auditioner.taken().has_value());
+        CHECK(heardChanges(rig.harness, watcher, mark).empty());
+    }
+    SECTION("a branch heard replaces it, and a take replaces the branch") {
+        const std::string b = rig.proposeTrackC(c);
+        CHECK(rig.auditioner.taken().has_value());  // a branch commit is not a main commit
+        rig.harness.ok(c, "audition.hear", side(b));
+        CHECK_FALSE(rig.auditioner.taken().has_value());
+        rig.harness.ok(c, "audition.take", takeOf("trk_a", 2));
+        CHECK_FALSE(rig.auditioner.heard().has_value());
+        CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{b, "take"});
+    }
+    SECTION("a plan preview replaces it") {
+        const std::string hash = submitThree(rig.harness, c);
+        CHECK(rig.auditioner.taken().has_value());  // a stored plan is no commit
+        rig.harness.ok(c, "audition.preview", previewOf(hash, indexes({0})));
+        CHECK_FALSE(rig.auditioner.taken().has_value());
+        CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"preview"});
+        // The preview's owner is the preview's: the take's end left none behind.
+        rig.harness.ok(c, "audition.hear", side("main"));
+        CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+    }
+}
+
+TEST_CASE("a take audition ends with the connection that started it", "[protocol][audition][take]") {
+    Rig rig;
+    addTakes(rig);
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId other = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    rig.harness.ok(c, "audition.take", takeOf("trk_a", 1));
+    std::size_t mark = rig.harness.events(watcher).size();
+
+    rig.harness.transport.disconnect(other);
+    rig.harness.server.pump();
+    CHECK(rig.auditioner.taken().has_value());
+    CHECK(heardChanges(rig.harness, watcher, mark).empty());
+    rig.harness.transport.disconnect(c);
+    rig.harness.server.pump();
+    CHECK_FALSE(rig.auditioner.taken().has_value());
+    CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+    const ConnectionId again = rig.harness.authed();
+    const Value inspect = rig.harness.ok(again, "session.inspect");
+    CHECK(at(inspect, "heard").asString() == "main");
+    CHECK(inspect.find("take") == nullptr);
+}
+
+// A commit the engine host makes outside a request (a recording, an import)
+// ends the take audition: the next pump says so, once.
+TEST_CASE("a take audition ended by a commit outside a request publishes audition.changed main",
+          "[protocol][audition][take]") {
+    Rig rig;
+    addTakes(rig);
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    rig.harness.ok(c, "audition.take", takeOf("trk_a", 1));
+    std::size_t mark = rig.harness.events(watcher).size();
+
+    rig.media.session.commit({live_rig::cmd(kGainOfB)}, "host", "t");
+    rig.port.mainCommitted();
+    REQUIRE_FALSE(rig.auditioner.taken().has_value());
+    rig.harness.server.pump();
+    CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+    rig.harness.server.pump();
+    CHECK(heardChanges(rig.harness, watcher, mark).empty());
+}
+
+TEST_CASE("engine.capabilities lists audition.take and features.auditionTake with a port, and not without",
+          "[protocol][audition][take]") {
+    {
+        Rig rig;
+        const ConnectionId c = rig.harness.authed();
+        const Value capabilities = rig.harness.ok(c, "engine.capabilities");
+        CHECK(at(at(capabilities, "features"), "auditionTake").asBool());
+        bool listed = false;
+        for (const Value& method : at(capabilities, "methods").asArray()) {
+            listed = listed || method.asString() == "audition.take";
+        }
+        CHECK(listed);
+    }
+    protocol::testing::Fixture f;
+    const ConnectionId c = f.authed();
+    CHECK(errorCode(f.call(c, "audition.take", takeOf("trk_a", 0))) == "audition_unavailable");
+    CHECK_FALSE(at(at(f.ok(c, "engine.capabilities"), "features"), "auditionTake").asBool());
+}
+
+// Who may start it: any client (Scopes v0). audition_take is a propose tool: it
+// changes what is heard and nothing else, as audition does.
+TEST_CASE("audition_take runs under propose, commits nothing, and ends with its MCP session",
+          "[protocol][audition][take][mcp]") {
+    Rig rig;
+    addTakes(rig);
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    const std::string inspectBefore = canonical(rig.harness.ok(c, "session.inspect"));
+    protocol::testing::McpAgent agent(rig.harness);
+    agent.initialize("agent");
+    std::size_t mark = rig.harness.events(watcher).size();
+
+    const Value heard = agent.ok("audition_take", takeOf("trk_a", 1));
+    CHECK(canonical(heard) == R"({"heard":"take","lane":1,"trackId":"trk_a"})");
+    REQUIRE(rig.auditioner.taken().has_value());
+    CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"take"});
+    CHECK(agent.error("audition_take", takeOf("trk_a", 9)) == "not_found");
+    // The user's connection closing does not end the agent's audition.
+    rig.harness.transport.disconnect(c);
+    rig.harness.server.pump();
+    CHECK(rig.auditioner.taken().has_value());
+
+    CHECK(agent.end().status == 204);
+    rig.harness.server.pump();
+    CHECK_FALSE(rig.auditioner.taken().has_value());
+    CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+    const ConnectionId again = rig.harness.authed();
+    CHECK(canonical(rig.harness.ok(again, "session.inspect")) == inspectBefore);
+}

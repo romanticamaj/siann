@@ -2179,7 +2179,17 @@ test('Take lanes tour (m6b-ui-take-lanes)', async () => {
     await expect(page.getByTestId('take-lanes-trk_take')).toBeInViewport();
     await page.getByTestId('track-header-trk_take').locator('.name').click();
     await expect(page.getByTestId('toast-message').filter({ hasText: String(passes) })).toHaveCount(1);
-    await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves), and a message says so, takes-a's status line ("Loop recorded ${passes} takes; take N is heard", N the heard one): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. The listen button of the mockup is left out (3.5). Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
+    await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves), and a message says so, takes-a's status line ("Loop recorded ${passes} takes; take N is heard", N the heard one): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. Each head has takes-a's listen button (the speaker) before Use, not lit: no take is listened to. Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
+
+    // A take heard without being chosen (take audition; 3.5 (f)): the first lane that is not the chosen one.
+    const usedLane = Number(((await page.getByTestId('take-lanes-trk_take').locator('.tk-head.on').getAttribute('data-testid')) ?? '').split('-').at(-1));
+    const listened = usedLane === 0 ? 1 : 0;
+    await page.getByTestId(`take-listen-trk_take-${listened}`).click();
+    await expect(page.getByTestId(`take-listen-trk_take-${listened}`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('status-heard')).toHaveAttribute('data-heard', 'take');
+    await shoot(page, 'Take lanes: a take listened to', `Take ${listened + 1}'s listen button (the speaker before Use, where takes-a draws it) was pressed: the engine plays that take in place of the chosen one (audition.take) without choosing it, so the button is lit, the status bar reads "Hearing take ${listened + 1}", and Use, the lit head and the clips' mutes stay the chosen take's; no revision, no plan. A second press or Escape stops it, as does any edit. Reference: arrange/shots/takes-a.png (its lit speaker).`, { number: next(), feature: TAKES_FEATURE });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('status-heard')).toHaveAttribute('data-heard', 'main');
 
     await page.getByTestId('track-takes-trk_take').click();
     await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);

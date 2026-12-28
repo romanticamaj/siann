@@ -54,6 +54,22 @@ export interface PlanEntry {
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
+// A take heard: the track and its lane (take N is lane N - 1).
+export interface HeardTake {
+  readonly trackId: string;
+  readonly lane: number;
+}
+
+// The take of an audition.changed event or of session.inspect's `take`: a
+// track id and an integer lane from 0 to 255, else null (never a guess).
+export function parseHeardTake(value: unknown): HeardTake | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { trackId, lane } = value as { trackId?: unknown; lane?: unknown };
+  if (typeof trackId !== 'string' || trackId === '') return null;
+  if (typeof lane !== 'number' || !Number.isInteger(lane) || lane < 0 || lane > 255) return null;
+  return Object.freeze({ trackId, lane });
+}
+
 export interface PlanSnapshot {
   // Submission order (plan.list), then plans learnt later in arrival order.
   readonly plans: readonly PlanEntry[];
@@ -63,6 +79,11 @@ export interface PlanSnapshot {
   // The side heard ("main" or a branch id), or null when unknown (no engine,
   // no auditioner).
   readonly heard: string | null;
+  // The take heard in place of a track's chosen one (take audition; UI redesign
+  // 3.5 (f)), or null. The engine's side is then "take"; here `heard` stays
+  // "main": the take heard is main's document with one track's take swapped,
+  // so the hearing switch, the branch chip and the edit guard treat it as main.
+  readonly heardTake: HeardTake | null;
   // When plan.changed first named each plan (the store's clock, ms).
   readonly firstSeen: ReadonlyMap<string, number>;
 }
@@ -132,9 +153,10 @@ function freezeSnapshot(
   needsStatus: string[],
   heard: string | null,
   firstSeen: ReadonlyMap<string, number> = new Map(),
+  heardTake: HeardTake | null = null,
 ): PlanSnapshot {
   const byHash = new Map(plans.map((p) => [p.hash, p] as const));
-  return Object.freeze({ plans: Object.freeze(plans), byHash, needsStatus: Object.freeze(needsStatus), heard, firstSeen });
+  return Object.freeze({ plans: Object.freeze(plans), byHash, needsStatus: Object.freeze(needsStatus), heard, heardTake, firstSeen });
 }
 
 export class PlanStore {
@@ -177,7 +199,7 @@ export class PlanStore {
     const plans = list.map(planEntry).filter((p): p is PlanEntry => p !== null);
     const held = new Set(plans.map((p) => p.hash));
     const current = this.#snapshot;
-    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, current.firstSeen));
+    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, current.firstSeen, current.heardTake));
     for (const plan of plans) this.#arrived(plan);
   }
 
@@ -190,7 +212,7 @@ export class PlanStore {
     if (index >= 0) plans[index] = entry;
     else plans.push(entry);
     const current = this.#snapshot;
-    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => h !== entry.hash), current.heard, current.firstSeen));
+    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => h !== entry.hash), current.heard, current.firstSeen, current.heardTake));
     this.#arrived(entry);
   }
 
@@ -209,7 +231,7 @@ export class PlanStore {
         const firstSeen = new Map(snapshot.firstSeen);
         if (!firstSeen.has(hash)) firstSeen.set(hash, this.#now());
         this.#announce.add(hash);
-        this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus, hash], snapshot.heard, firstSeen));
+        this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus, hash], snapshot.heard, firstSeen, snapshot.heardTake));
       }
       return true;
     }
@@ -227,14 +249,19 @@ export class PlanStore {
     const reread = became && (event.state === 'approved' || (event.state === 'rejected' && !noted));
     if (JSON.stringify(next.raw) === JSON.stringify(current.raw)) return reread;
     const plans = snapshot.plans.map((p) => (p.hash === hash ? next : p));
-    this.#set(freezeSnapshot(plans, [...snapshot.needsStatus], snapshot.heard, snapshot.firstSeen));
+    this.#set(freezeSnapshot(plans, [...snapshot.needsStatus], snapshot.heard, snapshot.firstSeen, snapshot.heardTake));
     return reread;
   }
 
-  setHeard(heard: string | null): void {
+  // The side the engine says is heard. "take" (with the take it names) is main
+  // with that take heard; a "take" that names none is main.
+  setHeard(heard: string | null, take: HeardTake | null = null): void {
     const snapshot = this.#snapshot;
-    if (heard === snapshot.heard) return;
-    this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus], heard, snapshot.firstSeen));
+    const side = heard === 'take' ? 'main' : heard;
+    const heardTake = heard === 'take' ? take : null;
+    const same = (a: HeardTake | null, b: HeardTake | null) => a === b || (a !== null && b !== null && a.trackId === b.trackId && a.lane === b.lane);
+    if (side === snapshot.heard && same(heardTake, snapshot.heardTake)) return;
+    this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus], side, snapshot.firstSeen, heardTake));
   }
 
   #arrived(plan: PlanEntry): void {
@@ -267,7 +294,7 @@ export class PlanStore {
         (result) => {
           if (detached || generation !== inspectGeneration) return;
           const heard = (result as { heard?: unknown } | null)?.heard;
-          this.setHeard(typeof heard === 'string' ? heard : null);
+          this.setHeard(typeof heard === 'string' ? heard : null, parseHeardTake((result as { take?: unknown } | null)?.take));
         },
         () => undefined,
       );
@@ -303,7 +330,7 @@ export class PlanStore {
         if (this.applyChanged(event) && typeof event.plan === 'string') status(event.plan);
       }),
       client.onEvent('audition.changed', (event) => {
-        if (!detached && typeof event.heard === 'string') this.setHeard(event.heard);
+        if (!detached && typeof event.heard === 'string') this.setHeard(event.heard, parseHeardTake(event));
       }),
       client.onEvent('session.changed', () => {
         if (!detached) list();
