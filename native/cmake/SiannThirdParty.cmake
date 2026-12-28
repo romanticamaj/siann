@@ -20,13 +20,13 @@ siann_declare_dependency(
   SOURCE_SUBDIR siann-no-cmake
 )
 
-# IXWebSocket v11.4.6 (BSD-3-Clause): HTTP and WebSocket for siann-protocol.
-# Built without zlib and TLS (IXWEBSOCKET_USE_ZLIB / IXWEBSOCKET_USE_TLS
-# undefined): the server binds 127.0.0.1 only; TLS arrives with LAN mode.
+# IXWebSocket v13.0.0 (BSD-3-Clause): HTTP and WebSocket for siann-protocol
+# (ADR-0020, decision 2: the pin moved from v11.4.6 for m7-lan-mode). Built
+# without zlib (IXWEBSOCKET_USE_ZLIB undefined).
 siann_declare_dependency(
   ixwebsocket
   GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
-  GIT_TAG 2efe037c9cc96fd536774f17bdb5215161ee5087
+  GIT_TAG 3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7
   SOURCE_SUBDIR siann-no-cmake
 )
 
@@ -56,7 +56,8 @@ else()
   target_compile_options(siann_third_party_r8brain PRIVATE -w)
 endif()
 
-# Upstream's source list without the TLS back ends (OpenSSL, MbedTLS, Apple).
+# Upstream's v13 source list without the TLS back ends (OpenSSL, MbedTLS, Apple,
+# Network.framework).
 set(SIANN_IXWEBSOCKET_SOURCES
   IXBench.cpp
   IXCancellationRequest.cpp
@@ -79,6 +80,7 @@ set(SIANN_IXWEBSOCKET_SOURCES
   IXSocketFactory.cpp
   IXSocketServer.cpp
   IXSocketTLSOptions.cpp
+  IXSocks5.cpp
   IXStrCaseCompare.cpp
   IXUdpSocket.cpp
   IXUrlParser.cpp
@@ -97,7 +99,13 @@ set(SIANN_IXWEBSOCKET_SOURCES
 )
 list(TRANSFORM SIANN_IXWEBSOCKET_SOURCES PREPEND "${ixwebsocket_SOURCE_DIR}/ixwebsocket/")
 add_library(siann_third_party_ixwebsocket STATIC ${SIANN_IXWEBSOCKET_SOURCES})
-target_include_directories(siann_third_party_ixwebsocket SYSTEM PUBLIC "${ixwebsocket_SOURCE_DIR}")
+# v13 generates the codec layout header at configure time; zlib stays off.
+set(IXWEBSOCKET_CODEC_USE_ZLIB OFF)
+set(SIANN_IXWEBSOCKET_CONFIG_DIR "${CMAKE_BINARY_DIR}/siann-ixwebsocket-config")
+configure_file("${ixwebsocket_SOURCE_DIR}/ixwebsocket/IXWebSocketCodecConfig.h.in"
+  "${SIANN_IXWEBSOCKET_CONFIG_DIR}/ixwebsocket/IXWebSocketCodecConfig.h")
+target_include_directories(siann_third_party_ixwebsocket SYSTEM PUBLIC "${ixwebsocket_SOURCE_DIR}"
+  "${SIANN_IXWEBSOCKET_CONFIG_DIR}")
 target_compile_features(siann_third_party_ixwebsocket PUBLIC cxx_std_20)
 if(MSVC)
   target_compile_options(siann_third_party_ixwebsocket PRIVATE /W0 /utf-8)

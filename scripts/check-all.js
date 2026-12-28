@@ -418,7 +418,9 @@ async function gcc(options) {
   includes.push(`-I${toPosix(path.join(NATIVE, 'libs', 'protocol', 'tests'))}`);
   const dep = (name) => dependencySource(devBuild, name);
   for (const dir of [dep('dr_libs'), dep('r8brain'), dep('ixwebsocket'), path.join(dep('clap'), 'include'),
-    path.join(dep('Catch2'), 'src'), path.join(deps, 'catch2-build', 'generated-includes')]) {
+    path.join(dep('Catch2'), 'src'), path.join(deps, 'catch2-build', 'generated-includes'),
+    // IXWebSocket v13's configure-time codec header (native/cmake/SiannThirdParty.cmake).
+    path.join(devBuild, 'siann-ixwebsocket-config')]) {
     includes.push('-isystem', toPosix(dir));
   }
   const flags = ['-std=c++20', '-Wall', '-Wextra', '-Wpedantic', '-Wshadow', '-Werror', '-fsyntax-only',
