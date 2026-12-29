@@ -104,6 +104,48 @@ std::vector<std::string> lanOrigins(const LanNames& names, std::uint16_t port) {
     return out;
 }
 
+namespace {
+
+constexpr std::uint16_t kHttpsDefaultPort = 443;
+
+// `given` is `allowed` ("<name>:<port>", with or without a scheme before it),
+// or, when the listener's port is https's default, `allowed` without ":443".
+bool sameAuthority(std::string_view allowed, std::uint16_t port, std::string_view given) {
+    if (allowed == given) {
+        return true;
+    }
+    constexpr std::string_view suffix = ":443";
+    if (port != kHttpsDefaultPort || allowed.size() <= suffix.size() ||
+        allowed.substr(allowed.size() - suffix.size()) != suffix) {
+        return false;
+    }
+    return allowed.substr(0, allowed.size() - suffix.size()) == given;
+}
+
+}  // namespace
+
+bool lanHostAllowed(const std::vector<std::string>& origins, std::uint16_t port, std::string_view host) {
+    constexpr std::string_view scheme = "https://";
+    if (host.empty()) {
+        return false;
+    }
+    for (const std::string& origin : origins) {
+        if (sameAuthority(std::string_view(origin).substr(scheme.size()), port, host)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool lanOriginAllowed(const std::vector<std::string>& origins, std::uint16_t port, std::string_view origin) {
+    for (const std::string& allowed : origins) {
+        if (sameAuthority(allowed, port, origin)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void prepareLanStateDir(const std::filesystem::path& stateDir) {
     namespace fs = std::filesystem;
     std::error_code ec;

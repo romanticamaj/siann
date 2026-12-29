@@ -231,3 +231,32 @@ TEST_CASE("on a port other than 443 a Host or an Origin without the port is refu
     CHECK(hostStatus(f, kLanHost) == 404);
     CHECK(originStatus(f, kLanHost, kLanOrigin) == 404);
 }
+
+TEST_CASE("lanHostAllowed and lanOriginAllowed drop the port on 443 only", "[lan][port443]") {
+    const LanNames names{{"studio-pc", "studio-pc.local"}, {"192.168.1.20", "fe80::1"}};
+    for (const std::uint16_t port : {std::uint16_t{443}, std::uint16_t{8443}}) {
+        const std::vector<std::string> origins = lanOrigins(names, port);
+        const std::string suffix = ":" + std::to_string(port);
+        const bool bare = port == 443;
+        INFO(port);
+        CHECK(lanHostAllowed(origins, port, "studio-pc" + suffix));
+        CHECK(lanHostAllowed(origins, port, "[fe80::1]" + suffix));
+        CHECK(lanHostAllowed(origins, port, "studio-pc") == bare);
+        CHECK(lanHostAllowed(origins, port, "studio-pc.local") == bare);
+        CHECK(lanHostAllowed(origins, port, "192.168.1.20") == bare);
+        CHECK(lanHostAllowed(origins, port, "[fe80::1]") == bare);
+        CHECK_FALSE(lanHostAllowed(origins, port, "studio-pc:"));
+        CHECK_FALSE(lanHostAllowed(origins, port, "studio-pc:1"));
+        CHECK_FALSE(lanHostAllowed(origins, port, "https://studio-pc"));
+        CHECK_FALSE(lanHostAllowed(origins, port, ""));
+        CHECK(lanOriginAllowed(origins, port, "https://studio-pc" + suffix));
+        CHECK(lanOriginAllowed(origins, port, "https://studio-pc") == bare);
+        CHECK(lanOriginAllowed(origins, port, "https://[fe80::1]") == bare);
+        CHECK_FALSE(lanOriginAllowed(origins, port, "http://studio-pc"));
+        CHECK_FALSE(lanOriginAllowed(origins, port, "https://studio-pc:"));
+        CHECK_FALSE(lanOriginAllowed(origins, port, "studio-pc"));
+        CHECK_FALSE(lanOriginAllowed(origins, port, ""));
+    }
+    // The ready line's origins keep the port, 443 too: both forms are accepted.
+    CHECK(lanOrigins(names, 443).front() == "https://studio-pc:443");
+}

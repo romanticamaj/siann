@@ -1422,40 +1422,41 @@ struct ProtocolServer::Impl {
         return lanCredential(authorization->second.substr(prefix.size())).has_value();
     }
 
-    std::vector<std::string> lanOriginsNow() {
+    // The origins and the port the LAN listener is bound to.
+    struct LanBound {
+        std::vector<std::string> origins;
+        std::uint16_t port = 0;
+    };
+    LanBound lanBound() {
         std::lock_guard lock(lan->mutex);
-        return lan->origins;
+        return LanBound{lan->origins, lan->port};
     }
 
     // The request's Host when it names one of the origins with the listener's
-    // port (compared case-insensitively), else nullopt: 421 (DNS rebinding).
+    // port (compared case-insensitively; on port 443 also without the port, as
+    // a browser writes it), else nullopt: 421 (DNS rebinding).
     std::optional<std::string> lanHost(const HttpRequest& request) {
         auto host = request.headers.find("host");
         if (host == request.headers.end()) {
             return std::nullopt;
         }
-        const std::string given = detail::lowercase(host->second);
-        for (const std::string& origin : lanOriginsNow()) {
-            if (origin.substr(std::string_view("https://").size()) == given) {
-                return given;
-            }
+        std::string given = detail::lowercase(host->second);
+        const LanBound bound = lanBound();
+        if (!lanHostAllowed(bound.origins, bound.port, given)) {
+            return std::nullopt;
         }
-        return std::nullopt;
+        return given;
     }
 
-    // An Origin header, when present, is one of the origins.
-    bool lanOriginAllowed(const HttpRequest& request) {
+    // An Origin header, when present, is one of the origins (on port 443 also
+    // without the port).
+    bool lanOriginPermitted(const HttpRequest& request) {
         auto origin = request.headers.find("origin");
         if (origin == request.headers.end()) {
             return true;
         }
-        const std::string given = detail::lowercase(origin->second);
-        for (const std::string& allowed : lanOriginsNow()) {
-            if (allowed == given) {
-                return true;
-            }
-        }
-        return false;
+        const LanBound bound = lanBound();
+        return lanOriginAllowed(bound.origins, bound.port, detail::lowercase(origin->second));
     }
 
     static HttpResponse misdirected() { return HttpResponse{421, "text/plain", {}, {}}; }
@@ -1464,7 +1465,7 @@ struct ProtocolServer::Impl {
         if (!lanHost(request)) {
             return misdirected();
         }
-        if (!lanOriginAllowed(request)) {
+        if (!lanOriginPermitted(request)) {
             return jsonResponse(403, httpError("origin_not_allowed", "this Origin is not allowed"));
         }
         return std::nullopt;
@@ -1481,7 +1482,7 @@ struct ProtocolServer::Impl {
     }
 
     HttpResponse lanRoute(const HttpRequest& request) {
-        if (!lanOriginAllowed(request)) {
+        if (!lanOriginPermitted(request)) {
             return jsonResponse(403, httpError("origin_not_allowed", "this Origin is not allowed"));
         }
         if (request.path == "/v0/pair") {

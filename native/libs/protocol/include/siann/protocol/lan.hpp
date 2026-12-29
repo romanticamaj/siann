@@ -57,6 +57,15 @@ LanNames lanNames(std::string_view hostName, const std::vector<std::string>& add
 // "https://<name>:<port>" for every DNS name, then every address (IPv6 in brackets).
 std::vector<std::string> lanOrigins(const LanNames& names, std::uint16_t port);
 
+// Whether a request's Host (lowercase) names the listener bound to `port`: the
+// host and port of one of `origins`, exactly. On port 443, and only there, the
+// name alone is accepted too: a browser leaves https's default port out
+// (protocol-lan-v0.md, The LAN listener).
+bool lanHostAllowed(const std::vector<std::string>& origins, std::uint16_t port, std::string_view host);
+// The same for an Origin header (lowercase): one of `origins`, and on port 443
+// also without ":443".
+bool lanOriginAllowed(const std::vector<std::string>& origins, std::uint16_t port, std::string_view origin);
+
 // true for 127.0.0.0/8, ::1 and "localhost".
 bool isLoopbackAddress(std::string_view address) noexcept;
 
