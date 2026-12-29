@@ -125,6 +125,16 @@ TEST_CASE("fuzz smoke: command and plan JSON", "[fuzz]") {
     smoke("command_json", siann::fuzz::commandJson);
 }
 
+// m7-lan-mode (docs/schemas/protocol-lan-v0.md, Served UI and Pairing): the
+// LAN listener's request paths and POST /v0/pair bodies, before any credential.
+TEST_CASE("fuzz smoke: the served UI's path parser", "[fuzz][lan]") {
+    smoke("lan_static_path", siann::fuzz::lanStaticPath);
+}
+
+TEST_CASE("fuzz smoke: the pairing body", "[fuzz][lan]") {
+    smoke("lan_pair_body", siann::fuzz::lanPairBody);
+}
+
 TEST_CASE("the decoders' committed seeds are frames they accept", "[fuzz]") {
     // The corpora start from real frames (fixtures/protocol), so the fuzzer
     // begins past the header checks.

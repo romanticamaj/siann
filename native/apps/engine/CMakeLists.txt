@@ -69,7 +69,9 @@ if(SIANN_BUILD_TESTS)
   target_link_libraries(siann_engine_launch_tests PRIVATE siann_engine_app siann_rt_alloc_guard
     siann_third_party_ixwebsocket Catch2::Catch2WithMain)
   # hosting_checks.hpp runs blocks through the third-party plugin in this process.
+  # libs/protocol/src: the TLS client's Mbed TLS setup (tls.hpp, m7-lan-mode).
   target_include_directories(siann_engine_launch_tests PRIVATE tests "${PROJECT_SOURCE_DIR}/libs/protocol/tests"
+    "${PROJECT_SOURCE_DIR}/libs/protocol/src"
     "${PROJECT_SOURCE_DIR}/libs/playback/tests/support" "${PROJECT_SOURCE_DIR}/libs/host_common/tests"
     "${PROJECT_SOURCE_DIR}/libs/media/tests")
   target_compile_definitions(siann_engine_launch_tests PRIVATE "SIANN_FIXTURES_DIR=\"${SIANN_FIXTURES_DIR}\"")

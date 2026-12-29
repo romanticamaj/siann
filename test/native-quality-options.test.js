@@ -15,7 +15,9 @@ const ROOT_CMAKE = path.join(NATIVE, 'CMakeLists.txt');
 const SANITIZERS = path.join(NATIVE, 'tools', 'sanitizer-suppressions');
 const FUZZ = path.join(NATIVE, 'fuzz');
 // One target per harness function of native/fuzz/include/siann/fuzz/harness.hpp.
-const FUZZ_TARGETS = ['protocol_frame', 'ws_request', 'meter_frame', 'loudness_frame', 'mcp_http', 'command_json'];
+const FUZZ_TARGETS = ['protocol_frame', 'ws_request', 'meter_frame', 'loudness_frame', 'mcp_http', 'command_json',
+  // m7-lan-mode: the served UI's path parser and the pairing body.
+  'lan_static_path', 'lan_pair_body'];
 
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 // The CMake text without comments.

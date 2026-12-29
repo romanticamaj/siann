@@ -19,6 +19,10 @@ public:
 
     void setHandlers(TransportHandlers handlers) override;
     Listening listen(const std::string& host, std::uint16_t port) override;
+    // TLS through Mbed TLS (ADR-0020), the 10 second handshake deadline off the
+    // accept loop, at most tls.maxConnections connections and tls.maxMessageBytes
+    // per incoming WebSocket message.
+    Listening listenTls(const std::string& host, std::uint16_t port, const TlsListenOptions& tls) override;
     void stop() override;
     void send(ConnectionId connection, const std::string& text) override;
     void sendBinary(ConnectionId connection, const std::string& bytes) override;
@@ -26,6 +30,8 @@ public:
     void close(ConnectionId connection, int code, const std::string& reason) override;
 
 private:
+    Listening listenWith(const std::string& host, std::uint16_t port, const TlsListenOptions* tls);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

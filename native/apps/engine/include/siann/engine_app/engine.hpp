@@ -9,6 +9,15 @@
 //                [--fake-callback-nanos N] [--fake-open-failures N]
 //                [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
 //                [--record-ring-frames N] [--test-writer-stall-millis N]
+//                [--lan --lan-state <dir> [--lan-host 0.0.0.0] [--lan-port 0]
+//                 [--ui-dir <dir>] [--lan-forget-clients]]
+//
+// --host takes a loopback address only (host_not_loopback otherwise). --lan opens
+// the second, TLS listener of docs/schemas/protocol-lan-v0.md (m7-lan-mode): its
+// certificate, key and paired clients live in --lan-state (never inside the
+// bundle), --ui-dir is the LAN bundle it serves at /, and the ready line gains
+// lan {port, origins, fingerprint, pairingCode?, pairingExpiresInMs?}. Its launch
+// errors are lan_state_insecure, lan_state_unusable and lan_bind_failed.
 //
 // --plugin-dir adds a directory the plugin registry is filled from, beside the
 // standard ones (one on a UNC path or inside the bundle is a usage error);

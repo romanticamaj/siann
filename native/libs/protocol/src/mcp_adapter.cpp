@@ -223,6 +223,10 @@ const std::vector<McpExclusion> kNotMcp = {
     {"engine.input_meters",
      "level of the hardware inputs for the person at the console: a display aid on the realtime channel, not "
      "session state"},
+    {"lan.pairing_start", "who may control the engine from the network is the user's decision, never an agent's (protocol-lan-v0.md, Client methods)"},
+    {"lan.pairing_cancel", "who may control the engine from the network is the user's decision, never an agent's (protocol-lan-v0.md, Client methods)"},
+    {"lan.clients", "who may control the engine from the network is the user's decision, never an agent's (protocol-lan-v0.md, Client methods)"},
+    {"lan.revoke", "who may control the engine from the network is the user's decision, never an agent's (protocol-lan-v0.md, Client methods)"},
 };
 
 HttpResponse reply(int status, std::string body, Headers headers = {}) {

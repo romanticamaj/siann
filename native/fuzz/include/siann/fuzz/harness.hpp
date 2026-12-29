@@ -47,6 +47,13 @@ void mcpHttp(const std::uint8_t* data, std::size_t size);
 // document.
 void commandJson(const std::uint8_t* data, std::size_t size);
 
+// lan_static_path and lan_pair_body (m7-lan-mode): what the LAN listener reads
+// before any credential, the request path of the served UI (percent-decoded,
+// split into segments, given a content type) and the POST /v0/pair body (with
+// the typed code normalised).
+void lanStaticPath(const std::uint8_t* data, std::size_t size);
+void lanPairBody(const std::uint8_t* data, std::size_t size);
+
 // Whether the decoders accept the bytes (the smoke test checks that the seeds
 // are real frames).
 bool meterFrameDecodes(const std::uint8_t* data, std::size_t size);

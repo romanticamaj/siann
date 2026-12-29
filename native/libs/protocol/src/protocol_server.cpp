@@ -12,6 +12,7 @@
 #include <exception>
 #include <filesystem>
 #include <initializer_list>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -27,6 +28,7 @@
 #include "agent_registry.hpp"
 #include "agent_requests.hpp"
 #include "jobs.hpp"
+#include "lan_internal.hpp"
 #include "mcp_adapter.hpp"
 #include "request_inbox.hpp"
 #include "siann/protocol/about.hpp"
@@ -215,6 +217,14 @@ std::string httpError(const std::string& code, const std::string& message) {
     return jcs::canonicalize(Value(Object{{"ok", Value(false)}, {"error", errorValue(code, message)}}));
 }
 
+// A LAN connection's credential, from its auth frame (m7-lan-mode): the paired
+// client, its paired name and its scope. Never read from a request.
+struct LanCredential {
+    std::string clientId;
+    std::string name;
+    LanScope scope = LanScope::read_only;
+};
+
 struct Pending {
     ConnectionId connection = 0;
     std::string requestId;
@@ -237,7 +247,19 @@ struct Pending {
     std::string clientName{};
     std::string agentId{};
     std::string tool{};
+    // m7-lan-mode: set for a request on a LAN connection (the credential it
+    // authenticated with); the scope table checks it.
+    std::optional<LanCredential> lan{};
 };
+
+// The idempotency cache's key (Protocol v0 item 5, m7-lan-mode): the credential,
+// then the requestId. Another credential repeating a requestId is a new request.
+std::string cacheKey(const Pending& request) {
+    if (request.lan) {
+        return "lan:" + request.lan->clientId + "\n" + request.requestId;
+    }
+    return std::string(request.scope ? "mcp" : "ui") + "\n" + request.requestId;
+}
 
 // An open fader gesture (Protocol v0 item 24): who holds it and since when it
 // was last renewed. Command thread only.
@@ -328,6 +350,61 @@ struct Connection {
     bool authenticated = false;
     bool realtime = false;  // opened on kRealtimePath: binary frames only
     std::string clientName{};  // the auth frame's client.name, sanitised
+    bool lan = false;  // opened on the LAN listener (m7-lan-mode)
+    std::optional<LanCredential> lanClient{};  // once authenticated there
+    // A LAN connection: since when it is unauthenticated (its opening, or its
+    // client's revocation). It has LanOptions::authDeadline from then.
+    std::chrono::steady_clock::time_point unauthenticatedSince{};
+    // Its deadline passed and its close was asked for: no frame of it is read
+    // any more, and it counts for nothing until the close completes.
+    bool expired = false;
+};
+
+// m7-lan-mode: a LAN connection's id carries this bit, so the two listeners'
+// ids never meet in the server's tables.
+constexpr ConnectionId kLanBit = ConnectionId{1} << 62;
+
+bool lanConnection(ConnectionId connection) noexcept {
+    return (connection & kLanBit) != 0;
+}
+
+// Both listeners behind one Transport, for the event stream, the realtime
+// channel and every reply: a call goes to the transport that owns the id.
+class ListenerMux final : public Transport {
+public:
+    ListenerMux(Transport& loopback, Transport* lan) : loopback_(loopback), lan_(lan) {}
+
+    void setHandlers(TransportHandlers) override {}
+    Listening listen(const std::string&, std::uint16_t) override {
+        throw std::logic_error("the protocol server listens on each transport itself");
+    }
+    void stop() override {}
+    void send(ConnectionId connection, const std::string& text) override {
+        if (Transport* owner = route(connection)) {
+            owner->send(local(connection), text);
+        }
+    }
+    void sendBinary(ConnectionId connection, const std::string& bytes) override {
+        if (Transport* owner = route(connection)) {
+            owner->sendBinary(local(connection), bytes);
+        }
+    }
+    std::size_t bufferedAmount(ConnectionId connection) const override {
+        const Transport* owner = route(connection);
+        return owner != nullptr ? owner->bufferedAmount(local(connection)) : 0;
+    }
+    void close(ConnectionId connection, int code, const std::string& reason) override {
+        if (Transport* owner = route(connection)) {
+            owner->close(local(connection), code, reason);
+        }
+    }
+
+private:
+    Transport* route(ConnectionId connection) const { return lanConnection(connection) ? lan_ : &loopback_; }
+    static ConnectionId local(ConnectionId connection) { return connection & ~kLanBit; }
+
+    Transport& loopback_;
+    Transport* lan_;
 };
 
 // plan.submit's params (spec, "Plans", decisions of 2026-11-15): anything else,
@@ -414,6 +491,7 @@ const std::vector<std::string_view> kMethods = {
     "automation.arm",  "automation.arm_state",
     "engine.set_main_output", "engine.test_tone", "engine.input_meters",
     "render.bounce",
+    "lan.pairing_start", "lan.pairing_cancel", "lan.clients", "lan.revoke",
 };
 
 // m6c-bounce: the methods that would take the transport, the device or the heard
@@ -950,19 +1028,21 @@ bool validRenderName(const std::string& name) {
 
 struct ProtocolServer::Impl {
     Impl(Transport& t, session::Session& s, ServerOptions o)
-        : transport(t),
+        : loopback(t),
+          mux(t, o.lan ? o.lan->transport : nullptr),
+          transport(mux),
           session(&s),
           options(std::move(o)),
           token(randomHex(32)),
           mcpToken(distinctHex(token)),
           sessionId("ses_" + randomHex(16)),
           inbox(options.inboxCapacity),
-          events(t, sessionId,
+          events(mux, sessionId,
                  StreamPosition{0, s.history().head().envelope.id,
                                 hash::formatHash(s.history().head().envelope.documentHash), json::Value()},
                  options.events),
           readModel(options.syncChunkEntities),
-          realtime(t, options.realtime),
+          realtime(mux, options.realtime),
           jobs(options.jobs.workerThread, [this] { inbox.wake(); }),
           agents(options.agentsRetained, [this] { return steadyNow(); }, [this] { inbox.wake(); }),
           mcp(
@@ -976,8 +1056,55 @@ struct ProtocolServer::Impl {
         if (!options.clock) {
             options.clock = nowUtc;
         }
+        if (options.lan) {
+            setUpLan();
+        }
     }
 
+    // LAN mode (docs/schemas/protocol-lan-v0.md), when ServerOptions::lan is set.
+    struct LanMode {
+        LanMode(LanOptions o, detail::WallClock wall, detail::SteadyClock steady, RandomSource random)
+            : options(std::move(o)),
+              wallClock(wall),
+              pairing(std::move(steady), random),
+              clients(options.stateDir / std::string(detail::kClientsFile), wall, random) {}
+        LanOptions options;
+        detail::WallClock wallClock;
+        detail::LanPairing pairing;
+        detail::LanClients clients;
+        LanNames names;
+        LanCertificate certificate;
+        std::mutex mutex;  // guards origins and port, written once start() bound
+        std::vector<std::string> origins;
+        std::uint16_t port = 0;
+        // One POST /v0/pair from match to use, and a revocation with the voiding
+        // of the revoked client's code. Never taken under `Impl::mutex` or with it.
+        std::mutex pairMutex;
+    };
+    std::unique_ptr<LanMode> lan;
+
+    void setUpLan() {
+        LanOptions given = *options.lan;
+        if (given.transport == nullptr) {
+            throw std::invalid_argument("ServerOptions::lan needs a transport");
+        }
+        prepareLanStateDir(given.stateDir);
+        detail::WallClock wall = given.wallClock ? given.wallClock : [] { return std::chrono::system_clock::now(); };
+        RandomSource random = given.random ? given.random : psaRandomSource();
+        lan = std::make_unique<LanMode>(given, wall, [this] { return steadyNow(); }, random);
+        lan->clients.load();
+        if (given.forgetClients) {
+            lan->clients.forgetAll();
+        }
+        const LanIdentity identity = given.identity ? given.identity() : systemLanIdentity();
+        const bool everywhere = given.host == "0.0.0.0" || given.host == "::";
+        const std::vector<std::string> addresses = everywhere ? identity.addresses : std::vector<std::string>{given.host};
+        lan->names = lanNames(identity.hostName, addresses, isLoopbackAddress(given.host));
+        lan->certificate = loadOrCreateLanCertificate(given.stateDir, lan->names, wall());
+    }
+
+    Transport& loopback;  // the loopback listener's transport
+    ListenerMux mux;      // both listeners, by connection id
     Transport& transport;
     session::Session* session;  // command thread; session.open replaces it
     ServerOptions options;
@@ -1007,7 +1134,7 @@ struct ProtocolServer::Impl {
     std::map<std::string, std::string, std::less<>> peaksJobs;  // hex -> jobId
 
     std::mutex pumpMutex;                          // one consumer at a time
-    std::unordered_map<std::string, std::string> cache;  // requestId -> response text
+    std::unordered_map<std::string, std::string> cache;  // cacheKey(request) -> response text
     std::deque<std::string> cacheOrder;
     // Open gestures by leaseKey(target); command thread, under pumpMutex.
     std::map<std::string, Lease> leases;
@@ -1167,12 +1294,15 @@ struct ProtocolServer::Impl {
     // A transport thread: GET (and the CORS preflight of) /v0/peaks/<hex>,
     // answered from the cache file or by queueing its computation, never
     // through the command thread.
-    HttpResponse onPeaks(const HttpRequest& request) {
+    // `onLan`: the LAN listener, which has checked Host and Origin already and
+    // takes a paired client's token (m7-lan-mode).
+    HttpResponse onPeaks(const HttpRequest& request, bool onLan = false) {
         auto origin = request.headers.find("origin");
         const bool hasOrigin = origin != request.headers.end();
         const bool originAllowed =
-            !hasOrigin || std::find(options.allowedOrigins.begin(), options.allowedOrigins.end(), origin->second) !=
-                              options.allowedOrigins.end();
+            onLan || !hasOrigin ||
+            std::find(options.allowedOrigins.begin(), options.allowedOrigins.end(), origin->second) !=
+                options.allowedOrigins.end();
         const auto cors = [&](HttpResponse response) {
             if (hasOrigin && originAllowed) {
                 response.headers["Access-Control-Allow-Origin"] = origin->second;
@@ -1190,7 +1320,7 @@ struct ProtocolServer::Impl {
             preflight.headers["Access-Control-Max-Age"] = "600";
             return preflight;
         }
-        if (!authorized(request, token)) {
+        if (onLan ? !lanBearer(request) : !authorized(request, token)) {
             return cors(unauthenticated());
         }
         if (!originAllowed) {
@@ -1263,6 +1393,310 @@ struct ProtocolServer::Impl {
         return jsonResponse(404, httpError("not_found", "no route for this method and path"));
     }
 
+    // ---- LAN mode (docs/schemas/protocol-lan-v0.md) -----------------------
+
+    static Value lanClientJson(const LanCredential& client) {
+        return Value(Object{{"clientId", Value(client.clientId)},
+                            {"scope", Value(std::string(lanScopeName(client.scope)))}});
+    }
+
+    // A transport thread: the paired client of a WebSocket auth frame's token.
+    std::optional<LanCredential> lanSocketCredential(const std::string& presented) {
+        std::optional<LanCredential> client = lanCredential(presented);
+        if (client && lan->options.authenticated) {
+            lan->options.authenticated();
+        }
+        return client;
+    }
+
+    // Any thread: the paired client of a presented token.
+    std::optional<LanCredential> lanCredential(const std::string& presented) {
+        if (!lan) {
+            return std::nullopt;
+        }
+        const std::optional<detail::LanClient> client = lan->clients.authenticate(presented);
+        if (!client) {
+            return std::nullopt;
+        }
+        return LanCredential{client->clientId, client->name, client->scope};
+    }
+
+    bool lanBearer(const HttpRequest& request) {
+        auto authorization = request.headers.find("authorization");
+        constexpr std::string_view prefix = "Bearer ";
+        if (authorization == request.headers.end() || authorization->second.rfind(prefix, 0) != 0) {
+            return false;
+        }
+        return lanCredential(authorization->second.substr(prefix.size())).has_value();
+    }
+
+    // The origins and the port the LAN listener is bound to.
+    struct LanBound {
+        std::vector<std::string> origins;
+        std::uint16_t port = 0;
+    };
+    LanBound lanBound() {
+        std::lock_guard lock(lan->mutex);
+        return LanBound{lan->origins, lan->port};
+    }
+
+    // The request's Host when it names one of the origins with the listener's
+    // port (compared case-insensitively; on port 443 also without the port, as
+    // a browser writes it), else nullopt: 421 (DNS rebinding).
+    std::optional<std::string> lanHost(const HttpRequest& request) {
+        auto host = request.headers.find("host");
+        if (host == request.headers.end()) {
+            return std::nullopt;
+        }
+        std::string given = detail::lowercase(host->second);
+        const LanBound bound = lanBound();
+        if (!lanHostAllowed(bound.origins, bound.port, given)) {
+            return std::nullopt;
+        }
+        return given;
+    }
+
+    // An Origin header, when present, is one of the origins (on port 443 also
+    // without the port).
+    bool lanOriginPermitted(const HttpRequest& request) {
+        auto origin = request.headers.find("origin");
+        if (origin == request.headers.end()) {
+            return true;
+        }
+        const LanBound bound = lanBound();
+        return lanOriginAllowed(bound.origins, bound.port, detail::lowercase(origin->second));
+    }
+
+    static HttpResponse misdirected() { return HttpResponse{421, "text/plain", {}, {}}; }
+
+    std::optional<HttpResponse> lanUpgrade(const HttpRequest& request) {
+        if (!lanHost(request)) {
+            return misdirected();
+        }
+        if (!lanOriginPermitted(request)) {
+            return jsonResponse(403, httpError("origin_not_allowed", "this Origin is not allowed"));
+        }
+        return std::nullopt;
+    }
+
+    // A transport thread of the LAN listener: every plain HTTP request.
+    HttpResponse lanHttp(const HttpRequest& request) {
+        const std::optional<std::string> host = lanHost(request);
+        HttpResponse response = !host ? misdirected() : lanRoute(request);
+        for (auto& [name, value] : detail::lanSecurityHeaders(host.value_or(""))) {
+            response.headers[name] = value;
+        }
+        return response;
+    }
+
+    HttpResponse lanRoute(const HttpRequest& request) {
+        if (!lanOriginPermitted(request)) {
+            return jsonResponse(403, httpError("origin_not_allowed", "this Origin is not allowed"));
+        }
+        if (request.path == "/v0/pair") {
+            return lanPair(request);
+        }
+        if (request.path == kMcpPath) {
+            // /v0/mcp does not exist on the LAN listener.
+            return jsonResponse(404, httpError("not_found", "no route for this method and path"));
+        }
+        if (request.path.rfind(kPeaksPrefix, 0) == 0) {
+            return onPeaks(request, true);
+        }
+        if (request.path == "/v0/health") {
+            if (request.method != "GET") {
+                return jsonResponse(405, httpError("method_not_allowed", "GET /v0/health only"));
+            }
+            if (!lanBearer(request)) {
+                return unauthenticated();
+            }
+            return jsonResponse(200, R"({"ok":true})");
+        }
+        return detail::serveStatic(lan->options.uiDir, request);
+    }
+
+    // The LAN listener's certificate and limits: the pairing body is the one
+    // body it reads, and no request may declare a longer one.
+    TlsListenOptions lanListenOptions() const {
+        TlsListenOptions out{lan->certificate.certificatePem, lan->certificate.privateKeyPem};
+        out.maxBodyBytes = detail::kPairBodyLimit;
+        out.bodyPath = "/v0/pair";
+        return out;
+    }
+
+    // POST /v0/pair (protocol-lan-v0.md, Pairing). A transport thread.
+    HttpResponse lanPair(const HttpRequest& request) {
+        std::chrono::seconds retryAfter{0};
+        if (!lan->pairing.admit(retryAfter)) {
+            HttpResponse limited =
+                jsonResponse(429, httpError("rate_limited", "too many pairing requests; retry later"));
+            limited.headers["Retry-After"] = std::to_string(retryAfter.count());
+            return limited;
+        }
+        if (request.method != "POST") {
+            return jsonResponse(405, httpError("method_not_allowed", "POST /v0/pair only"));
+        }
+        const std::optional<detail::PairBody> body = detail::parsePairBody(request.body);
+        if (!body) {
+            return jsonResponse(400, httpError("bad_request", "the body is {\"code\": \"XXXX-XXXX\", \"name\"?: string}"));
+        }
+        std::lock_guard lock(lan->pairMutex);
+        const std::optional<detail::LanPairing::Code> code = lan->pairing.attempt(body->code);
+        // A code does not outlive the LAN client that made it: revoked (voided
+        // with the removal, under pairMutex) or expired since.
+        const bool orphaned = code && !code->madeBy.empty() && !lan->clients.find(code->madeBy);
+        if (orphaned) {
+            lan->pairing.cancel();
+        }
+        if (!code || orphaned) {
+            // The peer's address and never the code.
+            std::cerr << "siann-engine: lan: failed pairing attempt from "
+                      << (request.remoteAddress.empty() ? std::string("an unknown peer") : request.remoteAddress)
+                      << "\n";
+            return jsonResponse(403, httpError("pairing_failed", "pairing failed"));
+        }
+        if (lan->clients.size() >= detail::kMaxLanClients) {
+            return jsonResponse(403, httpError("lan_client_limit", "16 clients are paired; revoke one first"));
+        }
+        std::string name;
+        if (code->name) {
+            name = *code->name;
+        } else {
+            const Value given = body->name ? Value(*body->name) : Value(nullptr);
+            name = detail::sanitizeClientName(&given, "LAN client");
+        }
+        std::optional<detail::LanClients::Paired> paired = lan->clients.add(code->scope, name);
+        if (!paired) {
+            return jsonResponse(403, httpError("lan_client_limit", "16 clients are paired; revoke one first"));
+        }
+        lan->pairing.consume();
+        return jsonResponse(200, jcs::canonicalize(Value(Object{
+                                     {"ok", Value(true)},
+                                     {"clientId", Value(paired->client.clientId)},
+                                     {"token", Value(paired->token)},
+                                     {"scope", Value(std::string(lanScopeName(code->scope)))},
+                                     {"name", Value(paired->client.name)}})));
+    }
+
+    // Command thread: the sockets of the clients revoked or expired since the
+    // last call are closed.
+    void closeRemovedLanClients() {
+        if (!lan) {
+            return;
+        }
+        const std::vector<std::string> removed = lan->clients.takeRemoved();
+        if (removed.empty()) {
+            return;
+        }
+        {
+            // A code does not outlive its maker (an expired one: lan.revoke voided
+            // a revoked one's with the removal).
+            std::lock_guard lock(lan->pairMutex);
+            for (const std::string& clientId : removed) {
+                lan->pairing.cancelMadeBy(clientId);
+            }
+        }
+        std::vector<ConnectionId> doomed;
+        {
+            std::lock_guard lock(mutex);
+            for (auto& [id, connection] : connections) {
+                if (connection.lanClient &&
+                    std::find(removed.begin(), removed.end(), connection.lanClient->clientId) != removed.end()) {
+                    // The close below only starts: until it completes the socket is
+                    // no longer the client's. A frame it still sends is
+                    // unauthenticated, and no event or realtime frame goes to it.
+                    connection.authenticated = false;
+                    connection.lanClient.reset();
+                    connection.unauthenticatedSince = steadyNow();
+                    events.unsubscribe(id);
+                    realtime.remove(id);
+                    doomed.push_back(id);
+                }
+            }
+        }
+        for (const ConnectionId id : doomed) {
+            transport.close(id, kClosePolicy, "invalid_token");
+        }
+    }
+
+    bool lanClientConnected(const std::string& clientId) {
+        std::lock_guard lock(mutex);
+        for (const auto& [id, connection] : connections) {
+            (void)id;
+            if (connection.lanClient && connection.lanClient->clientId == clientId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The lan.* client methods (protocol-lan-v0.md, Client methods). Command thread.
+    std::string lanMethod(const Pending& request) {
+        const std::string& method = request.method;
+        if (!lan) {
+            throw ProtocolError("not_supported", method + ": the engine was started without --lan");
+        }
+        if (method == "lan.pairing_start") {
+            onlyParams(request.params, {"scope", "name"}, method);
+            const std::optional<LanScope> scope = parseLanScope(requireString(request.params, "scope", method));
+            if (!scope) {
+                throw ProtocolError("invalid_params", "lan.pairing_start: scope is read_only, operate or approve");
+            }
+            std::optional<std::string> name;
+            if (const Value* given = request.params.find("name")) {
+                if (given->kind() != Value::Kind::string) {
+                    throw ProtocolError("invalid_params", "lan.pairing_start: name must be a string");
+                }
+                std::string clean = detail::sanitizeClientName(given, "");
+                if (clean.empty()) {
+                    throw ProtocolError("invalid_params", "lan.pairing_start: name is 1 to 64 characters");
+                }
+                name = std::move(clean);
+            }
+            if (lan->clients.size() >= detail::kMaxLanClients) {
+                throw ProtocolError("lan_client_limit", "lan.pairing_start: 16 clients are paired; revoke one first");
+            }
+            const detail::LanPairing::Code code =
+                lan->pairing.start(*scope, std::move(name), request.lan ? request.lan->clientId : std::string());
+            return success(request.requestId,
+                           Value(Object{{"code", Value(code.code)},
+                                        {"expiresInMs", Value(static_cast<double>(code.expiresIn.count()))}}));
+        }
+        if (method == "lan.pairing_cancel") {
+            onlyParams(request.params, {}, method);
+            lan->pairing.cancel();
+            return success(request.requestId, Value(Object{}));
+        }
+        if (method == "lan.clients") {
+            onlyParams(request.params, {}, method);
+            Array clients;
+            for (const detail::LanClient& client : lan->clients.list()) {
+                clients.push_back(Value(Object{{"clientId", Value(client.clientId)},
+                                               {"name", Value(client.name)},
+                                               {"scope", Value(std::string(lanScopeName(client.scope)))},
+                                               {"createdAt", Value(client.createdAt)},
+                                               {"lastSeenAt", Value(client.lastSeenAt)},
+                                               {"connected", Value(lanClientConnected(client.clientId))}}));
+            }
+            return success(request.requestId, Value(Object{{"clients", Value(std::move(clients))}}));
+        }
+        // lan.revoke
+        onlyParams(request.params, {"clientId"}, method);
+        const std::string& clientId = requireString(request.params, "clientId", method);
+        {
+            // One step for POST /v0/pair, which holds pairMutex from the match to
+            // the new client: it cannot use this client's code between the
+            // removal and the voiding.
+            std::lock_guard lock(lan->pairMutex);
+            if (!lan->clients.revoke(clientId)) {
+                throw ProtocolError("not_found", "lan.revoke: no paired client " + clientId);
+            }
+            lan->pairing.cancelMadeBy(clientId);
+        }
+        closeRemovedLanClients();
+        return success(request.requestId, Value(Object{}));
+    }
+
     // Any thread: an MCP tool call into the inbox, under the current session.
     bool submitMcp(std::string requestId, std::string method, Value params, detail::McpCaller caller,
                    std::function<void(const std::string&)> done) {
@@ -1275,8 +1709,96 @@ struct ProtocolServer::Impl {
     }
 
     void onOpen(ConnectionId connection, const std::string& path) {
-        std::lock_guard lock(mutex);
-        connections[connection] = Connection{false, path == kRealtimePath};
+        std::vector<ConnectionId> late;
+        {
+            std::lock_guard lock(mutex);
+            Connection opened{false, path == kRealtimePath};
+            opened.lan = lanConnection(connection);
+            if (opened.lan && lan) {
+                // A peer that is not paired can open sockets too: the ones past
+                // their deadline go first, so this open is counted without them.
+                const auto now = steadyNow();
+                late = expireLanSockets(now);
+                opened.unauthenticatedSince = now;
+                if (unauthenticatedLanSockets() < lanUnauthenticatedCap()) {
+                    connections[connection] = std::move(opened);
+                    connection = 0;
+                }
+                // Over the cap it is never registered: its frames find no
+                // connection, and its close ends nothing.
+            } else {
+                connections[connection] = std::move(opened);
+                connection = 0;
+            }
+        }
+        // Outside the lock: a close may call onClose.
+        closeLate(late);
+        if (connection != 0) {
+            transport.close(connection, kClosePolicy, "too_many_unauthenticated");
+        }
+    }
+
+    // Before authentication on the LAN listener (protocol-lan-v0.md, Opt-in).
+    // These run under `mutex`.
+    bool lanAuthLate(const Connection& connection, std::chrono::steady_clock::time_point now) const {
+        return connection.lan && !connection.authenticated && !connection.expired &&
+               now - connection.unauthenticatedSince >= lan->options.authDeadline;
+    }
+
+    bool lanAuthOverdue(const Connection& connection) const {
+        return lan && lanAuthLate(connection, steadyNow());
+    }
+
+    // Marks every LAN connection past its deadline and returns them, to close
+    // outside the lock.
+    std::vector<ConnectionId> expireLanSockets(std::chrono::steady_clock::time_point now) {
+        std::vector<ConnectionId> late;
+        for (auto& [id, connection] : connections) {
+            if (lanAuthLate(connection, now)) {
+                connection.expired = true;
+                events.unsubscribe(id);
+                realtime.remove(id);
+                late.push_back(id);
+            }
+        }
+        return late;
+    }
+
+    std::size_t unauthenticatedLanSockets() const {
+        std::size_t count = 0;
+        for (const auto& [id, connection] : connections) {
+            (void)id;
+            if (connection.lan && !connection.authenticated && !connection.expired) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    // Below the listener's connections, whatever the options ask for: a peer
+    // that holds no token never takes the last one.
+    std::size_t lanUnauthenticatedCap() const {
+        const std::size_t listener = TlsListenOptions{}.maxConnections;
+        return std::min(lan->options.maxUnauthenticated, listener - 1);
+    }
+
+    void closeLate(const std::vector<ConnectionId>& late) {
+        for (const ConnectionId id : late) {
+            transport.close(id, kClosePolicy, "auth_timeout");
+        }
+    }
+
+    // The command thread, each pump: the LAN sockets past their deadline.
+    void closeLateLanSockets() {
+        if (!lan) {
+            return;
+        }
+        std::vector<ConnectionId> late;
+        {
+            std::lock_guard lock(mutex);
+            late = expireLanSockets(steadyNow());
+        }
+        closeLate(late);
     }
 
     void onClose(ConnectionId connection) {
@@ -1298,7 +1820,7 @@ struct ProtocolServer::Impl {
 
     // A realtime connection: one auth frame, then nothing but outgoing binary
     // frames. No text is ever sent on it; refusals are a close with a reason.
-    void onRealtimeMessage(ConnectionId connection, bool authenticated, const std::optional<Value>& parsed) {
+    void onRealtimeMessage(ConnectionId connection, bool authenticated, bool onLan, const std::optional<Value>& parsed) {
         if (authenticated) {
             realtime.remove(connection);
             transport.close(connection, kClosePolicy, "binary_only");
@@ -1311,17 +1833,46 @@ struct ProtocolServer::Impl {
             return;
         }
         const Value* given = stringMember(*parsed, "token");
-        if (given == nullptr || !sameSecret(given->asString(), token)) {
+        const std::optional<LanCredential> client =
+            given != nullptr && onLan ? lanSocketCredential(given->asString()) : std::nullopt;
+        const bool valid = given != nullptr && (onLan ? client.has_value() : sameSecret(given->asString(), token));
+        if (!valid) {
             transport.close(connection, kClosePolicy, "invalid_token");
             return;
         }
-        std::lock_guard lock(mutex);
-        auto it = connections.find(connection);
-        if (it == connections.end()) {
-            return;
+        const char* reason = "invalid_token";
+        {
+            std::lock_guard lock(mutex);
+            auto it = connections.find(connection);
+            if (it == connections.end()) {
+                return;
+            }
+            // Swept between its frame's arrival and here: its close was asked for.
+            if (it->second.expired) {
+                return;
+            }
+            if (lanAuthOverdue(it->second)) {
+                it->second.expired = true;
+                reason = "auth_timeout";
+            } else if (!lanClientGone(client)) {
+                it->second.authenticated = true;
+                it->second.lanClient = client;
+                realtime.add(connection);
+                return;
+            }
         }
-        it->second.authenticated = true;
-        realtime.add(connection);
+        // Past its deadline, or revoked between its token's acceptance and here:
+        // no connection.
+        transport.close(connection, kClosePolicy, reason);
+    }
+
+    // Under `mutex`: the client a token was accepted for a moment ago is paired
+    // no longer. A revocation removes the client first and then, under `mutex`,
+    // closes the connections registered as its own; this check, under the same
+    // lock, is for the connection that was not registered yet, so one of the two
+    // always sees the other. Lock order: `mutex`, then the clients' own lock.
+    bool lanClientGone(const std::optional<LanCredential>& client) {
+        return client && !lan->clients.find(client->clientId).has_value();
     }
 
     void reject(ConnectionId connection, const std::string& text, const std::string& code) {
@@ -1332,14 +1883,24 @@ struct ProtocolServer::Impl {
     void onMessage(ConnectionId connection, const std::string& text) {
         Connection state;
         std::string served;
+        bool late = false;
         {
             std::lock_guard lock(mutex);
             auto it = connections.find(connection);
-            if (it == connections.end()) {
+            if (it == connections.end() || it->second.expired) {
                 return;
+            }
+            // Past its deadline and not swept yet: its auth frame comes too late.
+            if (lanAuthOverdue(it->second)) {
+                it->second.expired = true;
+                late = true;
             }
             state = it->second;
             served = sessionId;
+        }
+        if (late) {
+            transport.close(connection, kClosePolicy, "auth_timeout");
+            return;
         }
         const bool authenticated = state.authenticated;
 
@@ -1349,7 +1910,7 @@ struct ProtocolServer::Impl {
         } catch (const json::ParseError&) {
         }
         if (state.realtime) {
-            onRealtimeMessage(connection, authenticated, parsed);
+            onRealtimeMessage(connection, authenticated, state.lan, parsed);
             return;
         }
         const bool isObject = parsed && parsed->kind() == Value::Kind::object;
@@ -1364,12 +1925,21 @@ struct ProtocolServer::Impl {
                 return;
             }
             const Value* given = stringMember(*parsed, "token");
-            if (given == nullptr || !sameSecret(given->asString(), token)) {
+            // Credentials are per listener (m7-lan-mode): the LAN listener takes
+            // paired client tokens only, the loopback listener the UI token only.
+            const std::optional<LanCredential> lanClient =
+                given != nullptr && state.lan ? lanSocketCredential(given->asString()) : std::nullopt;
+            const bool valid =
+                given != nullptr && (state.lan ? lanClient.has_value() : sameSecret(given->asString(), token));
+            const auto refuse = [this, connection] {
                 reject(connection,
                        jcs::canonicalize(Value(Object{{"type", Value("auth")},
                                                       {"ok", Value(false)},
                                                       {"error", errorValue("invalid_token", "wrong token")}})),
                        "invalid_token");
+            };
+            if (!valid) {
+                refuse();
                 return;
             }
             const Value* wantsEvents = parsed->find("events");
@@ -1381,32 +1951,63 @@ struct ProtocolServer::Impl {
             std::string name = detail::sanitizeClientName(
                 client != nullptr && client->kind() == Value::Kind::object ? client->find("name") : nullptr,
                 detail::kDefaultUiName);
+            // A LAN client's plans are named from its paired name (Scopes).
+            if (lanClient) {
+                name = lanClient->name;
+            }
             // Runs under the connection lock, which also guards sessionId.
-            const auto reply = [this](const StreamPosition& current) {
-                return jcs::canonicalize(Value(Object{{"type", Value("auth")},
-                                                      {"ok", Value(true)},
-                                                      {"sessionId", Value(sessionId)},
-                                                      {"revision", Value(current.revision)},
-                                                      {"documentHash", Value(current.documentHash)},
-                                                      {"seq", Value(std::to_string(current.seq))},
-                                                      {"meters", current.meters},
-                                                      {"pendingTakes", current.pendingTakes},
-                                                      {"about", aboutJson()}}));
+            const auto reply = [this, lanClient](const StreamPosition& current) {
+                Object out{{"type", Value("auth")},
+                           {"ok", Value(true)},
+                           {"sessionId", Value(sessionId)},
+                           {"revision", Value(current.revision)},
+                           {"documentHash", Value(current.documentHash)},
+                           {"seq", Value(std::to_string(current.seq))},
+                           {"meters", current.meters},
+                           {"pendingTakes", current.pendingTakes},
+                           {"about", aboutJson()}};
+                if (lanClient) {
+                    out.emplace_back("lan", lanClientJson(*lanClient));
+                }
+                return jcs::canonicalize(Value(std::move(out)));
             };
-            std::lock_guard lock(mutex);
-            auto it = connections.find(connection);
-            if (it == connections.end()) {
+            bool overdue = false;
+            {
+                std::lock_guard lock(mutex);
+                auto it = connections.find(connection);
+                if (it == connections.end()) {
+                    return;
+                }
+                // Swept between its frame's arrival and here: its close was
+                // asked for.
+                if (it->second.expired) {
+                    return;
+                }
+                if (lanAuthOverdue(it->second)) {
+                    it->second.expired = true;
+                    overdue = true;
+                } else if (!lanClientGone(lanClient)) {
+                    it->second.authenticated = true;
+                    it->second.clientName = std::move(name);
+                    it->second.lanClient = lanClient;
+                    // Under the connection lock, so a close cannot leave an outbox
+                    // behind; the stream sends the reply before any event.
+                    if (subscribe) {
+                        events.subscribe(connection, reply);
+                    } else {
+                        transport.send(connection, reply(events.position()));
+                    }
+                    return;
+                }
+            }
+            // Past its deadline, or revoked between its token's acceptance and
+            // here: neither registered nor subscribed. Outside the lock: a close
+            // may call onClose.
+            if (overdue) {
+                transport.close(connection, kClosePolicy, "auth_timeout");
                 return;
             }
-            it->second.authenticated = true;
-            it->second.clientName = std::move(name);
-            // Under the connection lock, so a close cannot leave an outbox
-            // behind; the stream sends the reply before any event.
-            if (subscribe) {
-                events.subscribe(connection, reply);
-            } else {
-                transport.send(connection, reply(events.position()));
-            }
+            refuse();
             return;
         }
 
@@ -1451,6 +2052,7 @@ struct ProtocolServer::Impl {
         Pending pending{connection, requestIdMember->asString(), served, method->asString(),
                         std::move(params), std::move(expectedRevision), {}, std::nullopt};
         pending.clientName = state.clientName;
+        pending.lan = state.lanClient;
         if (!inbox.tryPush(std::move(pending))) {
             transport.send(connection, failure(requestId, "queue_full", "the command inbox is full; retry"));
         }
@@ -2292,11 +2894,23 @@ struct ProtocolServer::Impl {
         }
     }
 
-    Value capabilitiesJson() const {
+    Value capabilitiesJson(const Pending& request) const {
         Array methods;
         for (const std::string_view name : kMethods) {
             methods.push_back(Value(std::string(name)));
         }
+        Value out = capabilitiesBody(std::move(methods));
+        // m7-lan-mode: a LAN connection learns its own scope, so it can hide
+        // what the scope denies; the server's check is what holds.
+        if (request.lan) {
+            Object fields = out.asObject();
+            fields.emplace_back("lan", lanClientJson(*request.lan));
+            out = Value(std::move(fields));
+        }
+        return out;
+    }
+
+    Value capabilitiesBody(Array methods) const {
         return Value(Object{
             {"about", aboutJson()},
             {"scope", Value(std::string(mcpScopeName(options.mcpScope)))},
@@ -2374,7 +2988,9 @@ struct ProtocolServer::Impl {
                                       // Protocol v0 item 46 (m5c-engine-io): the three come together.
                                       {"mainOutput", Value(deviceIo())},
                                       {"testTone", Value(deviceIo())},
-                                      {"inputMeters", Value(deviceIo())}})},
+                                      {"inputMeters", Value(deviceIo())},
+                                      // m7-lan-mode: the LAN listener and the lan.* methods.
+                                      {"lan", Value(lan != nullptr)}})},
             {"limits", Value(Object{{"syncChunkEntities", Value(static_cast<double>(options.syncChunkEntities))},
                                     {"inboxCapacity", Value(static_cast<double>(options.inboxCapacity))},
                                     {"idempotencyCapacity", Value(static_cast<double>(options.idempotencyCapacity))},
@@ -2453,12 +3069,12 @@ struct ProtocolServer::Impl {
         const command::Plan& plan = session->submitPlan(std::move(steps), std::move(readSet), base, std::move(metadata));
         if (fromMcp && !request.agentId.empty()) {
             planSubmitters_.emplace(*plan.hashText, request.agentId);
-            // The plan's actor is fixed by its first submission: an identical
-            // resubmission by another agent returns the stored plan and does not
-            // make that agent its actor.
-            if (session->plans().size() > plansBefore) {
-                planActors_.emplace(*plan.hashText, request.agentId);
-            }
+        }
+        // The plan's actor is fixed by its first submission: an identical
+        // resubmission by another agent or client returns the stored plan and
+        // does not make it the actor.
+        if (const std::string key = actorKey(request); !key.empty() && session->plans().size() > plansBefore) {
+            planActors_.emplace(*plan.hashText, key);
         }
         if (linked) {
             requestChanged(agentRequests.close(*linked, detail::RequestState::answered, *plan.hashText));
@@ -2498,13 +3114,28 @@ struct ProtocolServer::Impl {
         return request.scope.has_value() && *request.scope == McpScope::propose;
     }
 
+    // The plan author's rule (Scopes v0) holds for a propose MCP credential and,
+    // keyed on its clientId, for a LAN client with operate (m7-lan-mode).
+    static bool authorScoped(const Pending& request) {
+        return proposeScoped(request) || (request.lan && request.lan->scope == LanScope::operate);
+    }
+
+    // Who a plan or a proposal belongs to: the MCP agent, or "lan:<clientId>".
+    static std::string actorKey(const Pending& request) {
+        if (request.lan) {
+            return "lan:" + request.lan->clientId;
+        }
+        return request.agentId;
+    }
+
     bool actsFor(const Pending& request, const std::string& planHash) const {
         const auto it = planActors_.find(planHash);
-        return !request.agentId.empty() && it != planActors_.end() && it->second == request.agentId;
+        const std::string key = actorKey(request);
+        return !key.empty() && it != planActors_.end() && it->second == key;
     }
 
     void requirePlanActor(const Pending& request, const std::string& planHash, std::string_view method) const {
-        if (proposeScoped(request) && !actsFor(request, planHash)) {
+        if (authorScoped(request) && !actsFor(request, planHash)) {
             throw ProtocolError("not_plan_actor", std::string(method) + ": plan " + planHash +
                                                       " was submitted by another client");
         }
@@ -2512,11 +3143,12 @@ struct ProtocolServer::Impl {
 
     void requireProposalActor(const Pending& request, const command::BranchId& branch,
                               std::string_view method) const {
-        if (!proposeScoped(request)) {
+        if (!authorScoped(request)) {
             return;
         }
         const auto proposer = branchProposers_.find(branch);
-        if (!request.agentId.empty() && proposer != branchProposers_.end() && proposer->second == request.agentId) {
+        const std::string key = actorKey(request);
+        if (!key.empty() && proposer != branchProposers_.end() && proposer->second == key) {
             return;
         }
         if (const std::optional<std::string> plan = session->plans().proposedPlan(branch);
@@ -2681,7 +3313,7 @@ struct ProtocolServer::Impl {
         std::string response = success(request.requestId, requestResult(taken));
         requestChanged(taken);
         agents.acted(request.agentId, request.tool, options.clock());
-        remember(request.requestId, response);
+        remember(cacheKey(request), response);
         deliver(request, response);
     }
 
@@ -2719,7 +3351,7 @@ struct ProtocolServer::Impl {
             }
         } catch (const ProtocolError& e) {
             const std::string response = failure(Value(request.requestId), e.code(), e.what());
-            remember(request.requestId, response);
+            remember(cacheKey(request), response);
             deliver(request, response);
             return;
         }
@@ -2877,8 +3509,8 @@ struct ProtocolServer::Impl {
         const command::BranchId branch = session->proposePlan(planHash, options.actor, options.clock());
         // A branch id an earlier proposal used is the new proposal's.
         branchProposers_.erase(branch);
-        if (request.scope.has_value() && !request.agentId.empty()) {
-            branchProposers_.emplace(branch, request.agentId);
+        if (const std::string key = actorKey(request); (request.scope.has_value() || request.lan) && !key.empty()) {
+            branchProposers_.emplace(branch, key);
         }
         const command::Revision& revision = session->history().branchHead(branch);
         std::string response = success(request.requestId, Value(Object{{"branch", Value(branch)},
@@ -3497,7 +4129,10 @@ struct ProtocolServer::Impl {
                            Value(Object{{"commands", commandNamesJson()}, {"cascades", commandCascadesJson()}}));
         }
         if (method == "engine.capabilities") {
-            return success(request.requestId, capabilitiesJson());
+            return success(request.requestId, capabilitiesJson(request));
+        }
+        if (detail::lanClientMethod(method)) {
+            return lanMethod(request);
         }
         if (method == "plan.submit") {
             return planSubmit(request);
@@ -3999,14 +4634,14 @@ struct ProtocolServer::Impl {
         }
     }
 
-    void remember(const std::string& requestId, const std::string& response) {
+    void remember(const std::string& key, const std::string& response) {
         const std::size_t capacity = std::max<std::size_t>(options.idempotencyCapacity, 1);
         while (cacheOrder.size() >= capacity) {
             cache.erase(cacheOrder.front());
             cacheOrder.pop_front();
         }
-        cache.emplace(requestId, response);
-        cacheOrder.push_back(requestId);
+        cache.emplace(key, response);
+        cacheOrder.push_back(key);
     }
 
     void deliver(const Pending& request, const std::string& response) {
@@ -4021,8 +4656,38 @@ struct ProtocolServer::Impl {
     // does not cover its method (spec, Scopes v0). The scope comes from the
     // credential (Pending::scope), so the check holds whatever the adapter
     // sent; a method no tool maps is denied too.
-    std::optional<std::string> scopeDenied(const Pending& request) const {
+    std::optional<std::string> scopeDenied(Pending& request) const {
         const Value id(request.requestId);
+        // m7-lan-mode: who controls the engine from the network is the user's
+        // decision, never an agent's, whatever the MCP scope.
+        if (request.scope && detail::lanClientMethod(request.method)) {
+            return failure(id, "scope_denied", request.method + " is the user's: no MCP credential calls it");
+        }
+        // A LAN credential is checked against the scope table, and only there.
+        if (request.lan) {
+            // request.lan is what the connection authenticated as when the frame
+            // arrived. The client may have been revoked, or have expired, since:
+            // it is looked up again here, on the command thread, and the stored
+            // scope is the one checked and used from here on.
+            const std::optional<detail::LanClient> stored =
+                lan ? lan->clients.find(request.lan->clientId) : std::nullopt;
+            if (!stored) {
+                return failure(id, "invalid_token", "this client is no longer paired");
+            }
+            request.lan = LanCredential{stored->clientId, stored->name, stored->scope};
+            if (auto denied = detail::lanScopeDenied(request.lan->scope, request.method, recordingNow())) {
+                return failure(id, "scope_denied", *denied);
+            }
+            // Below approve, lan.revoke revokes the caller itself only.
+            if (request.method == "lan.revoke" && request.lan->scope != LanScope::approve) {
+                const Value* target = request.params.find("clientId");
+                if (target == nullptr || target->kind() != Value::Kind::string ||
+                    target->asString() != request.lan->clientId) {
+                    return failure(id, "scope_denied", "lan.revoke of another client needs the approve scope");
+                }
+            }
+            return std::nullopt;
+        }
         // Protocol v0 item 32 (Scopes v0, credential-bound methods), whatever
         // the scope: the agent's side is the MCP credential's, the user's side
         // the UI credential's.
@@ -4090,7 +4755,7 @@ struct ProtocolServer::Impl {
         expireRequestsOfGoneAgents();
         endPreviewOfGoneAgent();
         publishPreviewEnded();
-        for (const auto& request : requests) {
+        for (auto& request : requests) {
             if (request.closed) {
                 endConnection(request.connection);
                 continue;
@@ -4110,7 +4775,7 @@ struct ProtocolServer::Impl {
             }
             const bool cached = !uncachedMethod(request.method);
             if (cached) {
-                auto hit = cache.find(request.requestId);
+                auto hit = cache.find(cacheKey(request));
                 if (hit != cache.end()) {
                     deliver(request, hit->second);
                     continue;
@@ -4127,9 +4792,10 @@ struct ProtocolServer::Impl {
                 agents.acted(request.agentId, request.tool, options.clock());
             }
             if (cached) {
-                remember(request.requestId, response);
+                remember(cacheKey(request), response);
             }
             deliver(request, response);
+            closeRemovedLanClients();
         }
         std::vector<ConnectionId> overflow;
         {
@@ -4146,6 +4812,7 @@ struct ProtocolServer::Impl {
         syncDeviceList();
         publishEndedPasses();
         syncArmState();
+        closeRemovedLanClients();
         finishImports();
         finishRecovers();
         finishBounces();
@@ -4179,7 +4846,21 @@ ProtocolServer::ProtocolServer(Transport& transport, session::Session& session, 
     handlers.onMessage = [impl](ConnectionId connection, const std::string& text) { impl->onMessage(connection, text); };
     handlers.onClose = [impl](ConnectionId connection) { impl->onClose(connection); };
     handlers.onHttp = [impl](const HttpRequest& request) { return impl->onHttp(request); };
-    impl_->transport.setHandlers(std::move(handlers));
+    impl_->loopback.setHandlers(std::move(handlers));
+    if (impl_->lan) {
+        // The LAN listener's ids carry kLanBit from here on.
+        TransportHandlers lanHandlers;
+        lanHandlers.onUpgrade = [impl](const HttpRequest& request) { return impl->lanUpgrade(request); };
+        lanHandlers.onOpen = [impl](ConnectionId connection, const std::string& path) {
+            impl->onOpen(connection | kLanBit, path);
+        };
+        lanHandlers.onMessage = [impl](ConnectionId connection, const std::string& text) {
+            impl->onMessage(connection | kLanBit, text);
+        };
+        lanHandlers.onClose = [impl](ConnectionId connection) { impl->onClose(connection | kLanBit); };
+        lanHandlers.onHttp = [impl](const HttpRequest& request) { return impl->lanHttp(request); };
+        impl_->lan->options.transport->setHandlers(std::move(lanHandlers));
+    }
     impl_->refreshMediaTable();
     impl_->refreshPendingTakes();
     impl_->syncRecordState();  // the state the first record.changed is compared with
@@ -4194,7 +4875,27 @@ void ProtocolServer::start() {
     if (impl_->started) {
         return;
     }
-    impl_->port = impl_->transport.listen(impl_->options.host, impl_->options.port).port;
+    impl_->port = impl_->loopback.listen(impl_->options.host, impl_->options.port).port;
+    if (auto& lan = impl_->lan) {
+        std::uint16_t bound = 0;
+        try {
+            bound = lan->options.transport
+                        ->listenTls(lan->options.host, lan->options.port, impl_->lanListenOptions())
+                        .port;
+        } catch (const std::exception& e) {
+            impl_->loopback.stop();
+            throw LanLaunchError("lan_bind_failed", std::string("cannot listen on ") + lan->options.host + ": " + e.what());
+        }
+        {
+            std::lock_guard lock(lan->mutex);
+            lan->port = bound;
+            lan->origins = lanOrigins(lan->names, bound);
+        }
+        // The bootstrap code exists only while no paired client holds approve.
+        if (!lan->clients.anyApprover()) {
+            lan->pairing.start(LanScope::approve, std::nullopt);
+        }
+    }
     impl_->started = true;
     if (impl_->options.pumpThread) {
         impl_->running = true;
@@ -4228,7 +4929,10 @@ void ProtocolServer::stop() {
     }
     if (impl_->started) {
         // No transport thread is left waiting on an MCP answer after this.
-        impl_->transport.stop();
+        impl_->loopback.stop();
+        if (impl_->lan) {
+            impl_->lan->options.transport->stop();
+        }
         impl_->started = false;
     }
     // A running import or recovery is interrupted and ends cancelled before the
@@ -4243,6 +4947,7 @@ void ProtocolServer::stop() {
 
 std::size_t ProtocolServer::pump() {
     std::lock_guard lock(impl_->pumpMutex);
+    impl_->closeLateLanSockets();
     auto requests = impl_->inbox.drain();
     const std::size_t count = requests.size();
     impl_->handle(std::move(requests));
@@ -4264,6 +4969,27 @@ const std::string& ProtocolServer::sessionId() const noexcept {
 
 std::uint16_t ProtocolServer::port() const noexcept {
     return impl_->port;
+}
+
+std::optional<LanReady> ProtocolServer::lanReady() const {
+    auto& lan = impl_->lan;
+    if (!lan) {
+        return std::nullopt;
+    }
+    LanReady ready;
+    {
+        std::lock_guard lock(lan->mutex);
+        ready.port = lan->port;
+        ready.origins = lan->origins;
+    }
+    ready.fingerprint = lan->certificate.fingerprint;
+    if (!lan->clients.anyApprover()) {
+        if (const auto code = lan->pairing.outstanding()) {
+            ready.pairingCode = code->code;
+            ready.pairingExpiresInMs = code->expiresIn.count();
+        }
+    }
+    return ready;
 }
 
 void ProtocolServer::publishRevision(const command::Revision& revision) {

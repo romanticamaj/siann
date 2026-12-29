@@ -381,6 +381,10 @@ one of them is `-32602` (unknown tool).
 | `engine.set_main_output` | which hardware outputs carry the master is the user's choice about their own audio interface, not session state |
 | `engine.test_tone` | a tone from the user's speakers to check their wiring, heard by the person at the console |
 | `engine.input_meters` | level of the hardware inputs for the person at the console: a display aid on the realtime channel, not session state |
+| `lan.pairing_start` | who may control the engine from the network is the user's decision, never an agent's ([protocol-lan-v0.md](protocol-lan-v0.md), Client methods) |
+| `lan.pairing_cancel` | who may control the engine from the network is the user's decision, never an agent's ([protocol-lan-v0.md](protocol-lan-v0.md), Client methods) |
+| `lan.clients` | who may control the engine from the network is the user's decision, never an agent's ([protocol-lan-v0.md](protocol-lan-v0.md), Client methods) |
+| `lan.revoke` | who may control the engine from the network is the user's decision, never an agent's ([protocol-lan-v0.md](protocol-lan-v0.md), Client methods) |
 
 Maintainer note: `propose_plan` and `audition` under `propose` let an agent
 change what the user hears without changing main. If that is unwanted, flip

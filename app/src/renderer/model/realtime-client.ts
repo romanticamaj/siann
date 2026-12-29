@@ -27,7 +27,7 @@
 import { decodeLoudnessFrame, frameKind } from './loudness-frames';
 import { LoudnessStore } from './loudness-store';
 import { decodeMeterFrame, type MeterEntry, type MeterFrame, type MeterLegend } from './meter-frames';
-import type { SessionClient, SocketLike } from './session-client';
+import { endpointUrl, type SessionClient, type SocketLike } from './session-client';
 
 export const REALTIME_PATH = '/v1/realtime';
 
@@ -133,7 +133,7 @@ export class RealtimeClient {
     const current = this.#channel;
     if (current && !current.closed && current.connection === state.connections) return;
     this.#drop();
-    const socket = this.#options.createSocket(`ws://127.0.0.1:${endpoint.port}${REALTIME_PATH}`);
+    const socket = this.#options.createSocket(endpointUrl(endpoint, REALTIME_PATH, 'ws'));
     socket.binaryType = 'arraybuffer';
     const channel: Channel = { socket, connection: state.connections, closed: false };
     this.#channel = channel;

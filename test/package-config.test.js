@@ -130,6 +130,15 @@ test("collect-licenses copies the licence of every package bundled into the rend
   }
 });
 
+// m7-lan-mode (ADR-0020): the TLS library's notices ship beside IXWebSocket's.
+test('collect-licenses copies the Mbed TLS and TF-PSA-Crypto notices beside IXWebSocket', () => {
+  const { sources } = require('../app/scripts/collect-licenses.js');
+  const wanted = sources(path.join(ROOT, 'no-such-build'));
+  assert.ok('IXWebSocket-LICENSE.txt' in wanted);
+  assert.match(wanted['MbedTLS-LICENSE.txt'], /mbedtls-src[\\/]LICENSE$/);
+  assert.match(wanted['TF-PSA-Crypto-LICENSE.txt'], /mbedtls-src[\\/]tf-psa-crypto[\\/]LICENSE$/);
+});
+
 test("the per-user installer packs no elevate.exe (no updater; its notice would not ship)", () => {
   const c = config();
   assert.equal(c.nsis.perMachine, false);

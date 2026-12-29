@@ -120,6 +120,37 @@ function commandJson() {
   return out;
 }
 
+// m7-lan-mode (docs/schemas/protocol-lan-v0.md, Served UI): request paths of
+// the LAN listener, good and refused.
+function lanStaticPath() {
+  return {
+    root: '/',
+    index: '/index.html',
+    asset: '/assets/index-3f2a.js',
+    map: '/assets/index-3f2a.js.map',
+    escaped: '/assets/a%20b.css',
+    'dot-dot': '/../etc/passwd',
+    'encoded-slash': '/assets%2f..%2fkey.pem',
+    backslash: '/assets\\app.js',
+    'nul-escape': '/index.html%00.png',
+    colon: '/c:/x.js',
+    'bad-escape': '/a%zz.js',
+    'empty-segment': '/assets//app.js',
+  };
+}
+
+// POST /v0/pair bodies (Pairing): a code, a code and a name, and malformed ones.
+function lanPairBody() {
+  return {
+    code: json({ code: '7K3M-Q2XD' }),
+    named: json({ code: '7k3m q2xd', name: 'Tablet' }),
+    aliases: json({ code: 'OIL0-1234' }),
+    'no-code': json({ name: 'x' }),
+    'extra-member': json({ code: '7K3M-Q2XD', scope: 'approve' }),
+    'not-json': 'code=7K3M-Q2XD',
+  };
+}
+
 const TARGETS = {
   protocol_frame: protocolFrame,
   ws_request: wsRequest,
@@ -127,6 +158,8 @@ const TARGETS = {
   loudness_frame: loudnessFrame,
   mcp_http: mcpHttp,
   command_json: commandJson,
+  lan_static_path: lanStaticPath,
+  lan_pair_body: lanPairBody,
 };
 
 function write(target, files) {
