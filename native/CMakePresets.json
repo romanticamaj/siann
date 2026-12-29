@@ -42,7 +42,7 @@
     },
     {
       "name": "rtsan",
-      "displayName": "Debug, Ninja, Clang RealtimeSanitizer (Linux, Clang 20+; set CMAKE_CXX_COMPILER)",
+      "displayName": "Debug, Ninja, Clang RealtimeSanitizer (Linux, Clang 20+; set CMAKE_C_COMPILER and CMAKE_CXX_COMPILER)",
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/rtsan",
       "condition": {

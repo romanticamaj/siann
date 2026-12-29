@@ -205,7 +205,7 @@ jobs:
         with:
           name: asan-ubsan
       - name: Configure
-        run: cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_ASAN_UBSAN=ON
+        run: cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_ASAN_UBSAN=ON
       - name: Build
         run: cmake --build native/build/asan
       - name: Test
@@ -235,7 +235,7 @@ jobs:
         with:
           name: fuzz
       - name: Configure
-        run: cmake -S native -B native/build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_FUZZ=ON -DSIANN_BUILD_TESTS=OFF
+        run: cmake -S native -B native/build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_FUZZ=ON -DSIANN_BUILD_TESTS=OFF
       - name: Build
         run: cmake --build native/build/fuzz --target siann_fuzz_protocol_frame siann_fuzz_ws_request siann_fuzz_meter_frame siann_fuzz_loudness_frame siann_fuzz_mcp_http siann_fuzz_command_json siann_fuzz_lan_static_path siann_fuzz_lan_pair_body
       - name: Fuzz
@@ -282,7 +282,7 @@ jobs:
         with:
           name: coverage
       - name: Configure
-        run: cmake -S native -B native/build/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_COVERAGE=ON
+        run: cmake -S native -B native/build/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_COVERAGE=ON
       - name: Build
         run: cmake --build native/build/coverage
       - name: Test
