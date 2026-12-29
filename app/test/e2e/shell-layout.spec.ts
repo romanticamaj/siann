@@ -560,22 +560,20 @@ test('the keyboard reaches each divider and the controls of a zone from the zone
   }
 });
 
-// The licence line (UI redesign spec 2.1; AGPL section 13): in every locale,
-// at 1440x900 and 1024x700, with the engine's real about (and the rest of the
-// line padded as a long revision, session id or source URL would make it),
-// the licence span is drawn whole inside the status bar's about button, the
-// button's title is the whole line, and one click opens the About panel
-// showing the whole line unclipped; Escape closes it.
-test('the licence line stays visible at 1440x900 and 1024x700 in every locale, and the About panel is one click away', async () => {
+// The source and the licence (UI redesign spec 2.1, 11.1; AGPL section 13;
+// m5c-ui-feedback-window): in every locale, at 1440x900 and 1024x700, the
+// status bar's source link and About SIANN are drawn whole inside the bar,
+// the link's tooltip names the URL and the whole commit, and one click on
+// About opens the About panel with the engine, its version, the licence and
+// the source, nothing clipped; Escape closes it.
+test('the source link and About stay visible at 1440x900 and 1024x700 in every locale, and the version and licence are one click away', async () => {
   const sessionDir = seedBundle(scratch, TRACKS);
   await launch(sessionDir);
   const about = page.getByTestId('about');
-  await expect(about).toContainText(/(A?GPL)-\d\.\d-or-later/);
-  const license = (await page.locator('.about [data-testid="about-license"]').textContent()) ?? '';
-  expect(license).toMatch(/^(A?GPL)-\d\.\d-or-later$/);
-  const title = (await about.getAttribute('title')) ?? '';
-  expect(title).toContain(license);
-  expect(title).toContain('siann-engine');
+  const source = page.getByTestId('source-link');
+  await expect(source).toBeVisible();
+  const title = (await source.getAttribute('title')) ?? '';
+  expect(title).toContain(((await source.getAttribute('href')) ?? '-'));
 
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
     await page.evaluate((next) => {
@@ -584,14 +582,6 @@ test('the licence line stays visible at 1440x900 and 1024x700 in every locale, a
       store.setLocale(next);
     }, locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
-    // Pads the rest of the line with a node React does not own.
-    await page.locator('.about .about-summary').evaluate((el) => {
-      if (el.querySelector('[data-pad]')) return;
-      const pad = document.createElement('span');
-      pad.dataset.pad = 'true';
-      pad.textContent = ` ${'https://example.invalid/a-very-long-source-path/'.repeat(4)}`;
-      el.appendChild(pad);
-    });
     for (const size of [
       { width: 1440, height: 900 },
       { width: 1024, height: 700 },
@@ -600,31 +590,27 @@ test('the licence line stays visible at 1440x900 and 1024x700 in every locale, a
       const where = `${locale} ${size.width}x${size.height}`;
       const boxes = await page.evaluate(() => {
         const rect = (selector: string) => {
-          const r = document.querySelector(selector)!.getBoundingClientRect();
-          return { left: r.left, right: r.right, width: r.width };
+          const el = document.querySelector<HTMLElement>(selector)!;
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, width: r.width, clipped: el.scrollWidth > el.clientWidth + 0.5 };
         };
-        const span = document.querySelector<HTMLElement>('.about [data-testid="about-license"]')!;
-        return {
-          button: rect('[data-testid=about]'),
-          bar: rect('[data-testid=status-bar]'),
-          license: rect('.about [data-testid="about-license"]'),
-          clipped: span.scrollWidth > span.clientWidth,
-          viewport: window.innerWidth,
-        };
+        return { about: rect('[data-testid=about]'), source: rect('[data-testid=source-link]'), bar: rect('[data-testid=status-bar]'), viewport: window.innerWidth };
       });
-      expect(boxes.license.width, where).toBeGreaterThan(0);
-      expect(boxes.clipped, where).toBe(false);
-      expect(boxes.license.left, where).toBeGreaterThanOrEqual(boxes.button.left - 0.5);
-      expect(boxes.license.right, where).toBeLessThanOrEqual(boxes.button.right + 0.5);
-      expect(boxes.button.right, where).toBeLessThanOrEqual(boxes.bar.right + 0.5);
+      for (const part of ['about', 'source'] as const) {
+        expect(boxes[part].width, `${where} ${part}`).toBeGreaterThan(0);
+        expect(boxes[part].clipped, `${where} ${part}`).toBe(false);
+        expect(boxes[part].left, `${where} ${part}`).toBeGreaterThanOrEqual(boxes.bar.left - 0.5);
+        expect(boxes[part].right, `${where} ${part}`).toBeLessThanOrEqual(boxes.bar.right + 0.5);
+      }
       expect(boxes.bar.right, where).toBeLessThanOrEqual(boxes.viewport + 0.5);
 
-      // One click away: the panel shows the whole line, nothing clipped.
+      // One click away: the panel shows the engine, the version, the licence and the source, nothing clipped.
       await about.click();
       const panel = page.getByTestId('about-panel');
       await expect(panel).toBeVisible();
-      await expect(panel).toContainText(license);
+      await expect(panel.getByTestId('about-license')).toHaveText(/^(A?GPL)-\d\.\d-or-later$/);
       await expect(panel).toContainText('siann-engine');
+      await expect(panel.getByTestId('about-commit')).not.toHaveText('');
       const fits = await panel.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const line = el.querySelector<HTMLElement>('[data-testid=about-panel-line]')!;

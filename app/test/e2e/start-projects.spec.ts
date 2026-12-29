@@ -268,13 +268,16 @@ test('(d) Remove from list on a live and on a missing row: the record loses the 
   const before = tree(projects);
   await launch();
   await startView();
-  // The missing row: Enter opens its menu, which is Remove from list alone.
+  // The missing row: Enter asks where it went (m5c-ui-feedback-window; 11.1):
+  // Remove from list, Cancel and Locate folder… as the primary button.
   await page.getByTestId('start-recent-1').click();
   await page.keyboard.press('Enter');
+  const missing = page.locator('dialog[open][data-testid="missing-project"]');
+  await expect(missing).toBeVisible();
+  await expect(missing.locator('.ft button')).toHaveCount(3);
+  await missing.getByTestId('missing-project-0').click();
+  await expect(missing).toHaveCount(0);
   const menu = page.getByTestId('start-row-menu');
-  await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveCount(1);
-  await menu.getByTestId('start-menu-remove').click();
   await expect.poll(() => record().recent.map((e) => e.path)).toEqual([one]);
   await expect(page.getByTestId('start-recent').getByRole('option')).toHaveCount(1);
   // The live row: its "⋯" button, then Remove from list.

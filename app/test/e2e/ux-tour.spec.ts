@@ -29,6 +29,7 @@ import * as path from 'node:path';
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { formatMilliDb } from '../../src/renderer/format';
 import { translator } from '../../src/renderer/i18n/t';
+import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { RULER_UPPER } from '../../src/renderer/timeline/geometry';
 import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
@@ -830,7 +831,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Engine disconnected',
-    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the engine is disconnected; the agent row reads "No AI assistant connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
+    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the audio engine stopped responding, counts down to the next try with Retry now and Details, and says whether anything may be lost; the agent row reads "No AI assistant connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
   );
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: RESTART_MS + 30_000 });
   // The toast is shot while it shows (it dismisses itself after a few seconds).
@@ -838,13 +839,13 @@ test('UX screenshot tour', async () => {
   await expect(toast).toBeVisible();
   await expect(page.getByTestId('about-track-count')).not.toHaveText('');
   await expect(page.getByTestId('connection-banner')).toHaveCount(0);
-  const toastText = await toast.locator('.toast-text').textContent();
+  const toastText = await toast.getByTestId('toast-message').textContent();
   await painted(page);
   await expect(toast).toBeVisible();
   await shoot(
     page,
     'Engine reconnected',
-    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a toast names the recovered revision ("${toastText}"). The new engine has no agent yet: the agent row reads "No AI assistant connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
+    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a done message at the project zone's lower edge says the engine is back, with no revision number ("${toastText}"). The new engine has no agent yet: the agent row reads "No AI assistant connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
   );
 
   // ---- 25 (m5-ui-edit-basics; 23 and 24 are m5-ui-loop-click's): the
@@ -1739,7 +1740,7 @@ test('Studio Setup tour (m5c-ui-device-choice)', async () => {
     await page.getByTestId('setup-input').selectOption('');
     await expect(page.locator('.setup-confirm')).toBeVisible();
     await shoot(page, 'Studio Setup: choosing while recording', 'A choice while recording asks first, since opening a device ends the recording; nothing is sent before the answer.', { number: next(), feature: DEVICE_FEATURE });
-    await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+    await page.locator('.setup-confirm').getByTestId('setup-confirm-1').click();
     await page.getByTestId('setup-close').click();
     await page.getByTestId('transport-stop').click();
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
@@ -3402,3 +3403,72 @@ test('Channel zone and Inspector tour (m5c-ui-channel-inspector)', async () => {
   console.log(`UX tour: Channel zone and Inspector states to ${number - 1} in ${OUT}`);
 });
 
+
+// Messages, the disconnect banner, the Undo offer and About (m5c-ui-feedback-window;
+// UI redesign 11.1 "Messages", "What is not asked", "Contrast and size"):
+// appended after the others, their numbers from the highest so far plus one.
+const FEEDBACK_FEATURE = 'm5c-ui-feedback-window';
+
+test('Messages, disconnection and About tour (m5c-ui-feedback-window)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== FEEDBACK_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(124, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: FEEDBACK_FEATURE };
+  const tr = translator(LOCALE as Locale);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-feedback-'));
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), { SIANN_SHELL_BACKOFF_MS: String(RESTART_MS) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
+    await waveformsDrawn();
+    // A removal is not asked: its done message offers Undo.
+    await page.getByTestId('track-header-trk_voxbg').locator('.name').click();
+    await page.keyboard.press('Shift+Delete');
+    const removed = page.locator('[data-testid="toast"][data-kind="done"]').filter({ has: page.getByTestId('toast-action') });
+    await expect(removed).toBeVisible();
+    // The other kinds beside it, as the window raises them.
+    await page.evaluate(({ assistant, notice, error, detail }) => {
+      const toasts = (window as unknown as { __siannToasts: { push(text: string, reword?: undefined, options?: { kind?: string; detail?: string }): number } }).__siannToasts;
+      toasts.push(assistant, undefined, { kind: 'assistant' });
+      toasts.push(notice, undefined, { kind: 'notice' });
+      toasts.push(error, undefined, { kind: 'error', detail });
+    }, { assistant: planArrivedMessage(LOCALE as Locale, { steps: 3 }), notice: tr('toast.engineBackMoved'), error: tr('error.plugin_not_approved'), detail: tr('toast.detailsInAbout') });
+    await expect(page.locator('[data-testid="toast"][data-kind="error"]')).toBeVisible();
+    await shoot(page, 'Messages: the four kinds at the project zone\'s edge', 'Removing Vox BG was not asked: its done message says what went and offers Undo (while that revision is the head). Beside it an AI assistant message, a notice and an error, each with its icon and colour; the error stays until closed, the others go by themselves. They sit at the lower edge of the project zone, never over the transport or the mixer.', { number: next(), ...feature });
+    await page.getByTestId('messages-button').click();
+    await expect(page.getByTestId('message-list')).toBeVisible();
+    await shoot(page, 'Messages: Recent messages', 'The status bar\'s Messages opens Recent messages, newest first, each with its kind and time; opening it clears the unread count.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await removed.getByTestId('toast-action').click();
+    await expect(page.getByTestId('track-header-trk_voxbg')).toBeVisible();
+    // The engine stops: the banner counts down, with Retry now and Details.
+    const pid = await app!.evaluate(() => (globalThis as unknown as { __siannShell: { pid(): number | null } }).__siannShell.pid());
+    process.kill(pid!);
+    await expect(page.getByTestId('connection-banner')).toBeVisible();
+    await expect(page.getByTestId('connection-banner-seconds')).toBeVisible();
+    await shoot(page, 'Disconnected: the banner with its countdown', 'The engine process was killed: the banner says the audio engine stopped responding, counts down to the next start, offers Retry now and Details, and says nothing is lost only because no change was waiting for its answer.', { number: next(), ...feature });
+    await page.getByTestId('connection-retry').click();
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: 60_000 });
+    await expect(page.getByTestId('connection-banner')).toHaveCount(0);
+    await page.getByTestId('about').click();
+    await expect(page.getByTestId('about-panel')).toBeVisible();
+    await shoot(page, 'About SIANN: version, licence and diagnostics', 'About shows the audio engine, its version and whole commit, the licence and the source link, the language, and the diagnostics with the last exit and its last lines; the status bar keeps the source link and About.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: messages, disconnection and About states to ${number - 1} in ${OUT}`);
+});

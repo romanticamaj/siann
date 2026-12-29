@@ -712,23 +712,24 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('output-menu')).toHaveCount(0);
 
-    // Remove Bus on the selected Delay, which has a send and a bus routed to it: the confirmation names them.
+    // Remove Bus on the selected Delay, which has a send and a bus routed to it: not asked
+    // (m5c-ui-feedback-window); the done message names them and offers Undo, pressed after the shot.
     await page.getByTestId('mixer-strip-bus-bus_fid_delay').locator('.scale').click();
     await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('mixer.bus.remove')!.click());
-    const confirm = page.locator('dialog[open][data-testid="confirm-dialog"]');
-    await expect(confirm).toBeVisible();
-    await shootWindow('bus-remove-confirm.app.png');
-    notes.push(`The confirmation of Remove Bus on Delay (Vox Lead's send goes, Verb is rerouted to the master) is ${locale}/bus-remove-confirm.app.png, the app's alone: the mockup has no such dialog.`);
-    await confirm.getByTestId('confirm-cancel').click();
-    await expect(confirm).toHaveCount(0);
+    const removed = page.locator('[data-testid="toast"][data-kind="done"]').filter({ has: page.getByTestId('toast-action') });
+    await expect(removed).toBeVisible();
+    await shootWindow('bus-remove-message.app.png');
+    notes.push(`The message of Remove Bus on Delay (Vox Lead's send went, Verb now outputs to the master) with Undo, at the project zone's lower edge, is ${locale}/bus-remove-message.app.png, the app's alone: the mockup draws no such message.`);
+    await removed.getByTestId('toast-action').click();
+    await expect(page.getByTestId('mixer-strip-bus-bus_fid_delay')).toBeVisible();
 
     // Back as before: Inserts lit alone (Inserts lit drops Sends, the earliest; Routing pressed again turns it off), the bus selection cleared, the five commands taken back.
     await racks.getByTestId('rack-inserts').click();
     await racks.getByTestId('rack-routing').click();
     await expect(racks.locator('button[aria-pressed="true"]')).toHaveCount(1);
     await page.keyboard.press('Escape');
-    // One command.execute was one revision; the disabled routing sent none.
-    expect((await engine.call('session.inspect')).revisions).toBe(before + 1);
+    // One command.execute was one revision, the removal and its Undo two more; the disabled routing sent none.
+    expect((await engine.call('session.inspect')).revisions).toBe(before + 3);
     await engine.call('session.undo');
     await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
   } finally {

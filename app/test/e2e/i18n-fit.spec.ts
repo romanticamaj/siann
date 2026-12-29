@@ -419,11 +419,23 @@ test('no labelled control overflows or wraps its label in any locale at either w
     }, locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     // A toast in this locale (a toast keeps the locale it was raised in).
-    await page.evaluate((message) => {
-      const toasts = (window as unknown as { __siannToasts?: { push(m: string): number } }).__siannToasts;
+    // And the new kinds (m5c-ui-feedback-window): a removal's done message
+    // with Undo and an error with its detail, in this locale's words.
+    const tr = translator(locale as Locale);
+    await page.evaluate(({ message, removed, undo, error, detail }) => {
+      type Options = { kind?: string; detail?: string; action?: { label(locale: string): string; run(): void } };
+      const toasts = (window as unknown as { __siannToasts?: { push(m: string, reword?: undefined, options?: Options): number } }).__siannToasts;
       if (!toasts) throw new Error('window.__siannToasts is missing (SIANN_SHELL_TEST=1)');
-      toasts.push(message);
-    }, planArrivedMessage(locale as Locale, { steps: MIX_PASS.length }));
+      toasts.push(message, undefined, { kind: 'assistant' });
+      toasts.push(removed, undefined, { kind: 'done', action: { label: () => undo, run: () => undefined } });
+      toasts.push(error, undefined, { kind: 'error', detail });
+    }, {
+      message: planArrivedMessage(locale as Locale, { steps: MIX_PASS.length }),
+      removed: tr('removed.tracks', { count: 2 }),
+      undo: tr('toast.undo'),
+      error: tr('toast.engineBackMoved'),
+      detail: tr('toast.detailsInAbout'),
+    });
     await expect(page.getByTestId('toast').last()).toBeVisible();
     // The time format menu, open, in this locale.
     await page.getByTestId('position-display').click({ button: 'right' });
@@ -659,7 +671,7 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
     await locale(next);
     await check('recording question', next);
   }
-  await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+  await page.locator('.setup-confirm').getByTestId('setup-confirm-1').click();
   await page.getByTestId('setup-close').click();
   await page.getByTestId('transport-stop').click();
   await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
@@ -787,7 +799,7 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
       const segment = document.querySelector<HTMLElement>('[data-part=status-device]')!;
       const box = segment.getBoundingClientRect();
       const bar = segment.closest<HTMLElement>('.statusbar')!.getBoundingClientRect();
-      const parts = [...segment.querySelectorAll<HTMLElement>(figures ? '.tag, b, [data-testid=latency]' : '.tag'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns], .about-tail')];
+      const parts = [...segment.querySelectorAll<HTMLElement>(figures ? '.tag, b, [data-testid=latency]' : '.tag'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns], [data-testid=source-link], [data-testid=about]')];
       if (!segment.querySelector('.tag')) out.push('no tag');
       for (const el of parts) {
         const r = el.getBoundingClientRect();
@@ -919,7 +931,7 @@ test('the status bar with dropouts and the No input tag holds its parts and keep
           else if (r.left < within.left - 0.5 || r.right > within.right + 0.5) out.push(`the tag ${text(tag)} ${Math.round(r.left)}..${Math.round(r.right)} leaves the segment ${Math.round(within.left)}..${Math.round(within.right)}`);
           if (tag.scrollWidth > tag.clientWidth || range.getBoundingClientRect().width > r.width + 0.5 || range.getClientRects().length !== 1) out.push(`the tag ${text(tag)} is cut`);
         }
-        for (const el of bar.querySelectorAll<HTMLElement>('[data-testid=xruns], .about-tail')) {
+        for (const el of bar.querySelectorAll<HTMLElement>('[data-testid=xruns], [data-testid=source-link], [data-testid=about]')) {
           const r = el.getBoundingClientRect();
           const parent = el.parentElement!.getBoundingClientRect();
           if (r.width === 0) out.push(`${text(el)} has no width`);
@@ -928,7 +940,7 @@ test('the status bar with dropouts and the No input tag holds its parts and keep
         if (!bar.querySelector('.xruns-warn')) out.push('no dropouts');
         if (roomy) {
           // Whole: no text is wider than its box, and the kind is shown.
-          for (const el of bar.querySelectorAll<HTMLElement>('.about-summary, [data-part=status-device], [data-part=status-device] .lead, [data-part=status-xruns]')) {
+          for (const el of bar.querySelectorAll<HTMLElement>('[data-part=status-saved], [data-part=status-device], [data-part=status-device] .lead, [data-part=status-xruns]')) {
             const range = document.createRange();
             range.selectNodeContents(el);
             if (el.scrollWidth > el.clientWidth || range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.5) out.push(`${text(el)} is shortened with room in the bar`);
@@ -2447,10 +2459,10 @@ test('Record, the In row while a recording commits and the toast of a continued 
   await expect(page.getByTestId('inspector-input')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('toast')).toHaveCount(1);
   // The toast goes by itself: its text is raised again in each locale below.
-  const english = await page.getByTestId('toast').locator('.toast-text').textContent();
+  const english = await page.getByTestId('toast').getByTestId('toast-message').textContent();
   const gap = /(\d+) ms/.exec(english ?? '')?.[1];
   expect(gap, english ?? '').toBeTruthy();
-  const CONTROLS = '[data-part=transport-record], .irow .pick, .toast, .toast-text';
+  const CONTROLS = '[data-part=transport-record], .irow .pick, .toast, .toast .tx';
   const failures: string[] = [];
   for (const locale of LOCALES) {
     await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);

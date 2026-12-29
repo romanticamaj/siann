@@ -182,13 +182,14 @@ test('choosing while recording asks first: Cancel sends nothing, the confirmatio
   const confirm = page.locator('.setup-confirm');
   await expect(confirm).toBeVisible();
   await expect(confirm).toContainText(en['setup.confirm.recording']);
-  await confirm.getByTestId('confirm-cancel').click();
+  // The shared question (m5c-ui-feedback-window): Keep recording is the safe answer.
+  await confirm.getByTestId('setup-confirm-1').click();
   await expect(confirm).toBeHidden();
   await expect(page.getByTestId('setup-input')).toHaveValue('fake');
   expect(await selects()).toHaveLength(before);
   await expect(record).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('setup-input').selectOption('');
-  await confirm.getByTestId('confirm-ok').click();
+  await confirm.getByTestId('setup-confirm-0').click();
   await expect.poll(async () => (await selects()).slice(before)).toEqual([{ id: 'fake' }]);
   await expect(record).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => kept().input).toBe(null);

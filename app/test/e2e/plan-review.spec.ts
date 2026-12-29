@@ -235,14 +235,17 @@ async function expectNoHashOrRevision(): Promise<void> {
 test('a new plan raises a toast and the count without taking the focus; a collapsed right zone stays collapsed', async () => {
   if ((await page.getByTestId('zone-right').getAttribute('data-visible')) === 'true') await page.getByTestId('zone-button-right').click();
   await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'false');
-  await page.getByTestId('locale-switch').focus();
+  // A status bar control holds the focus (About SIANN, since the language moved to Window > Language).
+  await page.getByTestId('about').focus();
   const before = await focusedId();
-  expect(before).toBe('locale-switch');
+  expect(before).toBe('about');
   await expect(page.getByTestId('plans-count')).toHaveCount(0);
 
   const plan = await (await agent()).tool('submit_plan', { steps: STEPS });
   await expect(page.getByTestId('toast-message')).toHaveText(planArrivedMessage('en', { steps: STEPS.length }));
-  await expect(page.getByTestId('toasts')).toHaveAttribute('role', 'status');
+  // The AI assistant's message is a polite status (m5c-ui-feedback-window: one role per message).
+  await expect(page.getByTestId('toast').filter({ hasText: planArrivedMessage('en', { steps: STEPS.length }) })).toHaveAttribute('role', 'status');
+  await expect(page.getByTestId('toast').filter({ hasText: planArrivedMessage('en', { steps: STEPS.length }) })).toHaveAttribute('data-kind', 'assistant');
   await expect(page.getByTestId('plans-count')).toHaveText('1');
   expect(await focusedId()).toBe(before);
   await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'false');

@@ -82,11 +82,12 @@ test('the packaged app starts its own engine, connects, reports AGPL and the com
     expect(executableOf(pid!).toLowerCase()).toBe(expected.toLowerCase());
   }
 
-  // The licence line: the JUCE build's licence and the build's commit.
-  const about = page.getByTestId('about');
+  // About (m5c-ui-feedback-window): the JUCE build's licence and the build's whole commit.
+  await page.getByTestId('about').click();
+  const about = page.getByTestId('about-panel');
   await expect(about.getByTestId('about-license')).toHaveText('AGPL-3.0-or-later');
-  // The bar shows the commit's first 7 characters (the whole one is the About panel's).
-  await expect(about.locator('.about-summary')).toContainText(new RegExp(`\\(${commit.slice(0, 7)}$`));
+  await expect(about.getByTestId('about-commit')).toContainText(commit);
+  await page.getByTestId('about-close').click();
 
   // Playback on the fake device moves the playhead.
   const client = await engineClient(page);

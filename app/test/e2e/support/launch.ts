@@ -29,6 +29,12 @@
 // the input from the start passes FAKE_INPUT: an engine.select_device of its own
 // right after the launch races the window's, which selects the kept choice.
 //
+// Closing while recording (m5c-ui-feedback-window): the window holds its close
+// and asks Stop and close or Keep recording, as long as the question is up. A
+// spec that ends while a take runs would wait forever in app.close(), so the
+// launcher's close answers Stop and close when the question shows, and does
+// nothing more when the window closes first.
+//
 // Specs pass their own args (the main script included) and env as before.
 
 import { _electron as electron, type ElectronApplication } from '@playwright/test';
@@ -94,6 +100,16 @@ export async function launchElectron(options: LaunchOptions): Promise<ElectronAp
     cwd: options.cwd,
     env,
   });
+  const close = app.close.bind(app);
+  app.close = async () => {
+    const page = app.windows()[0];
+    const closing = close();
+    if (page && !page.isClosed()) {
+      const answered = page.getByTestId('leave-dialog-0').click({ timeout: 15_000 }).catch(() => undefined);
+      await Promise.race([closing, answered]);
+    }
+    await closing;
+  };
   const viewport = options.viewport === undefined ? DEFAULT_VIEWPORT : options.viewport;
   if (viewport) {
     const page = await app.firstWindow();

@@ -641,7 +641,7 @@ test('(12) the parameter menu and the add menu are seen where they open; Add wit
   await expect(page.getByTestId(`lane-head-${REF}/pan`)).toBeVisible();
 });
 
-test('(13) the lanes arrow has automation-a\'s .aut look: 16 by 14 px with a 3 px radius in --tx-3, --bg-4 and --tx-1 on hover, in its place', async () => {
+test('(13) the lanes arrow has automation-a\'s .aut look: 16 by 14 px with a 3 px radius in --tx-hint, --bg-4 and --tx-1 on hover, in its place', async () => {
   await start();
   const header = page.getByTestId(`track-header-${TRK}`);
   const arrow = page.getByTestId(`track-lanes-${TRK}`);
@@ -654,7 +654,8 @@ test('(13) the lanes arrow has automation-a\'s .aut look: 16 by 14 px with a 3 p
       probe.style.color = `var(${name})`;
       return getComputedStyle(probe).color;
     };
-    const out = { tx3: read('--tx-3'), tx1: read('--tx-1'), bg4: '' };
+    // --tx-hint where the mockup says --tx-3, which reads under 4.5:1 (m5c-ui-feedback-window, 11.1 "Contrast and size").
+    const out = { tx3: read('--tx-hint'), tx1: read('--tx-1'), bg4: '' };
     probe.style.backgroundColor = 'var(--bg-4)';
     out.bg4 = getComputedStyle(probe).backgroundColor;
     probe.remove();

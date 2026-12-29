@@ -309,16 +309,15 @@ test('(b) a bus whose output reaches this bus is disabled in its output menu wit
   expect((await entity(`bus:${b}`))?.output).toBeUndefined();
 });
 
-test('(c) removing a bus with a send asks, naming the track; one revision; one undo restores the bus, its send and the routing', async () => {
+test('(c) removing a bus with a send is not asked: one revision, the message names the tracks and offers Undo, which restores the bus, its send and the routing', async () => {
   await launch();
   const bus = await addBusFromMenu();
   const sendId = await addSend(KEYS, 'Bus 1');
   await expect(page.getByTestId(`send-${sendId}`)).toBeVisible();
   await client!.call('command.execute', { commands: [{ op: 'track.set_output', trackId: PAD, output: { busId: bus } }] });
-  // The confirmation reads its summary from the window's snapshot when it
-  // opens (a later change is caught by the recheck on Remove, #172): the
-  // window shows Pad routed to the bus before the menu item is clicked, or the
-  // dialog names Keys alone.
+  // The message reads its summary from the window's snapshot (m5c-ui-feedback-window;
+  // 11.1, "What is not asked"): the window shows Pad routed to the bus before
+  // the menu item is clicked, or the message names Keys alone.
   await rackSwitch('routing').click();
   await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins[data-rack="routing"] .slot-name')).toHaveText('Bus 1');
   // Remove Bus acts on the selected bus; Add Bus selected the bus it added (m5c-ui-sends), so it is enabled.
@@ -329,17 +328,16 @@ test('(c) removing a bus with a send asks, naming the track; one revision; one u
   await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   const before = await revisions();
   await clickMenu('mixer.bus.remove');
-  const dialog = page.locator('dialog[open][data-testid="confirm-dialog"]');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('Keys');
-  await expect(dialog).toContainText('Pad');
-  expect(await revisions()).toBe(before, 'nothing before the confirmation');
-  await dialog.getByTestId('confirm-ok').click();
   await expect.poll(() => revisions()).toBe(before + 1);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
   await expect(busStrip(bus)).toHaveCount(0);
   expect(await entity(`send:${sendId}`)).toBeNull();
-  // One undo: the bus, the send and the output are back.
-  await undo();
+  const done = page.locator('[data-testid="toast"][data-kind="done"]').filter({ hasText: 'Bus 1' });
+  await expect(done).toContainText('Keys');
+  await expect(done).toContainText('Pad');
+  // Undo on the message: one undo, the bus, the send and the output are back.
+  await done.getByTestId('toast-action').click();
+  await expect.poll(() => revisions()).toBe(before + 2);
   await expect(busStrip(bus)).toBeVisible();
   expect(await entity(`send:${sendId}`)).toMatchObject({ trackId: KEYS, busId: bus });
   expect((await entity(`track:${PAD}`))?.output).toEqual({ busId: bus });
@@ -350,38 +348,14 @@ test('(c) removing a bus with a send asks, naming the track; one revision; one u
   await expect(busStrip(bus)).not.toHaveClass(/\bsel\b/);
 });
 
-test('(j) Remove rechecks the summary, the edit guard and the session before it sends', async () => {
+test('(j) Remove Bus is not offered while a proposal is heard, and sends nothing', async () => {
   await launch();
   const bus = await addBusFromMenu();
   await addSend(KEYS, 'Bus 1');
-  const dialog = page.locator('dialog[open][data-testid="confirm-dialog"]');
-  const ask = async () => {
-    await busStrip(bus).locator('.scale').click();
-    await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
-    await clickMenu('mixer.bus.remove');
-    await expect(dialog).toBeVisible();
-  };
-
-  // A track routed to the bus while the dialog is open: asked again, naming it.
-  await ask();
-  await expect(dialog).toContainText('Keys');
-  await expect(dialog).not.toContainText('Pad');
-  await client!.call('command.execute', { commands: [{ op: 'track.set_output', trackId: PAD, output: { busId: bus } }] });
-  const before = await revisions();
-  await dialog.getByTestId('confirm-ok').click();
-  await expect(dialog).toContainText('Pad');
-  await expect(dialog.getByTestId('confirm-cancel')).toBeFocused();
-  expect(await revisions()).toBe(before, 'a changed summary sends nothing');
-  expect(await busIds()).toEqual([bus]);
-  // Confirmed again, as now shown: one revision.
-  await dialog.getByTestId('confirm-ok').click();
-  await expect.poll(() => revisions()).toBe(before + 1);
-  await expect(dialog).toHaveCount(0);
-  expect(await busIds()).toEqual([]);
-  await undo();
-  await expect(busStrip(bus)).toBeVisible();
-
-  // A proposal heard while the dialog is open: Remove closes it and sends nothing.
+  const removable = () => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null);
+  await busStrip(bus).locator('.scale').click();
+  await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
+  await expect.poll(removable).toBe(true);
   const watcher = await engineClient(page, { events: true });
   try {
     const agent = await agentFor(app!);
@@ -390,16 +364,10 @@ test('(j) Remove rechecks the summary, the edit guard and the session before it 
     // A proposal branch, as an agent opens one (the card's B plays a preview since m5c-ui-plans).
     await watcher.call('plan.approve', { plan: hash });
     const branch = (await watcher.call('plan.propose', { plan: hash })).branch as string;
-    await watcher.call('audition.hear', { side: branch });
-    await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
-    await watcher.call('audition.hear', { side: 'main' });
-    await expect(page.getByTestId('shell')).not.toHaveAttribute('data-hearing', 'proposal');
-    await ask();
-    await watcher.call('audition.hear', { side: branch });
-    await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
     const held = await revisions();
-    await dialog.getByTestId('confirm-ok').click();
-    await expect(dialog).toHaveCount(0);
+    await watcher.call('audition.hear', { side: branch });
+    await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
+    await expect.poll(removable).toBe(false);
     expect(await revisions()).toBe(held, 'a structural edit is held while a proposal is heard');
     expect(await busIds()).toEqual([bus]);
     await watcher.call('audition.hear', { side: 'main' });
