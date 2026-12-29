@@ -48,7 +48,7 @@ test('the banner is the mockup\'s: the title, the status and the loss sentence, 
     assert.match(html, /^<div class="connection-banner" data-testid="connection-banner" role="status">/);
     assert.ok(html.includes('<span class="spin" aria-hidden="true"></span>'));
     assert.ok(html.includes(`<b data-testid="connection-banner-title">${t('banner.engine.title')}</b>`));
-    assert.ok(html.includes(t('banner.engine.countdown', { seconds: 9 })), html);
+    assert.ok(html.replace(/<[^>]+>/g, '').includes(t('banner.engine.countdown', { seconds: 9 })), html);
     assert.ok(html.includes('<span class="num" data-testid="connection-banner-seconds">9</span>'), html);
     assert.ok(html.includes(t('banner.lost.kept')));
     assert.match(html, /<span class="sp"><\/span><button type="button" class="btn small" data-testid="connection-retry">[^<]+<\/button><button type="button" class="btn small" data-testid="connection-details">[^<]+<\/button><\/div>$/);

@@ -108,3 +108,21 @@ test('an answer without a question is ignored', () => {
   r.guard.answer(true);
   assert.deepEqual(r.calls, []);
 });
+
+test('the window says it shows the question: the bound is lifted and the user answers in their own time', () => {
+  const r = rig(true);
+  r.closeEvent();
+  r.guard.shown();
+  assert.equal(r.scheduler.live().length, 0);
+  // Another close while the question is up stays held.
+  assert.equal(r.closeEvent(), true);
+  r.guard.answer(true);
+  assert.deepEqual(r.calls, ['ask', 'close']);
+});
+
+test('shown without a question is ignored', () => {
+  const r = rig(true);
+  r.guard.shown();
+  assert.equal(r.closeEvent(), true);
+  assert.equal(r.scheduler.live().length, 1);
+});
