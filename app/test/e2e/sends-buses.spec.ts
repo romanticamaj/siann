@@ -230,7 +230,8 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   expect(await entity(`send:${sendId}`)).toMatchObject({ pre: true });
   await page.getByTestId(`track-header-${KEYS}`).click();
   await expect(page.getByTestId(`islot-send-pre-${sendId}`)).toHaveCount(0);
-  await expect(page.getByTestId(`islot-send-value-${sendId}`)).toHaveText(`${t('send.preMark')}0.0`);
+  // The Inspector writes the value whole, with its unit (11.1 (h)); the strip keeps the short form.
+  await expect(page.getByTestId(`islot-send-value-${sendId}`)).toHaveText(`${t('send.preMark')} 0.0 dB`);
   await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText(`${t('send.preMark')}0.0`);
   await expect.poll(() => meterPeak(`bus:${bus}`), { timeout: 10_000 }).toBeGreaterThan(0.2);
 

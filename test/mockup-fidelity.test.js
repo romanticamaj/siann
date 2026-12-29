@@ -1687,7 +1687,7 @@ test('m5c-ui-channel-inspector: no .inspector-hold rule, no slot-button rule kep
     assert.ok(own.length > 0, `.${name} is styled`);
     for (const s of own) assert.match(s, /\.channel-zone\b/, `${s} sits under .channel-zone`);
   }
-  for (const name of ['sec-sum', 'plus', 'i-empty']) {
+  for (const name of ['sum', 'plus', 'i-empty']) {
     const own = selectors.filter((s) => new RegExp(`\\.${name}(?![\\w-])`).test(s));
     assert.ok(own.length > 0, `.${name} is styled`);
     for (const s of own) assert.match(s, /\.leftzone\b/, `${s} sits under .leftzone`);
@@ -1697,4 +1697,19 @@ test('m5c-ui-channel-inspector: no .inspector-hold rule, no slot-button rule kep
     .filter((name) => fs.existsSync(path.join(ROOT, 'app', 'renderer', 'ui', name)))
     .map((name) => read('app', 'renderer', 'ui', name)).join('\n');
   assert.doesNotMatch(ui, /\.(cz|zh|i-empty|sec-sum|plus)\b[^-]/);
+  // inspector-a's class names (11.1 (k)): the summary is span.sum, the chevron svg.ch, with no
+  // name of the app's own in their place.
+  assert.doesNotMatch(shell, /\.sec-sum\b/, 'the summary is .sum, inspector-a\'s name');
+  assert.ok(selectors.some((s) => /\.leftzone\b.*\.sec-h\b.*svg\.ch\b/.test(s)), 'the chevron is svg.ch under .leftzone .sec-h');
+  // right-zone.css has an unscoped .sum (the Plans tab's summary chips). The head's .sum is only
+  // ever styled as a child of .leftzone's .sec-h, and that rule sets back every property the
+  // shared rule gives it, so the chips' layout never reaches a section head.
+  const sharedSum = /(?:^|\})\s*\.sum\s*\{([^}]*)\}/.exec(ui.replace(/\/\*[\s\S]*?\*\//g, ''));
+  assert.ok(sharedSum, 'the shared .sum rule is still there to collide with');
+  const mine = selectors.filter((s) => /\.sum(?![\w-])/.test(s));
+  for (const s of mine) assert.match(s, /^\.leftzone \.sec-h>\.sum(?![\w-])/, `${s} is the head's child`);
+  const own = /\.leftzone \.sec-h > \.sum\s*\{([^}]*)\}/.exec(shell);
+  assert.ok(own, 'one rule for the head\'s summary');
+  const props = (block) => block.split(';').map((d) => d.split(':')[0].trim()).filter(Boolean);
+  for (const prop of props(sharedSum[1])) assert.ok(props(own[1]).includes(prop), `.leftzone .sec-h > .sum sets ${prop}, which the shared .sum sets`);
 });

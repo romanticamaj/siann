@@ -5,7 +5,7 @@
 //
 // - closed (the default), the section is inspector-a's sec('Notepad', first
 //   line): div.sec.shut[data-part=inspector-notepad] > button.sec-h > (svg,
-//   the title, span.sec-sum: the note's first line), with no .sec-b; the head is
+//   the title, span.sum: the note's first line), with no .sec-b; the head is
 //   the toggle (m5c-ui-channel-inspector; a button, aria-expanded);
 // - open, it is div.sec with .sec-b holding the text area (the track's notes);
 // - an engine without the command track.set_notes has no part, and nothing
@@ -86,7 +86,7 @@ const section = (root: Element) => find(root, byAttr('data-part', 'inspector-not
 // HTML attribute names are case-insensitive (React writes readOnly).
 const readOnly = (el: Element) => Object.keys(el.attrs).some((name) => name.toLowerCase() === 'readonly');
 
-test('closed, the section is inspector-a\'s sec(\'Notepad\', first line): .sec.shut > button.sec-h > (svg, the title, span.sec-sum), no .sec-b', () => {
+test('closed, the section is inspector-a\'s sec(\'Notepad\', first line): .sec.shut > button.sec-h > (svg, the title, span.sum), no .sec-b', () => {
   for (const [locale, lang] of [['en', 'en'], ['zh-Hant', 'zh-TW']] as const) {
     const app = section(render({ locale, notes: 'Double the chorus\r\nbreath at bar 9' }));
     const mockup = mockupSection(lang);
@@ -95,7 +95,7 @@ test('closed, the section is inspector-a\'s sec(\'Notepad\', first line): .sec.s
     assert.deepEqual(elements(app).map(sig), ['button.sec-h']);
     const [head] = elements(app);
     const [mHead] = elements(mockup);
-    assert.deepEqual(elements(head!).map(sig), ['svg.i.s', 'span.sec-sum']);
+    assert.deepEqual(elements(head!).map(sig), ['svg.ch.i.s', 'span.sum']);
     assert.equal(text(head!), `${text(mHead!)}Double the chorus`, locale);
     assert.equal(head!.attrs.type, 'button');
     assert.equal(head!.attrs['aria-expanded'], 'false');
@@ -103,7 +103,7 @@ test('closed, the section is inspector-a\'s sec(\'Notepad\', first line): .sec.s
     assert.equal(findAll(app, byClass('sec-b')).length, 0);
     assert.equal(findAll(app, (el) => el.tag === 'textarea').length, 0);
   }
-  assert.equal(text(find(section(render({})), byClass('sec-sum'))), '', 'no note: an empty summary');
+  assert.equal(text(find(section(render({})), byClass('sum'))), '', 'no note: an empty summary');
 });
 
 test('open, the section is .sec (no shut) with .sec-b holding the text area with the track\'s notes, LF for CR LF', () => {

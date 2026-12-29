@@ -3058,6 +3058,9 @@ test('the event display\'s menus, the info line with its tip, the lane headers, 
 // title whole, the name part of a summary shortened with an ellipsis (its
 // whole text in the tooltip), a count never shortened; the Channel zone's
 // text stays inside its 148 px. Chinese text of the module is at least 11 px.
+// The Inspector's send slot shows its value whole with its unit, as
+// inspector-a's "-12.0 dB" (11.1 (h)): inside the slot at the zone's 216 px and
+// at its narrowest, on one line, the bus's name giving way to it.
 test('the Inspector\'s heads, summaries and empty state and the Channel zone fit in every locale at either window size', async () => {
   test.setTimeout(240_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-channel-'));
@@ -3073,7 +3076,7 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
     { op: 'track.set_notes', trackId: 'trk_voxlead', notes: 'Double the chorus vocal at bar 17 and keep the breath before the bridge.' },
   ] });
   engine.close();
-  const HEADS = '[data-zone=left] .sec-h, [data-zone=left] .sec-sum.count, [data-zone=left] .i-empty button, [data-zone=left] .i-empty kbd, [data-zone=left] .i-empty dt';
+  const HEADS = '[data-zone=left] .sec-h, [data-zone=left] .sum.count, [data-zone=left] .i-empty button, [data-zone=left] .i-empty kbd, [data-zone=left] .i-empty dt';
   const CHANNEL = '.channel-zone .zh .ch, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .send-slot .v, .channel-zone .btns';
   const failures: string[] = [];
   // The empty state first: nothing selected yet.
@@ -3097,7 +3100,7 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
       for (const entry of await wrapped('[data-zone=left] .sec-h, .channel-zone .sec-h, .channel-zone .slot.empty')) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       // A summary that is a name shortens inside the head with its whole text in the tooltip; the title is whole.
       const heads = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h')].map((head) => {
-        const sum = head.querySelector<HTMLElement>('.sec-sum');
+        const sum = head.querySelector<HTMLElement>('.sum');
         const range = document.createRange();
         const title = [...head.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
         let titleCut = false;
@@ -3114,9 +3117,37 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
         if (h.cut && h.count) failures.push(`${locale} ${size.width}x${size.height}: ${h.head} count cut`);
         if (h.cut && h.tip !== h.text) failures.push(`${locale} ${size.width}x${size.height}: ${h.head} shortened without its tooltip`);
       }
+      // The Inspector's send: "Pre -12.0 dB" whole inside its slot, the name shortened beside it.
+      const sent = await page.getByTestId('islot-send-snd_fit').evaluate((slot) => {
+        const value = slot.querySelector<HTMLElement>('.v')!;
+        const name = slot.querySelector<HTMLElement>('.islot-name')!;
+        const box = slot.getBoundingClientRect();
+        const pad = parseFloat(getComputedStyle(slot).paddingRight);
+        const v = value.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(value);
+        return {
+          text: value.textContent ?? '',
+          zone: document.querySelector('[data-zone=left]')!.getBoundingClientRect().width,
+          lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,
+          cut: value.scrollWidth > value.clientWidth,
+          inside: v.left >= box.left - 0.5 && v.right <= box.right - pad + 0.5,
+          over: name.getBoundingClientRect().right > v.left + 0.5,
+          name: name.getBoundingClientRect().width,
+          pre: parseFloat(getComputedStyle(value.querySelector('.pre')!).fontSize),
+        };
+      });
+      const where = `${locale} ${size.width}x${size.height}: the Inspector's send value "${sent.text}" in a ${sent.zone.toFixed(0)} px zone`;
+      if (!/^\S+ -12\.0 dB$/.test(sent.text)) failures.push(`${where} is not the pre mark, a space and "-12.0 dB"`);
+      if (sent.zone > 216.5) failures.push(`${where}: the zone is wider than its 216 px`);
+      if (sent.lines !== 1) failures.push(`${where} is on ${sent.lines} lines`);
+      if (sent.cut || !sent.inside) failures.push(`${where} is cut or leaves its slot`);
+      if (sent.over) failures.push(`${where} is under the bus's name`);
+      if (locale !== 'pseudo' && sent.name < 40) failures.push(`${where} leaves the name ${sent.name.toFixed(1)} px`);
+      if (locale.startsWith('zh') && sent.pre < 11) failures.push(`${where}: the pre mark is ${sent.pre} px`);
       // Chinese text of the module is at least 11 px.
       if (locale.startsWith('zh')) {
-        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h, [data-zone=left] .sec-sum, [data-zone=left] .hint, [data-zone=left] .i-name small, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .kv, .channel-zone .kv > .slot.route, .channel-zone .panrow, .channel-zone .panrow > .lab, .channel-zone .readout, .channel-zone .readout > *, .channel-zone .nametag')]
+        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h, [data-zone=left] .sum, [data-zone=left] .hint, [data-zone=left] .i-name small, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .kv, .channel-zone .kv > .slot.route, .channel-zone .panrow, .channel-zone .panrow > .lab, .channel-zone .readout, .channel-zone .readout > *, .channel-zone .nametag')]
           .filter((el) => el.getClientRects().length > 0 && parseFloat(getComputedStyle(el).fontSize) < 11)
           .map((el) => `${el.tagName.toLowerCase()}.${el.className} ${getComputedStyle(el).fontSize}`));
         for (const entry of small) failures.push(`${locale} ${size.width}x${size.height}: under 11 px: ${entry}`);

@@ -419,7 +419,7 @@ test('Agent changes is sec(): its head with the pending count, open, a .hist row
     const [mHead] = elements(mockup);
     assert.equal(sig(head!), 'button.sec-h');
     assert.equal(head!.attrs['aria-expanded'], 'true');
-    assert.deepEqual(elements(head!).map(sig), ['svg.i.s', 'span.sec-sum']);
+    assert.deepEqual(elements(head!).map(sig), ['svg.ch.i.s', 'span.sum']);
     // The old mockup's title, then inspector-a's summary.
     assert.equal(text(head!), `${text(mHead!)}${sum}`, locale);
     const rows = elements(body!);
@@ -440,7 +440,7 @@ test('Agent changes is sec(): its head with the pending count, open, a .hist row
   const shut = find(renderReview([keysTrack()], T.keys, [], undefined, { sections: { agentChanges: false } }), byAttr('data-part', 'inspector-agent-changes'));
   assert.equal(sig(shut), 'div.sec.shut');
   assert.deepEqual(elements(shut).map(sig), ['button.sec-h']);
-  assert.equal(text(find(shut, byClass('sec-sum'))), '1 pending');
+  assert.equal(text(find(shut, byClass('sum'))), '1 pending');
 });
 
 test('a track with nothing pending has no Agent changes section, whatever was applied to it or stored', () => {
@@ -576,7 +576,7 @@ test('what is pending on a track is every ticked step of the plan under review o
   // A track whose only pending change is a clip's: its row, not "No pending change".
   const onlyClip = renderReview([fxTrack()], T.fx, [], undefined, { clips: [riser()], ticked: new Set([5]) });
   assert.deepEqual(pendingRows(onlyClip), ['agent-pending-6']);
-  assert.equal(text(find(find(onlyClip, byAttr('data-part', 'inspector-agent-changes')), byClass('sec-sum'))), '1 pending');
+  assert.equal(text(find(find(onlyClip, byAttr('data-part', 'inspector-agent-changes')), byClass('sum'))), '1 pending');
 });
 
 test('an applied plan that only changed a track\'s clips is listed as touching it', () => {
@@ -617,7 +617,7 @@ test('the Inserts section is sec(\'Inserts\'): its head with the count and the +
     const [head, plus, body] = elements(app);
     const [mHead, mBody] = elements(mockup);
     assert.equal(text(head!), text(mHead!), `${locale}: the title and the count 2`);
-    assert.ok(classes(find(head!, byClass('sec-sum'))).includes('count'), 'a count never shortens');
+    assert.ok(classes(find(head!, byClass('sum'))).includes('count'), 'a count never shortens');
     assert.equal(plus!.attrs['data-testid'], 'inspector-inserts-add');
     assert.equal(plus!.attrs['aria-label'], translator(locale)('inserts.addTo', { track: 'Vox Lead' }));
     assert.equal(plus!.attrs.title, plus!.attrs['aria-label']);
@@ -651,7 +651,7 @@ test('the Inserts section lists every slot without a limit; with none it is shut
     const shut = find(render([vox()], { locale }), byAttr('data-part', 'inspector-inserts'));
     assert.equal(sig(shut), 'div.sec.shut');
     assert.deepEqual(elements(shut).map(sig), ['button.sec-h', 'button.plus']);
-    assert.equal(text(find(shut, byClass('sec-sum'))), none, locale);
+    assert.equal(text(find(shut, byClass('sum'))), none, locale);
     const open = find(render([vox()], { locale, sections: { inserts: true } }), byAttr('data-part', 'inspector-inserts'));
     assert.deepEqual(elements(find(open, byClass('sec-b'))).map(sig), ['div.hint']);
     assert.equal(text(find(open, byClass('hint'))), hint, `${locale}: inspector-a's hint`);
@@ -736,7 +736,7 @@ test('the Routing section is sec(\'Routing\'): shut with its summary; open, In a
     const shut = find(render([routed], { locale, buses: [bus('bus_d', 'Delay'), bus('bus_v', 'Verb')] }), byAttr('data-part', 'inspector-routing'));
     assert.equal(sig(shut), 'div.sec.shut', 'shut by default');
     assert.deepEqual(elements(shut).map(sig), ['button.sec-h']);
-    const sum = find(shut, byClass('sec-sum'));
+    const sum = find(shut, byClass('sum'));
     assert.match(text(sum), / → Verb$/, `${locale}: the input, then the output`);
     assert.equal(sum.attrs.title, text(sum), 'its whole text in the tooltip');
     assert.ok(!classes(sum).includes('count'));
@@ -784,11 +784,11 @@ test('the Routing section by capability: In only, Out only, both; neither leaves
   // Out only: no In row; the summary is the output's name alone.
   const outOnly = rows(noRecording)!;
   assert.deepEqual(outOnly.map((el) => el.attrs['data-testid']), ['inspector-out-row']);
-  assert.equal(text(find(section(noRecording)!, byClass('sec-sum'))), 'Master');
+  assert.equal(text(find(section(noRecording)!, byClass('sum'))), 'Master');
   // In only: no Out row (the monitoring latency stays: features.monitoring).
   const inOnly = rows(noBuses)!;
   assert.deepEqual(inOnly.map((el) => el.attrs['data-testid']), ['inspector-in-row', 'inspector-input-level', 'monitor-latency']);
-  assert.doesNotMatch(text(find(section(noBuses)!, byClass('sec-sum'))), /→/);
+  assert.doesNotMatch(text(find(section(noBuses)!, byClass('sum'))), /→/);
   // Neither: no section.
   for (const caps of [neither, null]) assert.equal(section(caps), undefined);
   const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
@@ -816,16 +816,17 @@ test('the Sends section is sec(\'Sends\', body, count): open with a send, a .isl
     const level = find(second!, byClass('islot-name'));
     assert.equal(level.attrs.role, 'slider');
     assert.equal(level.attrs['aria-valuetext'], '-6.0 dB');
-    assert.equal(text(find(second!, byClass('v'))), '-6.0');
+    // inspector-a writes the value whole ("-12.0 dB"): one decimal and the unit (11.1 (h)).
+    assert.equal(text(find(second!, byClass('v'))), '-6.0 dB', `${locale}: the value whole, with its unit`);
     assert.equal(find(second!, byClass('v')).attrs['data-testid'], 'islot-send-value-snd_1');
-    assert.equal(text(find(first!, byClass('v'))), `${locale === 'en' ? 'pre' : '前'}0.0`);
+    assert.equal(text(find(first!, byClass('v'))), `${locale === 'en' ? 'pre' : '前'} 0.0 dB`, `${locale}: the pre mark, a space, the value whole`);
     assert.deepEqual(elements(second!).filter((el) => !classes(el).includes('value-tooltip')).map(sig), ['button.on.pw', 'span.islot-name.send-level', 'span.v']);
   }
   // No send: shut with None; open it says so in a hint.
   for (const [locale, none, hint] of [['en', 'None', 'No sends yet.'], ['zh-Hant', '沒有', '還沒有傳送。']] as const) {
     const shut = find(render([vox()], { locale }), byAttr('data-part', 'inspector-sends'));
     assert.equal(sig(shut), 'div.sec.shut');
-    assert.equal(text(find(shut, byClass('sec-sum'))), none);
+    assert.equal(text(find(shut, byClass('sum'))), none);
     const open = find(render([vox()], { locale, sections: { sends: true } }), byAttr('data-part', 'inspector-sends'));
     assert.equal(text(find(open, byClass('hint'))), hint);
   }
@@ -886,9 +887,9 @@ test('the Automation section: the head with the read state and the write mode at
     assert.equal(head!.attrs['aria-expanded'], 'false');
   }
   const off = automation(render([vox()], { lanes: [lane('l1', TRK, 'gain', [], false)] }));
-  assert.equal(text(find(off, byClass('sec-sum'))), 'Off · Touch');
-  assert.equal(text(find(automation(render([vox()])), byClass('sec-sum'))), 'Off · Touch', 'no lane reads');
-  assert.equal(text(find(automation(render([vox()], { caps: withoutAutomation(FULL, 'writePasses') })), byClass('sec-sum'))), 'Off', 'without write passes, the read state alone');
+  assert.equal(text(find(off, byClass('sum'))), 'Off · Touch');
+  assert.equal(text(find(automation(render([vox()])), byClass('sum'))), 'Off · Touch', 'no lane reads');
+  assert.equal(text(find(automation(render([vox()], { caps: withoutAutomation(FULL, 'writePasses') })), byClass('sum'))), 'Off', 'without write passes, the read state alone');
 });
 
 test('open, the section holds the mode and Trim: the app\'s choice, or the selected track\'s armed mode', () => {
@@ -926,7 +927,7 @@ test('without the write passes W is left out and the section has its head only; 
 
 // ---- m5c-ui-channel-inspector (UI redesign 11.1 "The Channel zone and the
 // Inspector" (e)-(j); the arrange mockup's inspector-a): every head is one
-// button (chevron, title, span.sec-sum) with aria-expanded; the stored value of
+// button (chevron, title, span.sum) with aria-expanded; the stored value of
 // siann.layout.v1 wins, else the automatic rule; a click reports the toggle,
 // Ctrl-click (Cmd-click on macOS) that section alone; "+" is a sibling of the
 // head and does not toggle; with no track the empty state.
@@ -937,7 +938,7 @@ test('every head is inspector-a\'s: one button with the chevron, the title and t
     const head = elements(sec)[0]!;
     assert.equal(sig(head), 'button.sec-h', sec.attrs['data-part']);
     assert.equal(head.attrs.type, 'button');
-    assert.deepEqual(elements(head).map(sig).map((s) => s.replace('.count', '')), ['svg.i.s', 'span.sec-sum'], sec.attrs['data-part']);
+    assert.deepEqual(elements(head).map(sig).map((s) => s.replace('.count', '')), ['svg.ch.i.s', 'span.sum'], sec.attrs['data-part']);
     assert.equal(head.attrs['aria-expanded'], String(!classes(sec).includes('shut')));
     // A shut section has no body (inspector-a hides it).
     if (classes(sec).includes('shut')) assert.equal(findAll(sec, byClass('sec-b')).length, 0);
@@ -961,10 +962,10 @@ test('the open state: a stored value wins over the automatic rule, both ways, fo
 
 test('the Notepad\'s summary is the note\'s first line, its whole text in the tooltip', () => {
   const app = render([{ ...vox(), notes: 'Double the chorus vocal at bar 17.\r\nKeep the breath.' }]);
-  const sum = find(find(app, byAttr('data-part', 'inspector-notepad')), byClass('sec-sum'));
+  const sum = find(find(app, byAttr('data-part', 'inspector-notepad')), byClass('sum'));
   assert.equal(text(sum), 'Double the chorus vocal at bar 17.');
   assert.equal(sum.attrs.title, 'Double the chorus vocal at bar 17.');
-  assert.equal(text(find(find(render([vox()]), byAttr('data-part', 'inspector-notepad')), byClass('sec-sum'))), '', 'no note, no summary');
+  assert.equal(text(find(find(render([vox()]), byAttr('data-part', 'inspector-notepad')), byClass('sum'))), '', 'no note, no summary');
 });
 
 test('the head\'s click reports the toggle, Ctrl-click (Cmd-click on macOS) that section alone; the + does not toggle', () => {

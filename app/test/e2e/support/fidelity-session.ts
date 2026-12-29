@@ -428,7 +428,7 @@ export async function stageSession(app: ElectronApplication, page: Page, notes: 
   await page.getByTestId(`track-header-${TRACK_IDS[4]!}`).click({ position: { x: 30, y: 30 } });
   await expect(page.locator('[data-part="inspector-read"]')).toHaveAttribute('aria-pressed', 'true');
   // The head's summary begins with Read (and the write mode with write passes, m5c-ui-channel-inspector).
-  await expect(page.locator('[data-part="inspector-automation"] .sec-h > .sec-sum')).toContainText(readText);
+  await expect(page.locator('[data-part="inspector-automation"] .sec-h > .sum')).toContainText(readText);
   await expect(page.locator('[data-part$="-write"][aria-pressed="true"], [data-part-of="write"][aria-pressed="true"]')).toHaveCount(0);
   const rects = await hook<ClipRect[]>(page, 'clips');
   const target = rects.find((rect) => rect.clipId === clipId(SELECTED_CLIP));

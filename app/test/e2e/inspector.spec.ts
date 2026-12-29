@@ -93,13 +93,13 @@ test('a track: shut sections with their summaries; a send opens Sends by itself;
     expect(await shut(part), part).toBe(true);
     await expect(sec(part).locator('.sec-b'), part).toHaveCount(0);
   }
-  await expect(sec('sends').locator('.sec-sum')).toHaveText('None');
-  await expect(sec('routing').locator('.sec-sum')).toContainText('→ Master');
+  await expect(sec('sends').locator('.sum')).toHaveText('None');
+  await expect(sec('routing').locator('.sum')).toContainText('→ Master');
   await expect(sec('agent-changes')).toHaveCount(0);
   // A send: Sends opens by itself and counts 1.
   await engine.call('command.execute', { commands: [{ op: 'bus.add', busId: 'bus_v', name: 'Verb' }, { op: 'send.add', sendId: 'snd_1', trackId: 'trk_bass', busId: 'bus_v', levelMilliDb: 0, pre: false }] });
   await expect(sec('sends')).not.toHaveClass(/\bshut\b/);
-  await expect(sec('sends').locator('.sec-sum')).toHaveText('1');
+  await expect(sec('sends').locator('.sum')).toHaveText('1');
   await expect(page.getByTestId('islot-send-snd_1')).toBeVisible();
   // A click on its head shuts it, and that is kept: for another track and in siann.layout.v1.
   await page.getByTestId('inspector-sends-toggle').click();
