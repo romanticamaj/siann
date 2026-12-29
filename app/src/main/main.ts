@@ -81,6 +81,7 @@ import {
 import { keepAudioIo, keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
 import { copyConnectionHandler } from './agent-connection';
 import { copyDiagnosticsHandler } from './diagnostics-copy';
+import { sourceLinkAllowed } from './source-link';
 import { audioMidiSetupHandler } from './audio-midi-setup';
 import { microphoneHandlers } from './microphone';
 import { execFile, spawn } from 'node:child_process';
@@ -627,10 +628,11 @@ function createWindow(): void {
         : [],
     },
   });
-  // The status bar's source link opens in the browser (m5c-ui-feedback-window);
-  // nothing else opens a window.
+  // No window.open opens a window. The source link alone (the running engine's
+  // about.source.url, or a path under it) is handed to the browser
+  // (m5c-ui-feedback-window; source-link.ts); every other address is denied.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isWebLink(url)) void shell.openExternal(url);
+    if (sourceLinkAllowed(url, supervisor.current()?.about)) void shell.openExternal(url);
     return { action: 'deny' };
   });
   mainWindow.on('close', (event) => closeGuard.onClose(event));
@@ -645,15 +647,6 @@ function createWindow(): void {
     powerSave.release('window');
   });
   void mainWindow.loadURL(APP_URL);
-}
-
-// Only an https link leaves the app, in the user's browser.
-function isWebLink(url: string): boolean {
-  try {
-    return new URL(url).protocol === 'https:';
-  } catch {
-    return false;
-  }
 }
 
 let quitting = false;

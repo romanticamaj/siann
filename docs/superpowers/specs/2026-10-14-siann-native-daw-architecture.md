@@ -562,8 +562,12 @@ years. Milestones are designed so that something useful exists at every stage.
   F5 (Ctrl/Cmd+Shift+R goes on to the renderer as Record's laptop fallback and,
   with no reload role, reloads nothing). This does not depend on `app.isPackaged`, so the e2e proves the packaged build's
   behaviour; `SIANN_SHELL_DEVTOOLS=1` re-enables devtools and the keys for
-  debugging. `setWindowOpenHandler` denies every `window.open`, and `will-navigate`
-  blocks any URL outside `siann://app/`.
+  debugging. `setWindowOpenHandler` denies every `window.open`: no second window
+  opens. One address is handed to the user's browser on the way (`shell.openExternal`):
+  the source link's, which is the running engine's `about.source.url` (the ready
+  line's `about`) or a path under it, over https and without credentials
+  (`app/src/main/source-link.ts`). Any other address, another https one included,
+  is handed to nothing. `will-navigate` blocks any URL outside `siann://app/`.
 - Crash: Electron restarts the engine with backoff; the engine recovers from the
   last checkpoint plus journal replay; the UI reconnects and resyncs. Exclusive-mode
   and ASIO devices may need a retry delay before reopening. The engine raises no
