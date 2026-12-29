@@ -501,8 +501,10 @@ years. Milestones are designed so that something useful exists at every stage.
   sends `siann:window:close-asked`, and closes when the window answers
   `siann:window:close-answer` with true (Stop and close, after the take has ended),
   keeps the window on false (Keep recording), and closes anyway when no answer comes
-  within 5 s, so a wedged renderer never keeps the window open. Quitting from the
-  application menu goes through the same close.
+  within 5 s, so a wedged renderer never keeps the window open. The window sends
+  `siann:window:close-shown` as it shows the question: it is alive, so the bound is
+  lifted and the user answers in their own time. Quitting from the application menu
+  goes through the same close.
 - Ending the engine: the engine catches SIGTERM and only sets a flag its main
   thread polls, so neither stdin EOF nor SIGTERM ends a wedged engine. On quit the
   shell closes the engine's stdin and sends SIGKILL after 5 s. A launch that writes
