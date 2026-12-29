@@ -2,7 +2,7 @@
 // UI redesign 11.1 "The Channel zone and the Inspector" (e)-(g); the arrange
 // report's inspector-a, section 6): .sec (.shut while shut) holding
 //
-//   button.sec-h   the chevron, the title and span.sec-sum, the summary at the
+//   button.sec-h   the chevron (svg.i.s.ch), the title and span.sum, the summary at the
 //                  head's right (shell/inspector-sections.ts): a count keeps
 //                  its figures (.count; a whole summary, data-whole, is never
 //                  shortened), a name shortens with
@@ -46,7 +46,7 @@ export function SectionSummary({ summary }: { summary: Summary | null }) {
   const text = summary?.text ?? '';
   const whole = summary?.whole === true;
   return (
-    <span className={whole && FIGURE.test(text) ? 'sec-sum count' : 'sec-sum'} {...(whole ? { 'data-whole': 'true' } : {})} {...(summary && !whole && text !== '' ? { title: text } : {})}>
+    <span className={whole && FIGURE.test(text) ? 'sum count' : 'sum'} {...(whole ? { 'data-whole': 'true' } : {})} {...(summary && !whole && text !== '' ? { title: text } : {})}>
       {text}
     </span>
   );
@@ -70,7 +70,7 @@ export function Section({ part, testId, title, summary, open, onToggle, plus, ch
           onToggle(false);
         }}
       >
-        <Icon name="chev" small />
+        <Icon name="chev" small mark="ch" />
         {title}
         <SectionSummary summary={summary} />
       </button>

@@ -760,18 +760,22 @@ button.lane-add[aria-disabled="true"], button.lane-add[aria-disabled="true"]:hov
    the UX review's arrange report, section 6; Section.tsx). The head is one
    button: the shared .sec-h draws it, and these undo the button's own look
    (border, radius, its control height and fill) and give it the mockup's
-   hover. The summary at its right (.sec-sum) is --tx-2 and shortens with an
-   ellipsis, its whole text in the tooltip; a figure or any whole summary
-   (data-whole: a count, "None", "1 pending") never shortens (11.2). The "+"
+   hover. The chevron is inspector-a's svg.ch. The summary at its right is
+   inspector-a's span.sum, --tx-2, and shortens with an ellipsis, its whole
+   text in the tooltip; a figure or any whole summary (data-whole: a count,
+   "None", "1 pending") never shortens (11.2). right-zone.css has a .sum of
+   its own, unscoped (the Plans tab's summary chips: a wrapping flex row with
+   a gap and a top margin), so the head's rule is only ever .sec-h's child
+   under .leftzone and sets each of those properties back. The "+"
    of Inserts and Sends is a button beside the head, laid over its right end,
    so a press on it never toggles the section; the head keeps the room for
    it. A section with nothing in it says so in the hint line. */
 .leftzone .sec { position: relative; }
 .leftzone button.sec-h { width: 100%; min-height: 0; border: 0; border-radius: 0; font-family: inherit; text-align: left; cursor: pointer; user-select: none; }
 .leftzone button.sec-h:hover:not(:disabled) { background: var(--bg-3); }
-.leftzone .sec-h > svg.i.s { flex: none; }
-.leftzone .sec-h > .sec-sum { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-2); }
-.leftzone .sec-h > .sec-sum[data-whole] { flex: none; }
+.leftzone .sec-h > svg.ch { flex: none; }
+.leftzone .sec-h > .sum { display: block; gap: normal; margin-top: 0; flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-2); }
+.leftzone .sec-h > .sum[data-whole] { flex: none; }
 .leftzone .sec:has(> .plus) > .sec-h { padding-right: calc(var(--space-2) + var(--step-check) + var(--space)); }
 .leftzone .sec > .plus { position: absolute; top: calc((var(--section-head-h) - var(--step-check) - var(--space)) / 2); right: var(--space-1h); width: calc(var(--step-check) + var(--space)); height: calc(var(--step-check) + var(--space)); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-s); background: none; color: var(--tx-2); cursor: pointer; }
 .leftzone .sec > .plus:hover:not([aria-disabled="true"]) { background: var(--bg-5); color: var(--tx-0); }
@@ -1797,7 +1801,8 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    and its value stays at --tx-2 as sends-a draws it. A strip's slot draws
    the on dot (.pw, a button, for the slot's ::before), the bus's name (.n),
    the level control, and the value (.v), always shown, with the pre mark
-   before it; the Inspector's slot is the same dot, name and value, the fill
+   before it; the Inspector's slot is the same dot, name and value, the
+   value written whole with its unit as inspector-a's ("-12.0 dB"), the fill
    on the name (--send-fill, set inline). */
 .send-level { cursor: ew-resize; touch-action: none; user-select: none; }
 .ins > .slot.send-slot { position: relative; }

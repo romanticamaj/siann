@@ -459,7 +459,7 @@ export function InspectorSends(props: RackProps & { readonly open?: boolean; rea
   const proposed = sendGhosts(props.view.ghosts, props.track.id).add.length;
   return (
     <Section part="inspector-sends" testId="inspector-sends-toggle" title={t('inspector.sends')} summary={summaryOf({ section: 'sends', count }, t)} open={props.open ?? count + proposed > 0} onToggle={props.onToggle ?? (() => undefined)} plus={<SendPlus client={props.client} track={props.track} />}>
-      {count + proposed === 0 ? <div className="hint">{t('inspector.sends.hint')}</div> : <SendSlots {...props} variant="inspector" />}
+      {count + proposed === 0 ? <div className="hint">{t('inspector.sends.hint')}</div> : <SendSlots {...props} variant="inspector" whole />}
     </Section>
   );
 }
