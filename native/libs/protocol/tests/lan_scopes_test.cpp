@@ -5,7 +5,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdint>
 #include <map>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -58,10 +61,144 @@ Value stepsOf(int milliDb) {
     return Value(Object{{"steps", Value(Array{trackGain("trk_a", milliDb)})}});
 }
 
+// The engine's transport and record ports in one, as the engine host is: every
+// call that changes engine state is listed in `calls`, and stop and locate end
+// a running recording.
+class LanEnginePorts final : public TransportPort, public RecordPort {
+public:
+    TransportState play() override {
+        calls.push_back("play");
+        playing_ = true;
+        return current();
+    }
+    TransportState stop() override {
+        calls.push_back("stop");
+        playing_ = false;
+        record_.recording = false;
+        return current();
+    }
+    TransportState locate(std::int64_t frames) override {
+        calls.push_back("locate");
+        position_ = frames;
+        record_.recording = false;
+        return current();
+    }
+    TransportState setCycle(bool enabled) override {
+        calls.push_back("set_cycle");
+        cycle_ = enabled;
+        return current();
+    }
+    TransportState setClick(bool enabled, std::optional<std::int32_t>) override {
+        calls.push_back("set_click");
+        click_.enabled = enabled;
+        return current();
+    }
+    TransportState setPunch(bool punchIn, bool punchOut) override {
+        calls.push_back("set_punch");
+        punch_ = PunchState{punchIn, punchOut};
+        return current();
+    }
+    TransportState setPreroll(bool enabled, std::optional<std::int32_t>) override {
+        calls.push_back("set_preroll");
+        preroll_.enabled = enabled;
+        return current();
+    }
+    TransportState setCountIn(bool enabled, std::optional<std::int32_t>) override {
+        calls.push_back("set_count_in");
+        countIn_.enabled = enabled;
+        return current();
+    }
+    EngineStatus status() const override {
+        EngineStatus out;
+        out.device = DeviceInfo{"fake", 48'000, 256, 256, 256};
+        out.playing = playing_;
+        out.recording = record_.recording;
+        out.armed = record_.armed;
+        out.cycle = cycle_;
+        out.click = click_;
+        return out;
+    }
+    std::vector<DeviceDescription> devices() const override { return {{"fake", "fake", "fake", false, true}}; }
+    DeviceInfo selectDevice(const std::string& id) override {
+        calls.push_back("select_device");
+        return DeviceInfo{id, 48'000, 256, 256, 256};
+    }
+
+    RecordState arm(const std::string& trackId, bool armed) override {
+        calls.push_back("arm");
+        record_.armed.clear();
+        if (armed) {
+            record_.armed.push_back(trackId);
+        }
+        return record_;
+    }
+    TransportState record(bool enabled) override {
+        calls.push_back("record");
+        record_.recording = enabled;
+        playing_ = playing_ || enabled;
+        return current();
+    }
+    RecordState recordState() const override { return record_; }
+    std::vector<PendingTake> pendingTakes() const override { return {}; }
+    void discardPending(const std::string&) override { calls.push_back("discard_take"); }
+    const siann::command::Revision* checkRecover(const std::string&, const std::optional<std::string>&) override {
+        calls.push_back("recover_take");
+        throw TransportPortError("take_not_found", "no pending take");
+    }
+    const siann::command::Revision& commitRecovered(const siann::session::PreparedTake&, const std::optional<std::string>&,
+                                             std::string, std::string) override {
+        throw std::logic_error("no take is recovered here");
+    }
+
+    // A recording runs, as transport.record from the UI leaves it.
+    void startRecording() {
+        record_.recording = true;
+        playing_ = true;
+    }
+    bool recording() const { return record_.recording; }
+
+    // What a denied request must leave as it was.
+    struct Snapshot {
+        std::vector<std::string> calls;
+        bool playing = false;
+        std::int64_t position = 0;
+        bool cycle = false;
+        bool click = false;
+        RecordState record;
+        friend bool operator==(const Snapshot&, const Snapshot&) = default;
+    };
+    Snapshot snapshot() const { return Snapshot{calls, playing_, position_, cycle_, click_.enabled, record_}; }
+
+    std::vector<std::string> calls;
+
+private:
+    TransportState current() const {
+        TransportState out{playing_, position_, cycle_, click_};
+        out.recording = record_.recording;
+        out.armed = record_.armed;
+        out.punch = punch_;
+        out.preroll = preroll_;
+        out.countIn = countIn_;
+        return out;
+    }
+
+    bool playing_ = false;
+    std::int64_t position_ = 0;
+    bool cycle_ = false;
+    ClickState click_;
+    PunchState punch_;
+    BarsState preroll_{false, BarsState::kDefaultPrerollBars};
+    BarsState countIn_{false, BarsState::kDefaultCountInBars};
+    RecordState record_;
+};
+
+Value framesAt(const std::string& frames) { return Value(Object{{"frames", Value(frames)}}); }
+
 }  // namespace
 
 TEST_CASE("read_only, operate and approve each allow exactly the methods of their rows", "[lan][scopes]") {
-    LanFixture f;
+    LanEnginePorts engine;
+    LanFixture f(LanPorts{&engine, &engine});
     const ConnectionId ui = f.authed();
     f.commit(ui, Array{trackAdd("trk_a")});
     const PairedClient approve = f.pair(f.bootstrapCode());
@@ -79,6 +216,7 @@ TEST_CASE("read_only, operate and approve each allow exactly the methods of thei
             INFO(method << " for " << lanScopeName(scope));
             const std::string requestId = "scope_" + std::to_string(++n);
             const std::string headBefore = f.head().envelope.id;
+            const LanEnginePorts::Snapshot transportBefore = engine.snapshot();
             const Value response = f.lanCallId(sockets.at(scope), requestId, method);
             const bool allowed = expectedAllowed(scope, method) &&
                                  !(method == "lan.revoke" && scope != LanScope::approve);
@@ -87,8 +225,10 @@ TEST_CASE("read_only, operate and approve each allow exactly the methods of thei
                 continue;
             }
             CHECK(codeOf(response) == "scope_denied");
-            // It executed nothing.
+            // It executed nothing: the revision and the transport state are as
+            // they were, and no call reached the engine's ports.
             CHECK(f.head().envelope.id == headBefore);
+            CHECK(engine.snapshot() == transportBefore);
             // Not cached: the same requestId from the same client is denied
             // again, and from a client with the scope it runs.
             CHECK(codeOf(f.lanCallId(sockets.at(scope), requestId, method)) == "scope_denied");
@@ -140,6 +280,53 @@ TEST_CASE("operate cannot start a recording, nor end one with stop or locate", "
     CHECK_FALSE(detail::lanScopeDenied(LanScope::operate, "transport.play", true).has_value());
     CHECK_FALSE(detail::lanScopeDenied(LanScope::approve, "transport.stop", true).has_value());
     CHECK(detail::lanScopeDenied(LanScope::read_only, "transport.stop", false).has_value());
+}
+
+// The same rule through the server: the scope check reads from the record
+// port whether a recording runs, request by request.
+TEST_CASE("a LAN operate client cannot end a running recording; approve can", "[lan][scopes][record]") {
+    LanEnginePorts engine;
+    LanFixture f(LanPorts{&engine, &engine});
+    const ConnectionId ui = f.authed();
+    f.commit(ui, Array{trackAdd("trk_a")});
+    const PairedClient approve = f.pair(f.bootstrapCode());
+    const PairedClient operate = f.pairScope("operate");
+    const ConnectionId sOperate = f.lanAuthed(operate.token);
+    const ConnectionId sApprove = f.lanAuthed(approve.token);
+
+    // Stopped, operate locates and stops.
+    f.lanOk(sOperate, "transport.locate", framesAt("48000"));
+    f.lanOk(sOperate, "transport.stop");
+    CHECK(engine.calls == std::vector<std::string>{"locate", "stop"});
+    // It cannot start a recording, nor arm a track.
+    CHECK(codeOf(f.lanCall(sOperate, "transport.record", Value(Object{{"enabled", Value(true)}}))) == "scope_denied");
+    CHECK(codeOf(f.lanCall(sOperate, "record.arm",
+                           Value(Object{{"trackId", Value("trk_a")}, {"armed", Value(true)}}))) == "scope_denied");
+    CHECK(engine.calls.size() == 2);
+
+    // While a recording runs, stop and locate would end and commit it.
+    engine.startRecording();
+    const std::string headBefore = f.head().envelope.id;
+    const LanEnginePorts::Snapshot before = engine.snapshot();
+    const Value stop = f.lanCall(sOperate, "transport.stop");
+    INFO(canonical(stop));
+    CHECK(codeOf(stop) == "scope_denied");
+    CHECK(codeOf(f.lanCall(sOperate, "transport.locate", framesAt("0"))) == "scope_denied");
+    CHECK(engine.snapshot() == before);
+    CHECK(engine.recording());
+    CHECK(f.head().envelope.id == headBefore);
+    // What does not end it still runs for operate.
+    f.lanOk(sOperate, "transport.play");
+    f.lanOk(sOperate, "engine.status");
+    CHECK(engine.recording());
+
+    // approve ends it.
+    f.lanOk(sApprove, "transport.stop");
+    CHECK_FALSE(engine.recording());
+    CHECK(engine.calls.back() == "stop");
+    // Stopped again, operate locates.
+    f.lanOk(sOperate, "transport.locate", framesAt("0"));
+    CHECK(engine.calls.back() == "locate");
 }
 
 TEST_CASE("operate rejects and discards only its own plans and branches (not_plan_actor)", "[lan][scopes][plans]") {

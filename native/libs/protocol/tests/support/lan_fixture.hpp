@@ -19,6 +19,8 @@
 
 #include "protocol_fixture.hpp"
 #include "siann/protocol/lan.hpp"
+#include "siann/protocol/record_port.hpp"
+#include "siann/protocol/transport_port.hpp"
 
 namespace siann::protocol::testing {
 
@@ -57,13 +59,23 @@ struct LanWorld {
 inline constexpr const char* kLanHost = "studio-pc:40443";
 inline constexpr const char* kLanOrigin = "https://studio-pc:40443";
 
+// The engine's transport and record ports, for a test that drives the
+// transport or a recording from a LAN client (none by default).
+struct LanPorts {
+    TransportPort* transport = nullptr;
+    RecordPort* record = nullptr;
+};
+
 struct LanRig {
-    LanRig(std::shared_ptr<LanWorld> shared, std::filesystem::path state)
+    LanRig(std::shared_ptr<LanWorld> shared, std::filesystem::path state, LanPorts enginePorts = {})
         : world(shared ? std::move(shared) : std::make_shared<LanWorld>()),
-          stateDir(state.empty() ? owned.emplace().path() : std::move(state)) {}
+          stateDir(state.empty() ? owned.emplace().path() : std::move(state)),
+          ports(enginePorts) {}
 
     ServerOptions options(bool forgetClients = false, std::optional<std::filesystem::path> uiDir = std::nullopt) {
         ServerOptions out = manualOptions();
+        out.transportPort = ports.transport;
+        out.recordPort = ports.record;
         std::shared_ptr<LanWorld> w = world;
         out.steadyClock = [w] { return w->steady; };
         LanOptions lan;
@@ -85,6 +97,7 @@ struct LanRig {
     std::optional<LanStateDir> owned;
     std::shared_ptr<LanWorld> world;
     std::filesystem::path stateDir;
+    LanPorts ports;
     FakeTransport lanTransport;
 };
 
@@ -100,6 +113,10 @@ struct LanFixture : SessionHolder, LanRig, Harness {
         : SessionHolder(),
           LanRig(std::move(shared), std::move(state)),
           Harness(session, options(forgetClients, std::move(uiDir))) {}
+
+    // A LAN server over the engine's transport and record ports.
+    explicit LanFixture(LanPorts enginePorts)
+        : SessionHolder(), LanRig(nullptr, {}, enginePorts), Harness(session, options()) {}
 
     const command::Revision& head() { return server.session().history().head(); }
 
