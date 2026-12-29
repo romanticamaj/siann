@@ -117,9 +117,9 @@ struct TlsListenOptions {
     std::chrono::milliseconds responseTimeout{10'000};
     std::size_t responseBytesPerSecond = 32 * 1024;
     // The clock of the three deadlines; empty: std::chrono::steady_clock.
-    std::function<std::chrono::steady_clock::time_point()> steadyClock;
+    std::function<std::chrono::steady_clock::time_point()> steadyClock{};
     // Tests: runs on a transport thread for each event above. Empty in the product.
-    std::function<void(ListenerEvent)> observer;
+    std::function<void(ListenerEvent)> observer{};
 };
 
 class Transport {
