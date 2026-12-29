@@ -50,7 +50,11 @@
 //   out, pre-roll and count-in with their bar counts (1 to 8), each showing
 //   the engine's state and sending its transport method.
 // - PendingTakes: a native dialog listing the pending takes with Keep and
-//   Discard per take (record.recover_take).
+//   Discard per take (record.recover_take). Discard asks first
+//   (m5c-ui-feedback-window; UI redesign 11.1, "What is asked"): the shared
+//   question, DiscardTakeView, says the take's audio goes to the project's
+//   trash out of Undo's reach; Cancel is the default and Escape's answer, and
+//   Discard take is data-unsafe, so Enter never presses it.
 //
 // The edit guard (UI redesign 4.5 C5; 10.11, 22): while a proposal is heard
 // Record (a start; a stop stays), the In selector, the monitor and Keep are
@@ -76,6 +80,7 @@ import type { SessionClient } from '../model/session-client';
 import { useEditGuard } from '../plans/heard-context';
 import { rangeOf } from '../timeline/locators';
 import { formatPosition } from '../timeline/transport-time';
+import { AskDialog, AskDialogView, type AskButton } from './AskDialog';
 import { useCapabilities } from './Capable';
 import { Icon } from './icons';
 import { InputPicker } from './InputMenu';
@@ -636,6 +641,29 @@ export function RecordOptions({ loopClick, x, y, onClose }: RecordOptionsProps) 
   );
 }
 
+// The question a pending take's Discard asks: Cancel (the default, Escape's
+// answer) and Discard take, which cannot be undone.
+function discardTakeButtons(t: T, on: { onDiscard: () => void; onCancel: () => void }): AskButton[] {
+  return [
+    { label: t('pending.ask.cancel'), kind: 'primary', safe: true, escape: true, run: on.onCancel },
+    { label: t('pending.ask.discard'), kind: 'danger', unsafe: true, run: on.onDiscard },
+  ];
+}
+
+export interface DiscardTakeViewProps {
+  readonly track: string;
+  readonly onDiscard: () => void;
+  readonly onCancel: () => void;
+  // Absent: the markup alone (tests); else the modal question, open or not.
+  readonly open?: boolean;
+}
+
+export function DiscardTakeView({ track, onDiscard, onCancel, open }: DiscardTakeViewProps) {
+  const t = useT();
+  const props = { testId: 'discard-take', title: t('pending.ask.title', { track }), body: t('pending.ask.body'), buttons: discardTakeButtons(t, { onDiscard, onCancel }) };
+  return open === undefined ? <AskDialogView {...props} /> : <AskDialog open={open} {...props} />;
+}
+
 export interface PendingTakesProps {
   readonly controller: RecordController;
   readonly client: SessionClient;
@@ -655,6 +683,8 @@ export function PendingTakes({ controller, client }: PendingTakesProps) {
   const connections = useSyncExternalStore((listener) => client.subscribe(listener), () => client.getState().connections, () => client.getState().connections);
   const [later, setLater] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // The take whose Discard is being asked about.
+  const [asking, setAsking] = useState<string | null>(null);
   const takes: readonly PendingTake[] = ids ? controller.pendingTakes() : [];
   const open = takes.length > 0 && later !== connections;
   useEffect(() => {
@@ -676,41 +706,53 @@ export function PendingTakes({ controller, client }: PendingTakesProps) {
     await controller.recoverTake(takeId, accept);
     setBusy(null);
   };
+  const asked = asking === null ? undefined : takes.find((take) => take.takeId === asking);
   return (
-    <dialog
-      ref={ref}
-      className="pending-takes"
-      data-testid="pending-takes"
-      aria-labelledby="pending-takes-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        setLater(connections);
-      }}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <h2 id="pending-takes-title" className="pending-takes-title">
-        {t('pending.title')}
-      </h2>
-      <p className="pending-takes-intro">{t('pending.intro')}</p>
-      <ul className="pending-takes-list">
-        {takes.map((take) => (
-          <li key={take.takeId} className="pending-take" data-testid={`pending-take-${take.takeId}`}>
-            <span className="pending-take-name">{t('pending.take', { track: name(take.trackId), position: position(take.startFrame) })}</span>
-            <button type="button" data-testid={`pending-take-keep-${take.takeId}`} aria-label={t('pending.keepLabel', { track: name(take.trackId) })} disabled={busy !== null || take.startFrame === null || guard !== null} title={guard ?? undefined} onClick={() => void decide(take.takeId, true)}>
-              {t('pending.keep')}
-            </button>
-            <button type="button" className="danger" data-testid={`pending-take-discard-${take.takeId}`} aria-label={t('pending.discardLabel', { track: name(take.trackId) })} disabled={busy !== null} onClick={() => void decide(take.takeId, false)}>
-              {t('pending.discard')}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <div className="pending-takes-buttons">
-        <button type="button" data-testid="pending-takes-later" onClick={() => setLater(connections)}>
-          {t('pending.later')}
-        </button>
-      </div>
-    </dialog>
+    <>
+      <dialog
+        ref={ref}
+        className="pending-takes"
+        data-testid="pending-takes"
+        aria-labelledby="pending-takes-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          setLater(connections);
+        }}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <h2 id="pending-takes-title" className="pending-takes-title">
+          {t('pending.title')}
+        </h2>
+        <p className="pending-takes-intro">{t('pending.intro')}</p>
+        <ul className="pending-takes-list">
+          {takes.map((take) => (
+            <li key={take.takeId} className="pending-take" data-testid={`pending-take-${take.takeId}`}>
+              <span className="pending-take-name">{t('pending.take', { track: name(take.trackId), position: position(take.startFrame) })}</span>
+              <button type="button" data-testid={`pending-take-keep-${take.takeId}`} aria-label={t('pending.keepLabel', { track: name(take.trackId) })} disabled={busy !== null || take.startFrame === null || guard !== null} title={guard ?? undefined} onClick={() => void decide(take.takeId, true)}>
+                {t('pending.keep')}
+              </button>
+              <button type="button" className="danger" data-testid={`pending-take-discard-${take.takeId}`} aria-label={t('pending.discardLabel', { track: name(take.trackId) })} disabled={busy !== null} onClick={() => setAsking(take.takeId)}>
+                {t('pending.discard')}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="pending-takes-buttons">
+          <button type="button" data-testid="pending-takes-later" onClick={() => setLater(connections)}>
+            {t('pending.later')}
+          </button>
+        </div>
+      </dialog>
+      <DiscardTakeView
+        open={open && asked !== undefined}
+        track={asked ? name(asked.trackId) : ''}
+        onCancel={() => setAsking(null)}
+        onDiscard={() => {
+          setAsking(null);
+          if (asked) void decide(asked.takeId, false);
+        }}
+      />
+    </>
   );
 }
 

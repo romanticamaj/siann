@@ -18,8 +18,9 @@ svg.i{width:var(--icon);height:var(--icon);stroke:currentColor;fill:none;stroke-
 svg.i.s{width:var(--icon-s);height:var(--icon-s)}
 
 /* A message (m5c-ui-feedback-window; the mix-ai mockup's .toast): its kind's
-   colour --k on the left edge and its icon, the words, the action, close. */
-.toast{width:calc(var(--space) * 105);max-width:100%;display:grid;grid-template-columns:var(--icon) minmax(0,1fr) auto auto;gap:var(--space-9q);align-items:center;background:var(--bg-3);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-7);padding:0 var(--space-2) 0 var(--space-3);min-height:calc(var(--space) * 9);box-shadow:inset var(--space-3q) 0 0 var(--k),var(--menu-shadow);font-size:var(--fs-body);overflow:hidden}
+   colour --k on the left edge and its icon, the words, the action, close; the
+   mockup's 0 6px 18px shadow (its 50 % black is the nearest token's 55 %). */
+.toast{width:calc(var(--space) * 105);max-width:100%;display:grid;grid-template-columns:var(--icon) minmax(0,1fr) auto auto;gap:var(--space-9q);align-items:center;background:var(--bg-3);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-7);padding:0 var(--space-2) 0 var(--space-3);min-height:calc(var(--space) * 9);box-shadow:inset var(--space-3q) 0 0 var(--k),0 var(--space-1h) calc(var(--space) * 4.5) var(--black-a550);font-size:var(--fs-body);overflow:hidden}
 
 /* Menus, small panels and segmented switches (M5c; the UX review's shared
    rules, docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/mockup.html). */

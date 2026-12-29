@@ -751,7 +751,7 @@ test('the disconnect banner is the mockup\'s .banner and the dialog banner\'s ru
 test('the Repeat dialog keeps the shared .frow grid; a question\'s second quiet button stays beside the primary', () => {
   const shell = noComments(read('app', 'renderer', 'shell.css'));
   assert.ok(!/\.repeat-dialog \.frow\s*\{/.test(shell), 'no .repeat-dialog .frow grid of its own');
-  assert.match(shell, /\.dlg\.ask \.ft > \.btn\.quiet \+ \.btn\.quiet\s*\{\s*margin-right:\s*0;\s*\}/);
+  assert.match(shell, /\.missing-project \.ft > \.btn\.quiet \+ \.btn\.quiet\s*\{\s*margin-right:\s*0;\s*\}/);
 });
 
 test('a Chinese name on a canvas is drawn at --fs-cjk-min or more', () => {

@@ -64,6 +64,7 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'removed.clips': { count: 7 },
   'repeat.range': { count: 7, first: 'FIRST', last: 'LAST' },
   'repeat.ok': { count: 7 },
+  'repeat.titleClips': { count: 7 },
   'savedBar.lastSaved': { time: 'TIME', count: 7 },
   'savedBar.changesSinceOpen': { count: 7 },
   // m5c-ui-start-projects: the recent list's count and the saved state's change counts.

@@ -2,24 +2,47 @@
 // redesign 11.1, "The disconnect banner"): built from what the window had at
 // the moment of the loss. A revision the window saw in session.changed or a
 // command's result is durable (Protocol v0 item 11), so with nothing in
-// flight every change is kept. An unanswered command.execute or an open
-// gesture may be missing; a recording is kept up to the engine's last
+// flight every change is kept. An unanswered request that commits a revision
+// (session-client.ts, COMMITTING) or an open gesture may be missing; a recording is kept up to the engine's last
 // checkpoint and offered when it is back; a running job did not finish. It
 // never names a revision.
 
 import type { T } from '../i18n/t';
 
 export interface LossWitness {
-  // command.execute requests sent and not answered.
+  // Requests that commit a revision, sent and not answered.
   readonly commands: number;
   // A gesture (a fader drag, a clip drag) begun and not committed.
   readonly gesture: boolean;
   readonly recording: boolean;
-  // Jobs (a render) running.
+  // Jobs running: an export, each file still importing.
   readonly jobs: number;
 }
 
 export const NOTHING_IN_FLIGHT: LossWitness = Object.freeze({ commands: 0, gesture: false, recording: false, jobs: 0 });
+
+// What the window has in flight, as the witness counts it: an export queued
+// or running and every file still importing are unfinished jobs.
+export interface LiveSources {
+  readonly unanswered: number;
+  readonly gestureActive: boolean;
+  readonly gestureOpenAtLoss: boolean;
+  readonly recording: boolean;
+  // The export job's state, or null without one.
+  readonly exportState: string | null;
+  // Files whose media.import has not ended.
+  readonly importing: number;
+}
+
+export function liveWitness(sources: LiveSources): LossWitness {
+  const exporting = sources.exportState === 'queued' || sources.exportState === 'running' ? 1 : 0;
+  return {
+    commands: sources.unanswered,
+    gesture: sources.gestureActive || sources.gestureOpenAtLoss,
+    recording: sources.recording,
+    jobs: exporting + sources.importing,
+  };
+}
 
 export function lossSentence(witness: LossWitness, t: T): string {
   const parts: string[] = [];

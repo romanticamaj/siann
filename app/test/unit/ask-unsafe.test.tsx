@@ -106,7 +106,7 @@ test('discarding a pending take is asked: the consequence, Cancel the default, D
     const html = renderToStaticMarkup(<DiscardTakeView track="Keys" onDiscard={() => undefined} onCancel={() => undefined} />);
     assert.match(html, /^<dialog class="dlg ask" data-testid="discard-take" role="alertdialog"/);
     assert.ok(html.includes(`<h3 id="discard-take-title">${t('pending.ask.title', { track: 'Keys' })}</h3>`), html);
-    assert.ok(html.includes(`<p id="discard-take-body">${t('pending.ask.body')}</p>`), html);
+    assert.ok(html.includes(`<p id="discard-take-body">${t('pending.ask.body').replace(/'/g, '&#x27;')}</p>`), html);
     assert.ok(button(html, 'discard-take-0').includes('data-default="true"'), locale);
     assert.ok(!button(html, 'discard-take-0').includes('data-unsafe'), locale);
     assert.ok(button(html, 'discard-take-1').includes('data-unsafe="true"'), locale);

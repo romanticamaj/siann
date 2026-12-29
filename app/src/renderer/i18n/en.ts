@@ -1101,6 +1101,11 @@ export const en = {
   'pending.later': 'Decide later',
   'pending.keepLabel': 'Keep the take on {track}',
   'pending.discardLabel': 'Discard the take on {track}',
+  // Discard asks first (UI redesign 11.1, "What is asked"): the files go to the project's trash folder, out of Undo's reach.
+  'pending.ask.title': 'Discard the take on “{track}”?',
+  'pending.ask.body': 'Its audio moves to the project\'s trash folder, and Undo cannot bring it back.',
+  'pending.ask.cancel': 'Cancel',
+  'pending.ask.discard': 'Discard take',
   // Bus strips, send slots and output routing (m5b-ui-sends-buses; UI redesign 3.4, 6.5).
   'bus.default': 'Bus {n}',
   'menu.addBus': 'Add Bus',
@@ -1587,6 +1592,9 @@ export const en = {
   'repeat.foot': '{commit} repeats · {cancel} cancels',
   'repeat.cancel': 'Cancel',
   'repeat.ok': ({ count }: { count: number }): string => plural('en', count, { one: 'Repeat once', other: `Repeat ${count} times` }),
+  // The dialog's title names the clip (the arrange mockup's 重複「Chorus A · take 3」), or counts several.
+  'repeat.titleClip': 'Repeat “{name}”',
+  'repeat.titleClips': ({ count }: { count: number }): string => plural('en', count, { one: 'Repeat 1 clip', other: `Repeat ${count} clips` }),
   'about.version': 'Version',
   'about.engine': 'Audio engine',
   'about.license': 'Licence',

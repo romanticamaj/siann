@@ -491,7 +491,7 @@ export interface MissingProjectProps {
 // With `open` it is the modal question; without, its markup.
 export function MissingProjectView({ row, open, ...on }: MissingProjectProps & { readonly open?: boolean }) {
   const t = useT();
-  const props = { testId: 'missing-project', title: t('missing.title', { name: row.name }), body: missingBody(t, row.folder), buttons: missingButtons(t, on) };
+  const props = { testId: 'missing-project', variant: 'missingProject' as const, title: t('missing.title', { name: row.name }), body: missingBody(t, row.folder), buttons: missingButtons(t, on) };
   return open === undefined ? <AskDialogView {...props} /> : <AskDialog open={open} {...props} />;
 }
 

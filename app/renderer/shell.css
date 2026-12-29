@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .message-list, .connection-banner, .studio-setup, .start-view, .time-format-menu, .event-display-menu, .grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
+.toasts, .message-list, .studio-setup, .start-view, .time-format-menu, .event-display-menu, .grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -129,9 +129,12 @@ code, dd { font-family: var(--font-mono); }
 /* ---- the disconnect banner and the messages (m5c-ui-feedback-window; UI
    redesign 11.1; the mix-ai mockup's feedback-a, .banner and .toasts). The
    banner is a row under the top bar; the messages sit at the lower edge of
-   the project area in the centre column, centred, above the start view.
-   base.css's .toast draws a message; the rest is here. */
-.connection-banner {
+   the project area in the centre column, centred, above the start view and
+   above the event display's zoom control (base.css .zoomer, at the zone's
+   lower right). base.css's .toast draws a message, its shadow included; the
+   rest is here. The banner is the mockup's div.banner; the dialog banner's
+   rules (Studio Setup) are scoped to dialogs further down. */
+.shell-banner > .banner {
   min-height: calc(var(--space) * 10);
   display: flex;
   align-items: center;
@@ -143,11 +146,11 @@ code, dd { font-family: var(--font-mono); }
   font-size: var(--fs-body);
   min-width: 0;
 }
-.connection-banner b { color: var(--warn-2); font-weight: 600; margin-right: var(--space-3); }
-.connection-banner .tx { min-width: 0; overflow-wrap: anywhere; }
-.connection-banner .sp { flex: 1; }
-.connection-banner .spin { border-color: var(--warn); border-top-color: transparent; }
-.connection-banner .btn.small, .toasts .btn.small { height: calc(var(--space) * 6); padding: 0 var(--space-2); font-size: var(--fs-small); font-weight: 500; flex: none; }
+.shell-banner > .banner b { color: var(--warn-2); font-weight: 600; margin-right: var(--space-3); }
+.shell-banner > .banner .tx { min-width: 0; overflow-wrap: anywhere; }
+.shell-banner > .banner .sp { flex: 1; }
+.shell-banner > .banner .spin { border-color: var(--warn); border-top-color: transparent; }
+.shell-banner > .banner .btn.small, .toasts .btn.small { height: calc(var(--space) * 6); padding: 0 var(--space-2); font-size: var(--fs-small); font-weight: 500; flex: none; }
 .zone[data-offline="true"] { opacity: var(--offline-opacity); }
 .center > .toasts {
   grid-row: 1;
@@ -163,11 +166,11 @@ code, dd { font-family: var(--font-mono); }
   gap: var(--space-2);
   max-width: 100%;
   min-width: 0;
-  padding: 0 var(--space-3) var(--space-3h);
+  padding: 0 var(--space-3) calc(var(--scrollbar-h) + var(--space-1h) + var(--control-h) + var(--space-2));
   pointer-events: none;
 }
 .center > .toasts:empty { display: none; }
-.toasts .toast { pointer-events: auto; animation: toast-in var(--toast-motion); box-shadow: inset var(--space-3q) 0 0 var(--k), 0 var(--toast-shadow-y) var(--toast-shadow-blur) var(--black-a450); }
+.toasts .toast { pointer-events: auto; animation: toast-in var(--toast-motion); }
 .toasts .toast .ic { color: var(--k); }
 .toasts .toast .tx { padding: var(--space-2) 0; min-width: 0; overflow-wrap: anywhere; }
 .toasts .toast .tx small { display: block; color: var(--tx-hint); font-size: var(--fs-small); }
@@ -636,7 +639,7 @@ code, dd { font-family: var(--font-mono); }
 /* Ctrl+K's count (m5b-ui-edit-more; m5c-ui-feedback-window): the arrange
    mockup's repeat dialog, the shared .dlg with its .stepper and the .strip
    of the copies (the original solid, each copy dashed). */
-.repeat-dialog .frow { grid-template-columns: auto minmax(0, 1fr); }
+.repeat-dialog .frow > span + span { display: flex; align-items: center; gap: var(--space-2h); min-width: 0; }
 .repeat-dialog .stepper { display: inline-flex; align-items: center; background: var(--bg-slot); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); height: calc(var(--space) * 6.5); }
 .repeat-dialog .stepper button { width: calc(var(--space) * 6.5); height: var(--field-h); min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-1); font-size: var(--fs-plan); }
 .repeat-dialog .stepper button:hover { background: var(--bg-4); }
@@ -648,6 +651,11 @@ code, dd { font-family: var(--font-mono); }
 .repeat-dialog .strip i.more { width: auto; background: none; color: var(--tx-hint); font-style: normal; font-size: var(--fs-small); font-family: var(--font-num); display: grid; place-items: center; }
 .repeat-dialog .hint.warn { color: var(--warn-2); }
 .repeat-dialog .ft .hint.start { margin-right: auto; }
+/* The missing project's question: its second quiet button, Cancel, stays
+   beside the primary. The shared .dlg.ask .btn.quiet pushes a question's
+   quiet button to the row's start; here only Remove from list goes there, as
+   the arrange mockup's margin-right:auto does. */
+.missing-project .ft > .btn.quiet + .btn.quiet { margin-right: 0; }
 /* The info line's typed value (m5b-ui-edit-more): a text field inside b.num,
    in the field's own font; an editable value takes a text cursor. */
 .num[data-editable] { cursor: text; }
@@ -1504,20 +1512,21 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 @media (prefers-reduced-motion: reduce) { .setup-dev .dot.pulse { animation: none; } }
 /* The banner of a dialog (UI redesign 11.2, the one new shared rule): what went
    wrong, in words, the engine's message behind Details, and its actions. The
-   border is the ground's own translucent tint over itself. */
-.banner { margin: 0 var(--space-4) var(--space-3); padding: var(--space-2) var(--space-2h); display: flex; align-items: flex-start; gap: var(--space-2h); border: var(--hairline) solid transparent; border-radius: var(--radius-m); font-size: var(--fs-small); line-height: 1.5; }
-.banner.err { background: var(--err-a140); border-color: var(--err-a140); }
-.banner.warn { background: var(--warn-a160); border-color: var(--warn-a160); }
-.banner svg.i { margin-top: var(--hairline); }
-.banner.err svg.i { color: var(--err-2); }
-.banner.warn svg.i { color: var(--warn-2); }
-.banner > div { min-width: 0; overflow-wrap: anywhere; }
-.banner b { display: block; font-weight: 600; }
-.banner p { margin: 0; color: var(--tx-2); }
-.banner details { margin-top: var(--space); color: var(--tx-2); }
-.banner summary { cursor: pointer; }
-.banner code { font-family: var(--font-num); font-size: var(--fs-small); user-select: text; }
-.banner .acts { flex: none; margin-left: auto; align-self: center; display: flex; gap: var(--space-1h); padding: 0; border: 0; }
+   border is the ground's own translucent tint over itself. Scoped to dialogs:
+   the window's disconnect banner is the mix-ai mockup's .banner, drawn above. */
+dialog .banner { margin: 0 var(--space-4) var(--space-3); padding: var(--space-2) var(--space-2h); display: flex; align-items: flex-start; gap: var(--space-2h); border: var(--hairline) solid transparent; border-radius: var(--radius-m); font-size: var(--fs-small); line-height: 1.5; }
+dialog .banner.err { background: var(--err-a140); border-color: var(--err-a140); }
+dialog .banner.warn { background: var(--warn-a160); border-color: var(--warn-a160); }
+dialog .banner svg.i { margin-top: var(--hairline); }
+dialog .banner.err svg.i { color: var(--err-2); }
+dialog .banner.warn svg.i { color: var(--warn-2); }
+dialog .banner > div { min-width: 0; overflow-wrap: anywhere; }
+dialog .banner b { display: block; font-weight: 600; }
+dialog .banner p { margin: 0; color: var(--tx-2); }
+dialog .banner details { margin-top: var(--space); color: var(--tx-2); }
+dialog .banner summary { cursor: pointer; }
+dialog .banner code { font-family: var(--font-num); font-size: var(--fs-small); user-select: text; }
+dialog .banner .acts { flex: none; margin-left: auto; align-self: center; display: flex; gap: var(--space-1h); padding: 0; border: 0; }
 .setup-f { display: flex; align-items: flex-start; gap: calc(var(--space) * 5); padding: var(--space-3) var(--space-4); border-top: var(--hairline) solid var(--line); background: var(--bg-2); }
 .setup-f .ff { display: grid; gap: var(--space-5q); min-width: 0; }
 .setup-f .lab { color: var(--tx-2); font-size: var(--fs-small); }

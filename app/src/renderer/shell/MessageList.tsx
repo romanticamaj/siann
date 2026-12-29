@@ -2,9 +2,10 @@
 // feedback-b): the shared `.menu` with its `.mh` heading over the messages of
 // this run of the window, newest first, each with its kind's icon, its words
 // (reworded on a language switch) and its 24-hour time. The status bar's
-// Messages button opens it; Escape or the button closes it.
+// Messages button opens it; Escape (wherever the focus is: the button keeps
+// it) or the button closes it.
 
-import { useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import { translator, useLocale } from '../i18n/t';
 import { Icon } from './icons';
@@ -29,15 +30,21 @@ export function MessageList({ store, timeZone }: { readonly store: ToastStore; r
   const t = translator(locale);
   const open = useSyncExternalStore(store.subscribe, store.isListOpen, store.isListOpen);
   const history = useSyncExternalStore(store.subscribe, store.getHistory, store.getHistory);
+  useEffect(() => {
+    if (!open) return;
+    // Captured on the window, ahead of the key dispatcher and of a focused control.
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      event.preventDefault();
+      store.closeList();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, store]);
   if (!open) return null;
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    event.preventDefault();
-    store.closeList();
-  };
   return (
-    <div className="menu message-list" data-testid="message-list" role="dialog" aria-label={t('messages.title')} onKeyDown={onKeyDown}>
+    <div className="menu message-list" data-testid="message-list" role="dialog" aria-label={t('messages.title')}>
       <div className="mh">{t('messages.title')}</div>
       {history.entries.length === 0 ? (
         <div className="mh empty">{t('messages.empty')}</div>

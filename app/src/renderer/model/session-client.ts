@@ -255,8 +255,25 @@ function servedBy(result: unknown, sessionId: string | null): boolean {
 }
 
 // The requests that commit a revision: one unanswered at a loss may be
-// missing (the disconnect banner, model/loss-report.ts).
-const COMMITTING: ReadonlySet<string> = new Set(['command.execute', 'gesture.end']);
+// missing (the disconnect banner, model/loss-report.ts). Besides
+// command.execute and a gesture's end: Apply (plan.apply), a merged proposal,
+// an applied plan's Undo (plan.rollback), Undo and Redo, the locators, a
+// recovered take's Keep, and the transport.stop or transport.record that
+// ends a recording and commits its take. Reads and transport moves commit
+// nothing.
+export const COMMITTING: ReadonlySet<string> = new Set([
+  'command.execute',
+  'gesture.end',
+  'plan.apply',
+  'proposal.merge',
+  'plan.rollback',
+  'session.undo',
+  'session.redo',
+  'session.set_locators',
+  'record.recover_take',
+  'transport.stop',
+  'transport.record',
+]);
 
 function seqOf(text: string): bigint | null {
   return /^\d{1,20}$/.test(text) ? BigInt(text) : null;
@@ -271,7 +288,7 @@ export class SessionClient {
   #nextId = 0;
   #connection: Connection | null = null;
   #retry: (() => void) | null = null;
-  // The command.execute requests unanswered when the last connection was lost.
+  // The COMMITTING requests unanswered when the last connection was lost.
   #unansweredAtLoss = 0;
   #state: ClientState = {
     status: 'disconnected',
@@ -410,8 +427,8 @@ export class SessionClient {
     };
   }
 
-  // How many command.execute and gesture.end requests (each commits a
-  // revision) were unanswered when the connection was last lost (the disconnect banner's sentence, model/loss-report.ts).
+  // How many requests that commit a revision (COMMITTING) were unanswered
+  // when the connection was last lost (the disconnect banner's sentence, model/loss-report.ts).
   unansweredAtLoss(): number {
     return this.#unansweredAtLoss;
   }

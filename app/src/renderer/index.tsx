@@ -52,7 +52,7 @@
 
 import { guardLeave, LeaveQuestion, waitUntilIdle, type LeaveAction } from './model/close-question';
 import { EngineStateStore } from './model/engine-state';
-import { LossWatch } from './model/loss-report';
+import { liveWitness, LossWatch } from './model/loss-report';
 import { UndoOffer } from './model/undo-offer';
 import { retryAction } from './shell/ConnectionBanner';
 import type { ShellFeedback } from './shell/Shell';
@@ -717,12 +717,16 @@ updateTitle();
 // Retry, and About, which its Details opens.
 const engineBridge = bridge?.engine;
 const engineState = new EngineStateStore(engineBridge ?? null);
-const loss = new LossWatch(() => ({
-  commands: client.unansweredAtLoss(),
-  gesture: gestures.active || gestures.openAtLoss,
-  recording: recordStore.getSnapshot()?.recording === true,
-  jobs: exporting && ['queued', 'running'].includes(exporting.getSnapshot().job.state) ? 1 : 0,
-}));
+const loss = new LossWatch(() =>
+  liveWitness({
+    unanswered: client.unansweredAtLoss(),
+    gestureActive: gestures.active,
+    gestureOpenAtLoss: gestures.openAtLoss,
+    recording: recordStore.getSnapshot()?.recording === true,
+    exportState: exporting ? exporting.getSnapshot().job.state : null,
+    importing: importer.getSnapshot().length,
+  }),
+);
 connection.subscribe(() => {
   if (connection.getSnapshot().phase === 'offline') loss.lost();
   else if (connection.getSnapshot().phase === 'online') loss.back();

@@ -1,6 +1,9 @@
 // Ctrl+K's dialog (m5c-ui-feedback-window; UI redesign 3.2 and 11.1; the
 // arrange mockup's dialogs, section 12): the shared dialog (`dialog.dlg`,
-// h3, `.bd`, `.ft`) with a stepper 1 to MAX_REPEAT (Up and Down change it),
+// h3, `.bd`, `.ft`), its title naming the clip by its title strip's words
+// ("Repeat “Chorus A”", or the count of several clips), its `.frow` the label
+// "Number of copies" and a span holding a stepper 1 to MAX_REPEAT (Up and
+// Down change it) and its hint,
 // a strip that draws the selection and its copies, one sentence saying where
 // the copies go in the ruler's bar.beat.sixteenth, a warning in the warn
 // colour when a copy overlaps another clip of the same track, and the button
@@ -12,8 +15,10 @@ import { useEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react
 
 import { useT } from '../i18n/t';
 import { CANCEL_CHORD, COMMIT_CHORD, currentPlatform, formatChord } from '../keys/chord-label';
+import type { ClipEntity } from '../model/document';
 import type { Snapshot } from '../model/read-model';
 import { dialogKeyDown } from '../shell/dialog-keys';
+import { clipTitle } from './clip-title';
 import { MAX_REPEAT } from './edit-commands';
 import { parseRepeatCount, repeatPreview, stepRepeatCount, type RepeatPreview } from './repeat-preview';
 
@@ -26,6 +31,8 @@ const B = '\u0002';
 export interface RepeatDialogViewProps {
   readonly text: string;
   readonly preview: RepeatPreview | null;
+  // The selected clips' titles (clip-title.ts): one names the dialog, several are counted.
+  readonly names: readonly string[];
   readonly trackName: (trackId: string) => string;
   readonly onText: (text: string) => void;
   readonly onStep: (delta: number) => void;
@@ -35,7 +42,7 @@ export interface RepeatDialogViewProps {
   readonly fieldRef?: Ref<HTMLInputElement>;
 }
 
-export function RepeatDialogView({ text, preview, trackName, onText, onStep, onConfirm, onCancel, dialogRef, fieldRef }: RepeatDialogViewProps) {
+export function RepeatDialogView({ text, preview, names, trackName, onText, onStep, onConfirm, onCancel, dialogRef, fieldRef }: RepeatDialogViewProps) {
   const t = useT();
   const count = parseRepeatCount(text);
   const valid = count !== null && preview !== null;
@@ -79,29 +86,32 @@ export function RepeatDialogView({ text, preview, trackName, onText, onStep, onC
       }}
       onKeyDown={onKeyDown}
     >
-      <h3 id="repeat-dialog-title">{t('repeat.title')}</h3>
+      <h3 id="repeat-dialog-title">{names.length === 1 ? t('repeat.titleClip', { name: names[0]! }) : names.length > 1 ? t('repeat.titleClips', { count: names.length }) : t('repeat.title')}</h3>
       <div className="bd">
         <div className="frow">
-          <span className="stepper">
-            <button type="button" aria-label={t('repeat.less')} data-testid="repeat-less" onClick={() => onStep(-1)}>
-              −
-            </button>
-            <input
-              ref={fieldRef}
-              type="text"
-              inputMode="numeric"
-              className="input num"
-              aria-label={t('repeat.count')}
-              data-testid="repeat-count"
-              value={text}
-              aria-invalid={count === null}
-              onChange={(event) => onText(event.target.value)}
-            />
-            <button type="button" aria-label={t('repeat.more')} data-testid="repeat-more" onClick={() => onStep(1)}>
-              +
-            </button>
+          <span>{t('repeat.count')}</span>
+          <span>
+            <span className="stepper">
+              <button type="button" aria-label={t('repeat.less')} data-testid="repeat-less" onClick={() => onStep(-1)}>
+                −
+              </button>
+              <input
+                ref={fieldRef}
+                type="text"
+                inputMode="numeric"
+                className="input num"
+                aria-label={t('repeat.count')}
+                data-testid="repeat-count"
+                value={text}
+                aria-invalid={count === null}
+                onChange={(event) => onText(event.target.value)}
+              />
+              <button type="button" aria-label={t('repeat.more')} data-testid="repeat-more" onClick={() => onStep(1)}>
+                +
+              </button>
+            </span>
+            <span className="hint">{t('repeat.hint')}</span>
           </span>
-          <span className="hint">{t('repeat.hint')}</span>
         </div>
         <div className="strip" aria-hidden="true">
           <i />
@@ -157,10 +167,17 @@ export function RepeatDialog({ open, snapshot, clipIds, onConfirm, onCancel }: R
   const shot = open ? snapshot() : null;
   const preview = shot && count !== null ? repeatPreview(shot, clipIds(), count) : null;
   const trackName = (id: string) => ((shot?.entities[`track:${id}`] as { name?: string } | undefined)?.name ?? id);
+  const names = shot
+    ? clipIds().flatMap((id) => {
+        const clip = shot.entities[`clip:${id}`] as ClipEntity | undefined;
+        return clip ? [clipTitle(shot, clip)] : [];
+      })
+    : [];
   return (
     <RepeatDialogView
       text={text}
       preview={preview}
+      names={names}
       trackName={trackName}
       onText={setText}
       onStep={(delta) => setText(String(stepRepeatCount(parseRepeatCount(text) ?? (delta > 0 ? 0 : MAX_REPEAT + 1), delta)))}

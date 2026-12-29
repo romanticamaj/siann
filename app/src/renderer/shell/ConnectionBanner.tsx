@@ -63,7 +63,7 @@ export function ConnectionBannerView({ status, loss, onRetry, onDetails }: Conne
     line = t(status.kind === 'gaveUp' ? 'banner.engine.gaveUp' : status.kind === 'reconnecting' ? 'banner.engine.reconnecting' : 'banner.engine.restarting');
   }
   return (
-    <div className="connection-banner" data-testid="connection-banner" role="status">
+    <div className="banner" data-testid="connection-banner" role="status">
       {status.kind === 'gaveUp' ? null : <span className="spin" aria-hidden="true" />}
       <span className="tx">
         <b data-testid="connection-banner-title">{t('banner.engine.title')}</b>

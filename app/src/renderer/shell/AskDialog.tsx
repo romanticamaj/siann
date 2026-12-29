@@ -18,7 +18,9 @@ export interface AskButton {
   readonly safe?: boolean;
   // Cannot be undone: Enter never presses it.
   readonly unsafe?: boolean;
-  // Sits at the start of the row (the mockup's left-hand button).
+  // Sits at the start of the row (the mockup's left-hand button, its own
+  // style="margin-right:auto"; never a class "start", which the start view's
+  // `.start-view .start` would draw as its card).
   readonly start?: boolean;
   // Escape's answer when it is not the default (else the default's).
   readonly escape?: boolean;
@@ -34,17 +36,22 @@ export function safeIndex(buttons: readonly AskButton[]): number {
 
 export interface AskDialogViewProps {
   readonly testId: string;
+  // The question's own root class beside dlg ask (ASK_CLASS), for a shell.css rule of its own.
+  readonly variant?: keyof typeof ASK_CLASS;
   readonly title: ReactNode;
   readonly body?: ReactNode;
   readonly hint?: ReactNode;
   readonly buttons: readonly AskButton[];
 }
 
+// The root classes: the shared dlg ask, and a question's own class.
+const ASK_CLASS = { plain: 'dlg ask', missingProject: 'dlg ask missing-project' } as const;
+
 function buttonClass(button: AskButton): string {
-  return ['btn', button.kind === 'plain' ? '' : button.kind, button.start ? 'start' : ''].filter(Boolean).join(' ');
+  return ['btn', button.kind === 'plain' ? '' : button.kind].filter(Boolean).join(' ');
 }
 
-export function AskDialogView({ testId, title, body, hint, buttons, dialogRef, safeRef, onKeyDown, onCancel }: AskDialogViewProps & {
+export function AskDialogView({ testId, variant = 'plain', title, body, hint, buttons, dialogRef, safeRef, onKeyDown, onCancel }: AskDialogViewProps & {
   readonly dialogRef?: (el: HTMLDialogElement | null) => void;
   readonly safeRef?: (el: HTMLButtonElement | null) => void;
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void;
@@ -54,7 +61,7 @@ export function AskDialogView({ testId, title, body, hint, buttons, dialogRef, s
   return (
     <dialog
       ref={dialogRef}
-      className="dlg ask"
+      className={ASK_CLASS[variant]}
       data-testid={testId}
       role="alertdialog"
       aria-labelledby={`${testId}-title`}
@@ -75,6 +82,7 @@ export function AskDialogView({ testId, title, body, hint, buttons, dialogRef, s
             key={i}
             type="button"
             className={buttonClass(button)}
+            style={button.start ? { marginRight: 'auto' } : undefined}
             data-testid={`${testId}-${i}`}
             data-default={i === safe ? 'true' : undefined}
             data-unsafe={button.unsafe ? 'true' : undefined}

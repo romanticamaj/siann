@@ -22,7 +22,7 @@ const ROW = { path: 'F:\\backup\\siann\\Old Song.siann', name: 'Old Song', folde
 test('the question names the project and its last folder; Remove from list, Cancel, Locate folder…', () => {
   installLocaleStore(fixedLocale('en'));
   const html = renderToStaticMarkup(<MissingProjectView row={ROW} onRemove={() => undefined} onCancel={() => undefined} onLocate={() => undefined} />);
-  assert.match(html, /^<dialog class="dlg ask" data-testid="missing-project" role="alertdialog"/);
+  assert.match(html, /^<dialog class="dlg ask missing-project" data-testid="missing-project" role="alertdialog"/);
   assert.ok(html.includes('<h3 id="missing-project-title">Cannot find “Old Song”</h3>'));
   assert.ok(html.includes('It was last at <b class="mono">F:\\backup\\siann</b>. The disk may not be connected, or the folder was moved.'), html);
   assert.match(

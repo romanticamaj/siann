@@ -26,7 +26,7 @@ test('the question is dialog.dlg.ask: the title, the body, the hint and the verb
   assert.ok(html.includes('<div class="bd"><p id="ask-body">The old file cannot be recovered.</p><p class="hint">This cannot be undone.</p></div>'));
   assert.match(
     html,
-    /<div class="ft"><button type="button" class="btn quiet start" data-testid="ask-0">Remove from list<\/button><button type="button" class="btn quiet" data-testid="ask-1" data-default="true">Cancel<\/button><button type="button" class="btn danger" data-testid="ask-2" data-unsafe="true">Replace<\/button><\/div><\/dialog>$/,
+    /<div class="ft"><button type="button" class="btn quiet" style="margin-right:auto" data-testid="ask-0">Remove from list<\/button><button type="button" class="btn quiet" data-testid="ask-1" data-default="true">Cancel<\/button><button type="button" class="btn danger" data-testid="ask-2" data-unsafe="true">Replace<\/button><\/div><\/dialog>$/,
   );
 });
 
