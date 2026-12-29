@@ -1067,7 +1067,7 @@ struct ProtocolServer::Impl {
             : options(std::move(o)),
               wallClock(wall),
               pairing(std::move(steady), random),
-              clients(options.stateDir / std::string(detail::kClientsFile), wall, random) {}
+              clients(options.stateDir / std::string(detail::kClientsFile), wall, random, options.writeState) {}
         LanOptions options;
         detail::WallClock wallClock;
         detail::LanPairing pairing;
@@ -1688,7 +1688,7 @@ struct ProtocolServer::Impl {
             // the new client: it cannot use this client's code between the
             // removal and the voiding.
             std::lock_guard lock(lan->pairMutex);
-            if (!lan->clients.revoke(clientId)) {
+            if (!lan->clients.revoke(clientId).removed) {
                 throw ProtocolError("not_found", "lan.revoke: no paired client " + clientId);
             }
             lan->pairing.cancelMadeBy(clientId);

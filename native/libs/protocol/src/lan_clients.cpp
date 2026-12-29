@@ -67,8 +67,11 @@ const std::string& stringField(const Value& entry, const char* key, const std::f
 
 }  // namespace
 
-LanClients::LanClients(std::filesystem::path file, WallClock clock, RandomSource random)
-    : file_(std::move(file)), clock_(std::move(clock)), random_(std::move(random)) {}
+LanClients::LanClients(std::filesystem::path file, WallClock clock, RandomSource random, StateWriter writer)
+    : file_(std::move(file)),
+      clock_(std::move(clock)),
+      random_(std::move(random)),
+      writer_(writer ? std::move(writer) : StateWriter(writePrivateFile)) {}
 
 void LanClients::load() {
     std::lock_guard lock(mutex_);
@@ -190,16 +193,24 @@ std::optional<LanClient> LanClients::find(std::string_view clientId) {
     return std::nullopt;
 }
 
-bool LanClients::revoke(std::string_view clientId) {
+LanClients::Revocation LanClients::revoke(std::string_view clientId) {
     std::lock_guard lock(mutex_);
     const auto it = std::find_if(clients_.begin(), clients_.end(),
                                  [&](const LanClient& client) { return client.clientId == clientId; });
     if (it == clients_.end()) {
-        return false;
+        return Revocation{false, true};
     }
     removed_.push_back(it->clientId);
     clients_.erase(it);
     saveLocked();
+    return Revocation{true, true};
+}
+
+bool LanClients::dirty() {
+    return false;
+}
+
+bool LanClients::flush() {
     return true;
 }
 
@@ -258,7 +269,7 @@ void LanClients::saveLocked() {
                                     {"createdAt", Value(client.createdAt)},
                                     {"lastSeenAt", Value(client.lastSeenAt)}}));
     }
-    writePrivateFile(file_, jcs::canonicalize(Value(Object{{"schema", Value(std::string(kClientsSchema))},
+    writer_(file_, jcs::canonicalize(Value(Object{{"schema", Value(std::string(kClientsSchema))},
                                                            {"clients", Value(std::move(list))}})) +
                                 "\n");
 }

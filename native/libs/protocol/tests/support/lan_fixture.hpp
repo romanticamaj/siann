@@ -16,9 +16,12 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
+#include "lan_internal.hpp"  // siann-protocol's own (libs/protocol/src): the state writer
 #include "protocol_fixture.hpp"
 #include "siann/protocol/lan.hpp"
 #include "siann/protocol/record_port.hpp"
@@ -112,6 +115,13 @@ struct LanRig {
             }
         };
         // The rig outlives its server, and is never moved.
+        lan.writeState = [this](const std::filesystem::path& file, std::string_view data) {
+            ++stateWrites;
+            if (failStateWrites) {
+                throw std::runtime_error("no space left on device");
+            }
+            detail::writePrivateFile(file, data);
+        };
         lan.authenticated = [this] {
             if (onAuthenticated) {
                 // Once: what it does may authenticate a connection itself.
@@ -132,6 +142,10 @@ struct LanRig {
     // Runs once, on the next LAN token that authenticates, after the token was
     // accepted and before its connection is registered (LanOptions::authenticated).
     std::function<void()> onAuthenticated;
+    // While set, every write of clients.json fails, as on a full disk;
+    // stateWrites counts the attempts, failed or not.
+    bool failStateWrites = false;
+    std::size_t stateWrites = 0;
     FakeTransport lanTransport;
 };
 
