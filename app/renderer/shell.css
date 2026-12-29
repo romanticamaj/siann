@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .event-display-menu, .grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
+.toasts, .message-list, .connection-banner, .studio-setup, .start-view, .time-format-menu, .event-display-menu, .grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -124,49 +124,72 @@ code, dd { font-family: var(--font-mono); }
 .app[data-animate="true"], .app[data-animate="true"] > .center { transition: grid-template-columns var(--panel-motion), grid-template-rows var(--panel-motion); }
 .app:has(.divider[data-active="true"]), .app:has(.divider[data-active="true"]) > .center { transition: none; }
 
-/* ---- connection banner and toasts (m5-ui-connection) */
+/* ---- the disconnect banner and the messages (m5c-ui-feedback-window; UI
+   redesign 11.1; the mix-ai mockup's feedback-a, .banner and .toasts). The
+   banner is a row under the top bar; the messages sit at the lower edge of
+   the project area in the centre column, centred, above the start view.
+   base.css's .toast draws a message; the rest is here. */
 .connection-banner {
-  padding: var(--space) calc(var(--space) * 3);
-  background: var(--warn);
-  color: var(--bg-0);
-  font-weight: 600;
-  border-bottom: var(--hairline) solid var(--divider);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-height: calc(var(--space) * 10);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1h) var(--space-3h);
+  background: var(--warn-a160);
+  border-bottom: var(--hairline) solid var(--warn);
+  color: var(--tx-0);
+  font-size: var(--fs-body);
+  min-width: 0;
 }
+.connection-banner b { color: var(--warn-2); font-weight: 600; margin-right: var(--space-3); }
+.connection-banner .tx { min-width: 0; overflow-wrap: anywhere; }
+.connection-banner .sp { flex: 1; }
+.connection-banner .spin { border-color: var(--warn); border-top-color: transparent; }
+.connection-banner .btn.small, .toasts .btn.small { height: calc(var(--space) * 6); padding: 0 var(--space-2); font-size: var(--fs-small); font-weight: 500; flex: none; }
 .zone[data-offline="true"] { opacity: var(--offline-opacity); }
-.toasts {
-  position: fixed;
-  right: calc(var(--space) * 3);
-  bottom: calc(var(--status-bar) + var(--space) * 3);
+.center > .toasts {
+  grid-row: 1;
+  grid-column: 1;
+  align-self: end;
+  justify-self: center;
   z-index: 20;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: calc(var(--space) * 2);
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-3) var(--space-3h);
   pointer-events: none;
 }
-.toast {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--space) * 2);
-  max-width: var(--toast-max-w);
-  padding: calc(var(--space) * 2) calc(var(--space) * 2) calc(var(--space) * 2) calc(var(--space) * 3);
-  background: var(--bg-4);
-  border: var(--hairline) solid var(--line-2);
-  border-radius: var(--radius-l);
-  box-shadow: 0 var(--toast-shadow-y) var(--toast-shadow-blur) var(--black-a450);
-  pointer-events: auto;
-  animation: toast-in var(--toast-motion);
-}
-.toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.toast-action { flex: none; }
-.toast-close { min-height: 0; padding: 0 var(--space); background: transparent; border: 0; color: var(--tx-2); }
+.center > .toasts:empty { display: none; }
+.toasts .toast { pointer-events: auto; animation: toast-in var(--toast-motion); box-shadow: inset var(--space-3q) 0 0 var(--k), 0 var(--toast-shadow-y) var(--toast-shadow-blur) var(--black-a450); }
+.toasts .toast .ic { color: var(--k); }
+.toasts .toast .tx { padding: var(--space-2) 0; min-width: 0; overflow-wrap: anywhere; }
+.toasts .toast .tx small { display: block; color: var(--tx-hint); font-size: var(--fs-small); }
+.toasts .toast .x { border: 0; background: none; color: var(--tx-hint); width: calc(var(--space) * 5.5); height: calc(var(--space) * 5.5); min-height: 0; border-radius: var(--radius-4); display: grid; place-items: center; padding: 0; }
+.toasts .toast .x:hover { background: var(--bg-5); color: var(--tx-1); }
+.toasts .toast-fold { pointer-events: auto; max-width: var(--toast-max-w); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-7); background: var(--bg-3); color: var(--tx-2); font-size: var(--fs-small); padding: var(--space) var(--space-3); }
+.toasts .toast-fold:hover { background: var(--bg-5); color: var(--tx-1); }
 @keyframes toast-in {
   from { transform: translateY(var(--toast-slide)); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
+/* About SIANN (2.1, 11.1): the shared dialog with its rows of facts. */
+.about-panel .kv2 { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1h) var(--space-3); margin: 0 0 var(--space-3); align-items: baseline; }
+.about-panel .kv2 dt { color: var(--tx-hint); }
+.about-panel .kv2 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.about-panel .kv2 a { color: var(--tx-1); }
+/* Recent messages, over the status bar's Messages button. */
+.message-list { right: var(--space-2h); bottom: calc(var(--status-bar) + var(--space)); width: calc(var(--space) * 95); max-width: calc(100% - var(--space-4)); max-height: calc(var(--space) * 90); overflow: auto; z-index: 30; }
+.message-list .mi.msg { height: auto; min-height: var(--field-h); padding: var(--space-1h) var(--space-2); white-space: normal; align-items: start; cursor: default; }
+.message-list .mi.msg > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.message-list .mi.msg > small { color: var(--tx-hint); font-family: var(--font-num); font-size: var(--fs-small); flex: none; }
+.message-list .mi.msg[data-kind="assistant"] > svg { color: var(--toast-info); }
+.message-list .mi.msg[data-kind="done"] > svg { color: var(--toast-ok); }
+.message-list .mi.msg[data-kind="notice"] > svg { color: var(--toast-warn); }
+.message-list .mi.msg[data-kind="error"] > svg { color: var(--toast-err); }
+.message-list .mh.empty { padding-bottom: var(--space); }
 
 /* ---- the top bar (ui/top-bar.css draws it). What gives way when the bar is
    short of room, at every width (UI redesign 2.4; 11.1, the top bar's order
@@ -472,7 +495,7 @@ code, dd { font-family: var(--font-mono); }
 /* A tip without room for its whole text is left out, not cut (InfoLine.tsx, Tip). */
 [data-part="info-line"] > .tip[data-left-out] { visibility: hidden; }
 .info-hint .rc { color: var(--tx-hint); }
-[data-part="info-line"] .curve { align-self: center; display: grid; place-items: center; width: var(--icon-s); height: var(--icon-s); padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
+[data-part="info-line"] .curve { align-self: center; display: grid; place-items: center; width: var(--icon-s); height: var(--icon-s); padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-hint); }
 [data-part="info-line"] .curve:hover, [data-part="info-line"] .curve[aria-expanded="true"] { background: var(--bg-3); color: var(--tx-1); }
 /* The marker head (UI redesign 11.1; ruler-markers): the review's gaps;
    "Markers" gives way first in a narrow list, then the buttons' words (each
@@ -565,7 +588,7 @@ code, dd { font-family: var(--font-mono); }
 .media-tab .mprog .nm { flex: none; max-width: 50%; }
 .media-tab .mprog .bar { flex: 1; height: var(--space); background: var(--bg-slot); border-radius: var(--radius-2); overflow: hidden; }
 .media-tab .mprog .bar i { display: block; height: 100%; background: var(--play); }
-.media-tab .mnone { margin: 0; padding: var(--space-2) var(--space-2h); color: var(--tx-3); }
+.media-tab .mnone { margin: 0; padding: var(--space-2) var(--space-2h); color: var(--tx-hint); }
 .media-tab .mdrop { margin: var(--space-2); padding: var(--space-4); display: flex; flex-direction: column; align-items: center; gap: var(--space); text-align: center; border: var(--hairline) dashed var(--line-2); border-radius: var(--radius-m); color: var(--tx-2); font-size: var(--fs-body); }
 .media-tab .mdrop b { color: var(--tx-0); font-size: var(--fs-session); font-weight: 600; }
 .media-tab .mdrop small { color: var(--tx-hint); font-size: var(--fs-small); }
@@ -604,14 +627,23 @@ code, dd { font-family: var(--font-mono); }
 .pending-take-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pending-take .danger { background: var(--err); border-color: var(--err); color: var(--bg-0); }
 .pending-takes-buttons { display: flex; justify-content: flex-end; }
-/* Shift+Delete's confirmation: the About panel's dialog chrome (below). */
-.confirm-dialog-message { margin: 0 0 calc(var(--space) * 4); }
-.confirm-dialog-buttons { display: flex; gap: calc(var(--space) * 2); justify-content: flex-end; }
-.confirm-dialog .danger { background: var(--err); border-color: var(--err); color: var(--bg-0); }
-/* Ctrl+K's count (m5b-ui-edit-more): the confirmation's chrome with a
-   labelled number field; the mockup has no such dialog. */
-.repeat-dialog-field { display: flex; align-items: center; gap: calc(var(--space) * 2); margin: 0 0 calc(var(--space) * 4); white-space: nowrap; }
-.repeat-dialog-field input { width: 8ch; min-height: var(--control-h); padding: 0 var(--space); background: var(--bg-3); color: inherit; font: inherit; border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); }
+/* The key commands' buttons. */
+.key-commands-buttons { display: flex; gap: calc(var(--space) * 2); justify-content: flex-end; }
+/* Ctrl+K's count (m5b-ui-edit-more; m5c-ui-feedback-window): the arrange
+   mockup's repeat dialog, the shared .dlg with its .stepper and the .strip
+   of the copies (the original solid, each copy dashed). */
+.repeat-dialog .frow { grid-template-columns: auto minmax(0, 1fr); }
+.repeat-dialog .stepper { display: inline-flex; align-items: center; background: var(--bg-slot); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); height: calc(var(--space) * 6.5); }
+.repeat-dialog .stepper button { width: calc(var(--space) * 6.5); height: var(--field-h); min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-1); font-size: var(--fs-plan); }
+.repeat-dialog .stepper button:hover { background: var(--bg-4); }
+.repeat-dialog .stepper .input { width: calc(var(--space) * 11); height: var(--field-h); border: 0; background: none; text-align: center; font: 500 var(--fs-session) var(--font-num); color: var(--tx-0); padding: 0; }
+.repeat-dialog .stepper .input[aria-invalid="true"] { color: var(--err-2); }
+.repeat-dialog .strip { display: flex; gap: var(--space-half); width: auto; height: var(--space-4); margin: var(--space-2h) 0 var(--space-half); border: 0; background: none; position: static; }
+.repeat-dialog .strip i { flex: none; width: calc(var(--space) * 6); height: 100%; border-radius: var(--radius-2); background: var(--track-6); }
+.repeat-dialog .strip i.new { background: var(--bg-well); border: var(--hairline) dashed var(--track-6); }
+.repeat-dialog .strip i.more { width: auto; background: none; color: var(--tx-hint); font-style: normal; font-size: var(--fs-small); font-family: var(--font-num); display: grid; place-items: center; }
+.repeat-dialog .hint.warn { color: var(--warn-2); }
+.repeat-dialog .ft .hint.start { margin-right: auto; }
 /* The info line's typed value (m5b-ui-edit-more): a text field inside b.num,
    in the field's own font; an editable value takes a text cursor. */
 .num[data-editable] { cursor: text; }
@@ -681,7 +713,7 @@ input.marker-rename {
    .lane-head, one .alane-heads per track placed under its header by
    TrackList.tsx, the add row last. The arrow has automation-a's .aut look,
    its size, radius, colour and hover (11.1), centred in the number's column. */
-.lanes-arrow { position: absolute; left: calc(var(--track-colour-w) + (var(--track-number-w) - var(--icon)) / 2); bottom: 0; width: var(--icon); height: var(--icon-s); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
+.lanes-arrow { position: absolute; left: calc(var(--track-colour-w) + (var(--track-number-w) - var(--icon)) / 2); bottom: 0; width: var(--icon); height: var(--icon-s); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-hint); }
 /* button. outweighs the generic button hover (min-height and --bg-5) above. */
 button.lanes-arrow:hover { background: var(--bg-4); color: var(--tx-1); }
 .lanes-arrow[aria-expanded="false"] > svg { transform: rotate(-90deg); }
@@ -797,7 +829,7 @@ button.lane-add[aria-disabled="true"], button.lane-add[aria-disabled="true"]:hov
 .leftzone .i-empty dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-1); text-align: right; font-family: var(--font-ui); }
 .leftzone .i-empty dd.mono { font-family: var(--font-num); }
 .leftzone .i-empty > .btn { width: 100%; justify-content: center; gap: var(--space-1h); }
-.leftzone .i-empty > .btn > kbd { margin-left: var(--space); font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-3); }
+.leftzone .i-empty > .btn > kbd { margin-left: var(--space); font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-hint); }
 .leftzone .i-empty > ul { list-style: none; margin: var(--space-3) 0 0; padding: var(--space-2h) 0 0; border-top: var(--hairline) solid var(--line); font-size: var(--fs-small); color: var(--tx-2); }
 .leftzone .i-empty li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-2); margin: 0 0 var(--space-5q); }
 .leftzone .i-empty li > span { white-space: nowrap; }
@@ -831,7 +863,7 @@ button.lane-add[aria-disabled="true"], button.lane-add[aria-disabled="true"]:hov
 .notepad-text[readonly] { color: var(--tx-3); cursor: default; }
 .notepad-refusal, .notepad-changed { font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
 .notepad-refusal { color: var(--err-2); }
-.notepad-changed { color: var(--tx-3); }
+.notepad-changed { color: var(--tx-hint); }
 /* The In and Out rows of sec('Routing') (m5b-ui-recording, m5b-ui-sends-buses):
    the native select lies over the .pick, invisible, so the .pick is what
    shows and a click on it opens the list. A row that cannot be keeps the
@@ -888,7 +920,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .editor > canvas { position: absolute; left: 0; top: 0; }
 .editor > .editor-content { pointer-events: none; }
 .editor > .editor-overlay { touch-action: none; }
-.editor-empty { margin: 0; padding: var(--space-2); color: var(--tx-3); }
+.editor-empty { margin: 0; padding: var(--space-2); color: var(--tx-hint); }
 /* The Channel zone (m5c-ui-channel-inspector; UI redesign 11.1 (a)-(d); the
    mix-ai mockup's channel-a): one column of --channel-zone-w, its meter
    canvas over it as the MixConsole's is. Top to bottom: the head (.zh), the
@@ -1180,10 +1212,10 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
   line-height: 1.45;
 }
 .request-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-1); }
-.request-state { white-space: nowrap; color: var(--tx-3); }
+.request-state { white-space: nowrap; color: var(--tx-hint); }
 .request[data-state="answered"] .request-state { color: var(--ai-2); }
 .request[data-state="declined"] .request-state { color: var(--err-2); }
-.request-cancel, .request-dismiss { display: grid; place-items: center; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--tx-3); cursor: pointer; }
+.request-cancel, .request-dismiss { display: grid; place-items: center; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--tx-hint); cursor: pointer; }
 .request-cancel:hover, .request-dismiss:hover { color: var(--tx-1); }
 .request-message { grid-column: 1 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
 .composer-refusal { flex: none; margin: 0 var(--space-2h) var(--space-1h); color: var(--err-2); font-size: var(--fs-small); overflow-wrap: anywhere; }
@@ -1270,14 +1302,14 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .plans .tech { border-top: var(--hairline) solid var(--line); }
 .plans .tech-toggle { width: 100%; min-height: 0; padding: var(--space-1h) var(--space-3); border: 0; background: transparent; color: var(--tx-hint); font-size: var(--fs-small); text-align: start; cursor: pointer; }
 .plans .tech-body { display: grid; gap: var(--space-half); padding: 0 var(--space-3) var(--space-2h); }
-.plans .tech-body > code { font-family: var(--font-mono); font-size: var(--fs-small); color: var(--tx-3); word-break: break-all; }
+.plans .tech-body > code { font-family: var(--font-mono); font-size: var(--fs-small); color: var(--tx-hint); word-break: break-all; }
 /* History rows: title and badge, then the detail line (and Undo this plan). */
 .plans .hrow { width: 100%; text-align: start; grid-template-columns: minmax(0, 1fr) auto; }
 .plans button.hrow { cursor: pointer; }
 .plans .hrow .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--fs-body); }
 .plans .hrow .sub { grid-column: 1 / -1; color: var(--tx-hint); font-size: var(--fs-small); }
 .plans .hrow:focus-visible { outline-offset: calc(var(--hairline) * -2); }
-.plan-none { margin: 0; color: var(--tx-3); font-size: var(--fs-11h); }
+.plan-none { margin: 0; color: var(--tx-hint); font-size: var(--fs-11h); }
 /* No agent: how to connect one. The key is never drawn (11.1). */
 .plans .empty { padding: var(--space-2h) var(--space-half); color: var(--tx-2); font-size: var(--fs-body); }
 .plans .empty h3 { margin: 0 0 var(--space-1h); color: var(--tx-0); font-size: var(--fs-plan); }
@@ -1293,15 +1325,15 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .plans .composer .ctx { display: inline-flex; align-items: center; gap: var(--space-5q); max-width: 100%; height: calc(var(--space-4) + var(--space-half)); margin-bottom: var(--space-1h); padding: 0 var(--space-7q); border-radius: var(--radius-9); background: var(--bg-4); color: var(--tx-2); font-size: var(--fs-small); }
 .plans .composer .ctx .tdot { flex: none; margin-right: 0; }
 .plans .composer .ctx > span:not(.tdot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plans .composer .ctx button { flex: none; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--tx-3); cursor: pointer; }
+.plans .composer .ctx button { flex: none; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--tx-hint); cursor: pointer; }
 .plans .composer .ctx button:hover { color: var(--tx-1); }
 /* The card's rows the mockup does not draw, drawn only when there is something to say. */
 .card-row { padding: var(--space-1h) var(--space-3); border-top: var(--hairline) solid var(--line); font-size: var(--fs-small); color: var(--tx-2); }
 .plan-error { color: var(--err-2); }
-.disclosure { min-height: 0; padding: 0 var(--space-1h); font-size: var(--fs-small); color: var(--tx-3); background: transparent; }
+.disclosure { min-height: 0; padding: 0 var(--space-1h); font-size: var(--fs-small); color: var(--tx-hint); background: transparent; }
 .plans .steps-list { min-width: 0; }
 .step-more { display: grid; gap: var(--space-half); font-size: var(--fs-small); color: var(--tx-2); }
-.step-raw, .step-more code { margin: 0; font-family: var(--font-mono); font-size: var(--fs-small); white-space: pre-wrap; word-break: break-all; color: var(--tx-3); }
+.step-raw, .step-more code { margin: 0; font-family: var(--font-mono); font-size: var(--fs-small); white-space: pre-wrap; word-break: break-all; color: var(--tx-hint); }
 .step-entity { display: grid; gap: var(--space-half); }
 .step-entity[data-stale="true"] .step-entity-stale { color: var(--warn-2); }
 .step-entity-label { color: var(--tx-1); }
@@ -1351,14 +1383,16 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .devseg .dot.pulse { animation: setup-pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .devseg .dot.pulse { animation: none; } }
 .statusbar .xruns-warn, .statusbar .xruns-warn b { color: var(--warn-2); }
-/* The licence line (2.1): the right-hand group and the about button give
-   way when the bar is short, and then only the start of the line clips:
-   the licence and the source never shrink. Laid out on one baseline, it
-   draws as the mockup's inline line does. */
-.statusbar .about { display: flex; align-items: baseline; min-width: 0; color: inherit; }
-.statusbar .about:hover:not(:disabled) { color: var(--tx-2); }
-.about-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.about-tail { flex: none; white-space: pre; }
+/* The right-hand group (m5c-ui-feedback-window; UI redesign 2.1, 11.1; the
+   mix-ai mockup's .sbar): Messages with its unread count, the saved words,
+   the source link and About SIANN, the mockup's plain bar buttons. */
+.statusbar .right > button { display: inline-flex; align-items: center; gap: var(--space); min-height: 0; height: calc(var(--space) * 4.5); padding: 0 var(--space); border: 0; border-radius: var(--radius-s); background: none; color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; flex: none; }
+.statusbar .right > button:hover { background: var(--bg-4); color: var(--tx-1); }
+.statusbar .right > button:focus-visible, .statusbar a.src:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.statusbar .msgs .num { min-width: var(--space-4); height: var(--space-4); padding: 0 var(--space); border-radius: var(--radius-round); background: var(--bg-5); color: var(--tx-1); font-weight: 600; display: inline-grid; place-items: center; }
+.statusbar .msgs .w { white-space: nowrap; }
+.statusbar a.src { color: var(--tx-hint); flex: none; white-space: nowrap; }
+.statusbar [data-part="status-saved"] { color: var(--tx-2); }
 /* What gives way in a status bar that lacks room, in order, at any width (UI
    redesign 11.1, the status bar's decisions of 2026-12-22 and 2026-12-23: a
    bar with dropouts and a tag is wider than 1440 px in the pseudo-locale, so
@@ -1372,12 +1406,13 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    whole line is the segment's tooltip. Each shortened text is one clamped
    line that breaks at any character, so its smallest width is a character
    with the ellipsis, which is what gives the right-hand group a smallest
-   width (min-content) to stop at. Past all of that (the pseudo-locale,
+   width (min-content) to stop at. Since m5c-ui-feedback-window the saved
+   words are what shortens first in that group. Past all of that (the pseudo-locale,
    dropouts with both tags) the segment is cut from its start, so the tags are
    the last to go. At 1100 px and less the segment's kind is left out before
    any of this (the media rule below). */
-.statusbar .right:has(> .about) { min-width: min-content; flex-shrink: 10000; }
-.statusbar .about-summary, .statusbar [data-part="status-device"] > :is(.lead, b:not(.num)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; min-width: 0; overflow: hidden; white-space: normal; word-break: break-all; }
+.statusbar .right:has(> [data-part="status-about"]) { min-width: min-content; flex-shrink: 10000; }
+.statusbar [data-part="status-saved"], .statusbar [data-part="status-device"] > :is(.lead, b:not(.num)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; min-width: 0; overflow: hidden; white-space: normal; word-break: break-all; }
 /* A clamped box clips at its padding edge, and a glyph's antialiasing can
    reach a fraction of a pixel past the text's own edge: a hairline of padding,
    taken back by the margin, keeps the name's pixels what they are unclipped. */
@@ -1385,7 +1420,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; justify-content: flex-end; }
 .statusbar [data-part="status-device"] > :not(.lead, b:not(.num)) { flex: none; }
 .statusbar .xruns-warn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.about-panel, .confirm-dialog, .studio-setup, .pending-takes, .key-commands {
+.studio-setup, .pending-takes, .key-commands {
   width: min(var(--dialog-w), calc(100vw - var(--dialog-margin)));
   max-height: calc(100vh - var(--dialog-margin));
   overflow: auto;
@@ -1397,10 +1432,9 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
   font-size: var(--fs-body);
   white-space: normal;
 }
-.about-panel::backdrop, .confirm-dialog::backdrop, .studio-setup::backdrop, .pending-takes::backdrop, .key-commands::backdrop { background: var(--scrim); }
-.about-panel h2, .studio-setup h2, .key-commands h2 { margin: 0 0 calc(var(--space) * 2); font-size: var(--fs-plan); font-weight: 600; }
-.about-panel-line { margin: 0 0 calc(var(--space) * 3); overflow-wrap: anywhere; user-select: text; }
-.about-panel h3, .key-commands h3 { margin: 0 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
+.studio-setup::backdrop, .pending-takes::backdrop, .key-commands::backdrop { background: var(--scrim); }
+.studio-setup h2, .key-commands h2 { margin: 0 0 calc(var(--space) * 2); font-size: var(--fs-plan); font-weight: 600; }
+.key-commands h3 { margin: 0 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
 .about-diagnostics {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -1408,7 +1442,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
   margin: 0 0 calc(var(--space) * 3);
   font-size: var(--fs-small);
 }
-.about-diagnostics dt { color: var(--tx-3); }
+.about-diagnostics dt { color: var(--tx-hint); }
 .about-diagnostics dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 
 /* Studio Setup (m5c-ui-device-choice; UI redesign 11.2), ported from
@@ -1488,7 +1522,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .setup-confirm { display: contents; }
 /* No audio device (m5c-ui-status-first-run; the audio-setup mockup's .ports > .empty), and the strong button of a banner or of it. */
 .studio-setup .ports { padding: 0 var(--space-4) var(--space-3); }
-.studio-setup .empty { padding: calc(var(--space) * 8) var(--space-4); text-align: center; color: var(--tx-3); display: grid; gap: var(--space-2h); justify-items: center; border: var(--hairline) dashed var(--line-2); border-radius: var(--radius-m); }
+.studio-setup .empty { padding: calc(var(--space) * 8) var(--space-4); text-align: center; color: var(--tx-hint); display: grid; gap: var(--space-2h); justify-items: center; border: var(--hairline) dashed var(--line-2); border-radius: var(--radius-m); }
 .studio-setup .empty b { color: var(--tx-1); font-size: var(--fs-session); font-weight: 600; }
 .studio-setup .empty ul { color: var(--tx-2); margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-half); font-size: var(--fs-small); }
 .studio-setup button.strong { border-color: var(--tx-3); color: var(--tx-0); }
@@ -1543,13 +1577,13 @@ dialog.dlg:focus { outline: none; }
 .key-commands-list kbd {
   margin-inline-start: var(--space);
   font: var(--fw-ui) var(--fs-9) var(--font-num);
-  color: var(--tx-3);
+  color: var(--tx-hint);
   border: var(--hairline) solid var(--line-2);
   border-radius: var(--radius-s);
   padding: 0 var(--space-3q);
   white-space: nowrap;
 }
-.key-commands-none { margin: 0; color: var(--tx-3); }
+.key-commands-none { margin: 0; color: var(--tx-hint); }
 
 /* The start view (m5b-ui-project, m5c-ui-start-projects; the arrange
    mockup's start-a, UI redesign 11.1): over the zones, between the top bar
@@ -1667,7 +1701,7 @@ button.session:hover, button.session[aria-expanded="true"] { background: var(--b
 .start-view .audio-row { width: min(calc(var(--space) * 225), calc(100% - var(--space-4) * 2)); padding: var(--space-3) calc(var(--space) * 5.5); background: var(--bg-1); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-l); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space) var(--space-2h); align-items: center; }
 .start-view .audio-row .what { min-width: 0; }
 .start-view .audio-row .what div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.start-view .audio-row .lab { color: var(--tx-3); margin-right: var(--space-2); }
+.start-view .audio-row .lab { color: var(--tx-hint); margin-right: var(--space-2); }
 .start-view .audio-row .tipline { grid-column: 2 / -1; color: var(--tx-2); font-size: var(--fs-small); display: flex; gap: var(--space-2); align-items: center; }
 .start-view .audio-row .dot { width: var(--status-dot); height: var(--status-dot); flex: none; border-radius: var(--radius-round); }
 .start-view .audio-row .dot.warn { background: var(--warn); }
@@ -2036,7 +2070,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .record-card [role="option"]:hover, .record-card [role="option"]:focus-visible { background: var(--bg-5); }
 .record-card [role="option"][aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .record-card [role="option"][aria-disabled="true"]:hover { background: none; }
-.record-card [role="option"] .pn { font-family: var(--font-num); color: var(--tx-3); }
+.record-card [role="option"] .pn { font-family: var(--font-num); color: var(--tx-hint); }
 /* m5c-ui-io-names: each option's live level at the row's right end, in the
    menu's small size (the mockup's `.menu [role=option] .lvl`, 56x4), as the
    input menu's. A name stays on its line, as the input menu's: the card,
@@ -2046,8 +2080,8 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .monitor-menu { position: fixed; width: var(--popover-w); max-width: 100vw; padding: var(--space); line-height: var(--line-height); outline: none; }
 .monitor-menu .mi { flex-wrap: wrap; column-gap: var(--space-2); height: auto; min-height: var(--field-h); white-space: normal; }
 .monitor-menu .mi > span:first-child { white-space: nowrap; }
-.monitor-menu .mi .sub { color: var(--tx-3); font-size: var(--fs-small); }
-.monitor-latency.mini { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: var(--space); padding: var(--space-half) 0 0 calc(var(--inspector-routing-label-w) + var(--space-1h)); font-size: var(--fs-micro); color: var(--tx-3); }
+.monitor-menu .mi .sub { color: var(--tx-hint); font-size: var(--fs-small); }
+.monitor-latency.mini { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: var(--space); padding: var(--space-half) 0 0 calc(var(--inspector-routing-label-w) + var(--space-1h)); font-size: var(--fs-micro); color: var(--tx-hint); }
 .monitor-latency b.num, .monitor-latency > :last-child { white-space: nowrap; }
 :lang(zh) .monitor-latency.mini { font-size: var(--fs-small); }
 .monitor-latency b.num { font-family: var(--font-num); font-weight: var(--fw-ui); color: var(--tx-2); }
@@ -2086,7 +2120,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .studio-setup .pname::placeholder { color: var(--tx-hint); }
 .studio-setup .pname:hover { border-color: var(--line-2); background: var(--bg-3); }
 .studio-setup .pname:focus { border-color: var(--tx-3); background: var(--bg-3); outline: none; }
-.studio-setup .link { position: absolute; left: var(--space-5q); top: 50%; transform: translateY(-50%); width: calc(var(--space) * 4.5); height: var(--control-h); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--tx-3); border-radius: var(--radius-s); cursor: pointer; }
+.studio-setup .link { position: absolute; left: var(--space-5q); top: 50%; transform: translateY(-50%); width: calc(var(--space) * 4.5); height: var(--control-h); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--tx-hint); border-radius: var(--radius-s); cursor: pointer; }
 .studio-setup .link:hover { color: var(--tx-1); background: var(--bg-4); }
 .studio-setup .link[aria-pressed="true"] { color: var(--tx-1); }
 .studio-setup .mainmark { min-height: 0; height: var(--space-4); display: inline-flex; align-items: center; padding: 0 var(--space-1h); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-9); background: none; color: var(--tx-1); font: inherit; font-size: var(--fs-micro); white-space: nowrap; cursor: default; }
@@ -2146,7 +2180,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    mix-ai mockup's .dsp.menu over the shared .menu, placed under the button. */
 /* The button holds the span's room and no more (the top bar's budget at 1361 px
    has none over): no padding, and its hover box is drawn around it, not laid out. */
-button.dsp { min-height: 0; border: 0; background: none; padding: 0; border-radius: var(--radius-4); font: inherit; font-size: var(--fs-small); color: var(--tx-3); }
+button.dsp { min-height: 0; border: 0; background: none; padding: 0; border-radius: var(--radius-4); font: inherit; font-size: var(--fs-small); color: var(--tx-hint); }
 button.dsp:hover, button.dsp[aria-expanded="true"] { background: var(--bg-4); box-shadow: 0 0 0 var(--space-half) var(--bg-4); color: var(--tx-1); }
 button.dsp:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 .dsp[data-state="warn"] .bar i { background: var(--warn); }

@@ -50,6 +50,14 @@
 // session's name, the saved mark after it while the head is newer than the
 // last save, and the app's name.
 
+import { guardLeave, LeaveQuestion, waitUntilIdle, type LeaveAction } from './model/close-question';
+import { EngineStateStore } from './model/engine-state';
+import { LossWatch } from './model/loss-report';
+import { UndoOffer } from './model/undo-offer';
+import { retryAction } from './shell/ConnectionBanner';
+import type { ShellFeedback } from './shell/Shell';
+import { PanelFlag } from './shell/StatusBar';
+import type { EngineState } from '../main/supervisor';
 import { Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -57,7 +65,6 @@ import { App } from './App';
 import { COMMAND_IDS, CommandRegistry, type CommandId } from './keys/commands';
 import { isTextField, platformOf } from './keys/dispatcher';
 import { createLocaleStore, htmlLang, type Locale, type LocaleStorage, type LocaleStore } from './i18n/locale';
-import { reconnectedMessage } from './i18n/messages';
 import { installLocaleStore, translator } from './i18n/t';
 import { ConnectionPhaseStore } from './model/connection-phase';
 import { EngineStatusStore, type EngineLoad } from './model/engine-status';
@@ -89,7 +96,7 @@ import { MainOutputKeeper } from './model/main-output';
 import type { IoHost } from './shell/io-context';
 import type { DeviceSettings } from './model/device-settings';
 import { StudioSetupController, noticeLine } from './model/studio-setup';
-import { appMenuModel, runMenuCommand, type MenuModel } from './shell/app-menu';
+import { appMenuModel, localeOfMenuCommand, runMenuCommand, type MenuModel } from './shell/app-menu';
 import { TransportController } from './model/transport';
 import { createLayoutStore } from './shell/layout-store';
 import { RecordCards } from './shell/record-context';
@@ -121,6 +128,14 @@ declare global {
       engine: {
         current(): Promise<EngineEndpoint | null>;
         onChange(callback: (next: EngineEndpoint | null) => void): void;
+        state?(): Promise<EngineState | null>;
+        onState?(callback: (state: EngineState) => void): void;
+        retry?(): void;
+      };
+      window?: {
+        onCloseAsked(callback: () => void): void;
+        closeShown(): void;
+        answerClose(close: boolean): void;
       };
       // The shell's record of bundles, its folder dialogs and the paths it
       // makes (m5b-ui-project, m5c-ui-start-projects).
@@ -308,7 +323,7 @@ if (testHooks) window.__siannLoad = () => engineStatus.getLoad();
 const connection = new ConnectionPhaseStore(client, { schedule });
 const toasts = new ToastStore({ schedule });
 if (testHooks) window.__siannToasts = toasts;
-announceReconnects(connection, toasts, (revision) => reconnectedMessage(locales.getSnapshot(), { revision }));
+announceReconnects(connection, toasts, { model: client.model, locale: () => locales.getSnapshot() });
 if (testHooks) {
   const heard = new HeardLatch(realtime);
   window.__siannTransport = {
@@ -348,12 +363,12 @@ const nameOf = (trackId: string) => (client.model.getSnapshot()?.entities[`track
 const recordStore = new RecordStore(client, {
   onEarlyEnd: (take) => {
     const name = nameOf(take.trackId);
-    toasts.push(earlyEndLine(take, name, translator(locales.getSnapshot())), (locale) => earlyEndLine(take, name, translator(locale)));
+    toasts.push(earlyEndLine(take, name, translator(locales.getSnapshot())), (locale) => earlyEndLine(take, name, translator(locale)), { kind: 'notice' });
   },
   onContinued: (gap) => {
     const name = nameOf(gap.trackId);
     const rate = client.model.getSnapshot()?.root?.sampleRate ?? 48000;
-    toasts.push(continuedLine(name, gap, rate, translator(locales.getSnapshot())), (locale) => continuedLine(name, gap, rate, translator(locale)));
+    toasts.push(continuedLine(name, gap, rate, translator(locales.getSnapshot())), (locale) => continuedLine(name, gap, rate, translator(locale)), { kind: 'notice' });
   },
 });
 // The audio device (m5c-ui-device-choice): the kept choice selected at each
@@ -423,7 +438,7 @@ const deviceChoice = audioBridge
       onNotice: (notice) => {
         studioSetup.notice(notice);
         const line = (locale: Locale) => noticeLine(notice, translator(locale));
-        toasts.push(line(locales.getSnapshot()), line, { label: (locale) => translator(locale)('setup.title'), run: () => void runMenuCommand(commands, 'studio.setup') });
+        toasts.push(line(locales.getSnapshot()), line, { kind: 'notice', action: { label: (locale: Locale) => translator(locale)('setup.title'), run: () => void runMenuCommand(commands, 'studio.setup') } });
       },
     })
   : null;
@@ -451,7 +466,7 @@ if (testHooks) window.__siannRecordPath = { showNotice: (trackId: string) => rec
 // Automation (m6a-ui-automation): the arm state, a toast for a pass that wrote
 // nothing, and what R, W and the Automation section do.
 const armStore = new ArmStore(client, {
-  onPassRefused: (pass) => toasts.push(passRefusalLine(pass, locales.getSnapshot()), (locale) => passRefusalLine(pass, locale)),
+  onPassRefused: (pass) => toasts.push(passRefusalLine(pass, locales.getSnapshot()), (locale) => passRefusalLine(pass, locale), { kind: 'error' }),
 });
 const automation = new AutomationController({
   client,
@@ -477,7 +492,28 @@ if (powerBridge) {
 // Importing audio (m5b-ui-media): media.import jobs for the drop and the Media
 // tab's Import; the drop and Import exist only with the preload bridge.
 const importer = new MediaImporter({ client, schedule, toasts, locale: () => locales.getSnapshot(), blocked: () => structuralBlocked(plans.getSnapshot().heard) });
-const media: MediaHost = { bridge: bridge?.media ?? null, importer, toasts };
+// A removal's done message offers Undo while its revision is the head (model/undo-offer.ts).
+const undoOffer = new UndoOffer({
+  toasts,
+  head: client.model,
+  guard: {
+    canUndo: () => !structuralBlocked(plans.getSnapshot().heard) && capabilitySelector(client.getState().capabilities).has('session.undo'),
+    subscribe: (listener) => plans.subscribe(listener),
+  },
+  undo: () => void runMenuCommand(commands, 'edit.undo'),
+  locale: () => locales.getSnapshot(),
+});
+{
+  let reconnects = connection.getSnapshot().reconnect?.count ?? 0;
+  connection.subscribe(() => {
+    const count = connection.getSnapshot().reconnect?.count ?? 0;
+    if (count === reconnects) return;
+    reconnects = count;
+    undoOffer.reconnected();
+  });
+}
+
+const media: MediaHost = { bridge: bridge?.media ?? null, importer, toasts, undoOffer };
 if (testHooks) window.__siannMedia = { seen: () => importer.seen(), results: () => importer.results() };
 
 // The insert racks (m5b-ui-inserts-master): the plugin methods, the picker an empty slot opens, and engine.status for each slot's state.
@@ -536,7 +572,31 @@ const shellPort: ShellPort | null = projectBridge
 const saved = new SavedMark(client);
 // How long a create waits for the client to name the new session.
 const SERVED_WAIT_MS = 5000;
+// Leaving a project or closing the window while it records asks first
+// (m5c-ui-feedback-window; UI redesign 11.1, "What is asked").
+const leaveQuestion = new LeaveQuestion();
+const recordBusy = () => {
+  const state = recordStore.getSnapshot();
+  return state?.recording === true || state?.committing === true;
+};
+const leaveGuard = {
+  busy: recordBusy,
+  ask: (action: LeaveAction) => leaveQuestion.ask(action),
+  // Stop and go on: the recording stops and its take is committed first (at most a minute).
+  stopAndWait: () => {
+    if (recordStore.getSnapshot()?.recording === true) recordController.toggleRecord();
+    return waitUntilIdle(recordBusy, (listener) => recordStore.subscribe(listener), 60_000, schedule);
+  },
+};
+const windowBridge = bridge?.window;
+if (windowBridge) {
+  windowBridge.onCloseAsked(() => {
+    windowBridge.closeShown();
+    void guardLeave(leaveGuard, 'window').then((go) => windowBridge.answerClose(go));
+  });
+}
 const project = new ProjectController({
+  askToLeave: (action) => guardLeave(leaveGuard, action),
   client,
   shell: shellPort,
   locale: () => locales.getSnapshot(),
@@ -604,6 +664,7 @@ if (menuBridge) {
       guard: structuralBlocked(plans.getSnapshot().heard) ? translator(locales.getSnapshot())(GUARD_REASON) : null,
       platform: platformOf(navigator.platform),
       closeBlocked: project.closeBlocked(),
+      locale: locales.getSnapshot(),
     });
     const text = JSON.stringify(model);
     if (text === sentMenu) return;
@@ -619,7 +680,10 @@ if (menuBridge) {
   pushMenu();
   // A click runs the handler the command's key runs, in its key's scope (m5b-ui-keymap).
   menuBridge.onCommand((command) => {
-    if ((COMMAND_IDS as readonly string[]).includes(command)) runMenuCommand(commands, command as CommandId);
+    // Window > Language (m5c-ui-feedback-window).
+    const language = localeOfMenuCommand(command);
+    if (language) locales.setLocale(language);
+    else if ((COMMAND_IDS as readonly string[]).includes(command)) runMenuCommand(commands, command as CommandId);
   });
   // The Edit menu's text items act on a focused text field (m5b-ui-keymap): the shell hears when one has the focus.
   let textFocused = false;
@@ -645,6 +709,28 @@ const updateTitle = () => {
 for (const source of [locales, project, saved, client.model]) source.subscribe(updateTitle);
 updateTitle();
 
+// The disconnect banner (m5c-ui-feedback-window; UI redesign 11.1): the
+// shell's restart state, what was in flight when the connection was lost,
+// Retry, and About, which its Details opens.
+const engineBridge = bridge?.engine;
+const engineState = new EngineStateStore(engineBridge ?? null);
+const loss = new LossWatch(() => ({
+  commands: client.unansweredAtLoss(),
+  gesture: gestures.active,
+  recording: recordStore.getSnapshot()?.recording === true,
+  jobs: exporting && ['queued', 'running'].includes(exporting.getSnapshot().job.state) ? 1 : 0,
+}));
+connection.subscribe(() => {
+  if (connection.getSnapshot().phase === 'offline') loss.lost();
+  else if (connection.getSnapshot().phase === 'online') loss.back();
+});
+const aboutFlag = new PanelFlag();
+const feedback: ShellFeedback = {
+  engine: engineState,
+  loss,
+  retry: retryAction(engineBridge?.retry ? { retry: () => engineBridge.retry?.() } : null, client),
+  about: aboutFlag,
+};
 const onTimelineHooks = testHooks?.timelineHooks
   ? (hooks: TimelineTestHooks | null) => {
       if (hooks) window.__siannTimeline = hooks;
@@ -734,6 +820,9 @@ const app = (
     platform={platformOf(navigator.platform)}
     connection={connection}
     toasts={toasts}
+    undoOffer={undoOffer}
+    feedback={feedback}
+    leaveQuestion={leaveQuestion}
     transport={transport}
     loopClick={loopClick}
     history={history}

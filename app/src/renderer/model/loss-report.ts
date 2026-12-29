@@ -1,0 +1,64 @@
+// What the disconnect banner says was lost (m5c-ui-feedback-window; UI
+// redesign 11.1, "The disconnect banner"): built from what the window had at
+// the moment of the loss. A revision the window saw in session.changed or a
+// command's result is durable (Protocol v0 item 11), so with nothing in
+// flight every change is kept. An unanswered command.execute or an open
+// gesture may be missing; a recording is kept up to the engine's last
+// checkpoint and offered when it is back; a running job did not finish. It
+// never names a revision.
+
+import type { T } from '../i18n/t';
+
+export interface LossWitness {
+  // command.execute requests sent and not answered.
+  readonly commands: number;
+  // A gesture (a fader drag, a clip drag) begun and not committed.
+  readonly gesture: boolean;
+  readonly recording: boolean;
+  // Jobs (a render) running.
+  readonly jobs: number;
+}
+
+export const NOTHING_IN_FLIGHT: LossWitness = Object.freeze({ commands: 0, gesture: false, recording: false, jobs: 0 });
+
+export function lossSentence(witness: LossWitness, t: T): string {
+  const parts: string[] = [];
+  if (witness.recording) parts.push(t('banner.lost.recording'));
+  if (witness.commands > 0 || witness.gesture) parts.push(t('banner.lost.unconfirmed'));
+  if (witness.jobs > 0) parts.push(t('banner.lost.job'));
+  return parts.length === 0 ? t('banner.lost.kept') : parts.join(' ');
+}
+
+// Freezes the live witness when the connection is lost, until it is back.
+export class LossWatch {
+  readonly #live: () => LossWitness;
+  readonly #listeners = new Set<() => void>();
+  #atLoss: LossWitness | null = null;
+
+  constructor(live: () => LossWitness) {
+    this.#live = live;
+  }
+
+  lost(): void {
+    if (this.#atLoss !== null) return;
+    this.#atLoss = Object.freeze({ ...this.#live() });
+    this.#notify();
+  }
+
+  back(): void {
+    if (this.#atLoss === null) return;
+    this.#atLoss = null;
+    this.#notify();
+  }
+
+  atLoss = (): LossWitness | null => this.#atLoss;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  };
+
+  #notify(): void {
+    for (const listener of [...this.#listeners]) listener();
+  }
+}

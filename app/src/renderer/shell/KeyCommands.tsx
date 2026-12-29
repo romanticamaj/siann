@@ -103,7 +103,7 @@ export function KeyCommands({ open, onClose, platform = currentPlatform(), initi
               ))
             )}
           </div>
-          <div className="confirm-dialog-buttons">
+          <div className="key-commands-buttons">
             <button type="button" data-testid="key-commands-close" onClick={onClose}>
               {t('keys.close')}
             </button>

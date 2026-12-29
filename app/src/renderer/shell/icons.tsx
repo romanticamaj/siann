@@ -129,6 +129,15 @@ const PATHS = {
     </>
   ),
   x: <path d="M4 4l8 8M12 4l-8 8" />,
+  // The AI assistant's messages (m5c-ui-feedback-window; mix-ai mockup, i-spark).
+  assistant: <path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12 6.6 8.4 3 7l3.6-1.4z" />,
+  // The status bar's Messages (m5c-ui-feedback-window; mix-ai/mockup.html, i-info).
+  info: (
+    <>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 7.2v4M8 4.8v.2" />
+    </>
+  ),
   // Studio Setup's banner (m5c-ui-device-choice; audio-setup/mockup.html, IC.warn).
   warn: <path d="M8 2.5 14 13H2zM8 6.5v3M8 11.2v.1" />,
   // App-only (m5b-ui-inserts-master): an insert slot's bypass, which the
@@ -270,17 +279,18 @@ export type IconName = keyof typeof PATHS;
 // may not be shown (the marker head's flag) takes them as `label`: its
 // accessible name and its tooltip. `chevron`: inspector-a's section chevron,
 // ic('chev', 'i s ch'), the small icon with the class its head turns it by.
-export function Icon({ name, small = false, label, chevron = false }: { name: IconName; small?: boolean; label?: string; chevron?: boolean }) {
+// `extra: 'ic'`: a message's kind icon, the mix-ai mockup's `svg.i.ic`.
+export function Icon({ name, small = false, label, chevron = false, extra }: { name: IconName; small?: boolean; label?: string; chevron?: boolean; extra?: 'ic' }) {
   if (label !== undefined) {
     return (
-      <svg className={chevron ? 'i s ch' : small ? 'i s' : 'i'} viewBox="0 0 16 16" role="img" aria-label={label} focusable="false">
+      <svg className={extra ? 'i ic' : chevron ? 'i s ch' : small ? 'i s' : 'i'} viewBox="0 0 16 16" role="img" aria-label={label} focusable="false">
         <title>{label}</title>
         {PATHS[name]}
       </svg>
     );
   }
   return (
-    <svg className={chevron ? 'i s ch' : small ? 'i s' : 'i'} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    <svg className={extra ? 'i ic' : chevron ? 'i s ch' : small ? 'i s' : 'i'} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       {PATHS[name]}
     </svg>
   );

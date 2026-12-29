@@ -1,0 +1,106 @@
+// The Undo offer (m5c-ui-feedback-window; UI redesign 11.1, "What is not
+// asked"): a removal raises one done message with Undo. Undo is offered only
+// while that action's revision is main's head (or the head has not reached it
+// yet: the result can come before session.changed) and the edit guard allows
+// undo. A later revision, the guard and a reconnect drop the button for good
+// and keep the sentence, so at most one message offers Undo and it never
+// undoes someone else's revision. One press is one undo.
+
+import type { Locale } from '../i18n/locale';
+import { translator } from '../i18n/t';
+import type { ToastDetail, ToastStore } from '../shell/toast-store';
+
+export interface UndoOfferOptions {
+  readonly toasts: ToastStore;
+  readonly head: { getSnapshot(): { readonly revision: string } | null; subscribe(listener: () => void): () => void };
+  readonly guard: { canUndo(): boolean; subscribe(listener: () => void): () => void };
+  readonly undo: () => void;
+  readonly locale: () => Locale;
+}
+
+function number(revision: string | null | undefined): number | null {
+  const m = revision ? /^r(\d+)$/.exec(revision) : null;
+  return m ? Number(m[1]) : null;
+}
+
+export class UndoOffer {
+  readonly #options: UndoOfferOptions;
+  #current: { readonly id: number; readonly revision: string } | null = null;
+
+  constructor(options: UndoOfferOptions) {
+    this.#options = options;
+    options.head.subscribe(() => this.#check());
+    options.guard.subscribe(() => this.#check());
+  }
+
+  // Raises the done message for the action that made `revision`.
+  offer(revision: string, line: (locale: Locale) => string, detail?: ToastDetail): number {
+    this.#drop();
+    const toasts = this.#options.toasts;
+    const live = this.#live(revision);
+    const id = toasts.push(line(this.#options.locale()), line, {
+      kind: 'done',
+      ...(detail !== undefined && detail !== '' ? { detail } : {}),
+      ...(live
+        ? {
+            action: {
+              label: (locale: Locale) => translator(locale)('toast.undo'),
+              run: () => {
+                if (this.#current?.id === id && this.#live(revision)) {
+                  this.#current = null;
+                  this.#options.undo();
+                }
+              },
+            },
+          }
+        : {}),
+    });
+    if (live) this.#current = { id, revision };
+    return id;
+  }
+
+  // The connection came back: what the engine holds now may not be what was offered.
+  reconnected(): void {
+    this.#drop();
+  }
+
+  #live(revision: string): boolean {
+    if (!this.#options.guard.canUndo()) return false;
+    const head = this.#options.head.getSnapshot()?.revision ?? null;
+    if (head === revision) return true;
+    const h = number(head);
+    const r = number(revision);
+    return h !== null && r !== null && h < r;
+  }
+
+  #check(): void {
+    const current = this.#current;
+    if (current && !this.#live(current.revision)) this.#drop();
+  }
+
+  #drop(): void {
+    const current = this.#current;
+    if (!current) return;
+    this.#current = null;
+    this.#options.toasts.dropAction(current.id);
+  }
+}
+
+// Sends a removal and, once the engine answers with its revision, offers
+// Undo with the removal's words. False when there is nothing to send.
+export function removeWithUndo(
+  client: { execute(commands: readonly unknown[], expectedRevision?: string): Promise<unknown> },
+  offer: UndoOffer | null | undefined,
+  command: { readonly commands: readonly unknown[]; readonly expectedRevision?: string } | null,
+  words: (locale: Locale) => { readonly text: string; readonly detail: string },
+): boolean {
+  if (!command) return false;
+  void client.execute(command.commands, command.expectedRevision).then(
+    (result) => {
+      const revision = (result as { revision?: unknown } | null)?.revision;
+      if (offer && typeof revision === 'string') offer.offer(revision, (locale) => words(locale).text, (locale) => words(locale).detail);
+    },
+    () => undefined,
+  );
+  return true;
+}

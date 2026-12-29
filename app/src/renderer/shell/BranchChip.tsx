@@ -57,7 +57,7 @@ export function BranchChip({ client, plans, revision }: BranchChipProps) {
     <span className="chip" data-part="branch-chip" data-testid="branch-chip" data-heard="main" title={t('chip.mainTitle', { revision })}>
       <Icon name="branch" small />
       <span>{t('chip.main')}</span>
-      <span className="num" style={{ color: 'var(--tx-3)' }}>
+      <span className="num" style={{ color: 'var(--tx-hint)' }}>
         {revision}
       </span>
     </span>

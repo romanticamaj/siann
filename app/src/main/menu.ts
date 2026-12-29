@@ -51,7 +51,15 @@ export interface MenuSubmenu {
   readonly items: readonly MenuItemModel[];
 }
 
-export type MenuItemModel = MenuCommandItem | MenuSeparator | MenuRole | MenuSubmenu;
+// A language (m5c-ui-feedback-window: Window > Language, one checked).
+export interface MenuRadioItem {
+  readonly type: 'radio';
+  readonly command: string;
+  readonly label: string;
+  readonly checked: boolean;
+}
+
+export type MenuItemModel = MenuCommandItem | MenuSeparator | MenuRole | MenuSubmenu | MenuRadioItem;
 
 export const MENU_IDS = ['file', 'edit', 'project', 'transport', 'studio', 'window', 'help'] as const;
 export type MenuId = (typeof MENU_IDS)[number];
@@ -92,6 +100,9 @@ function parseItems(value: unknown, depth: number): MenuItemModel[] | null {
         ...(item.enabled === false ? { enabled: false as const } : {}),
         ...(item.text !== undefined ? { text: item.text as TextAction } : {}),
       });
+    } else if (item.type === 'radio') {
+      if (typeof item.command !== 'string' || !COMMAND.test(item.command) || !label(item.label) || typeof item.checked !== 'boolean') return null;
+      out.push({ type: 'radio', command: item.command, label: item.label, checked: item.checked });
     } else if (item.type === 'role' && depth === 0) {
       if (typeof item.role !== 'string' || !ROLES.has(item.role) || !label(item.label)) return null;
       out.push({ type: 'role', role: item.role as MenuRole['role'], label: item.label });
@@ -188,6 +199,9 @@ function items(list: readonly MenuItemModel[], options: MenuOptions): MenuItemCo
     if (item.type === 'separator') return { type: 'separator' };
     if (item.type === 'submenu') return { label: item.label, submenu: items(item.items, options), enabled: item.items.length > 0 };
     if (item.type === 'role') return { ...role(item.role), label: item.label };
+    if (item.type === 'radio') {
+      return { id: item.command, label: item.label, type: 'radio', checked: item.checked, registerAccelerator: false, click: () => options.send(item.command) };
+    }
     const accelerator = item.chord ? acceleratorOf(item.chord) : undefined;
     return {
       id: item.command,

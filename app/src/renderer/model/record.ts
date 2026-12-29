@@ -37,6 +37,7 @@
 //   / Ctrl+Shift+R (window); each declines when it would send nothing.
 // Framework-free.
 
+import type { ToastOptions } from '../shell/toast-store';
 import { refusalLine } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { T } from '../i18n/t';
@@ -404,7 +405,7 @@ export function isMonitoring(mode: MonitorMode, armed: boolean): boolean {
 }
 
 export interface RecordToasts {
-  push(text: string, reword?: (locale: Locale) => string): number;
+  push(text: string, reword?: (locale: Locale) => string, options?: ToastOptions): number;
 }
 
 // An input that waits for the first record enable or monitor (macOS's first
@@ -725,7 +726,7 @@ export class RecordController {
     const code = (error as { code?: unknown }).code;
     const message = error instanceof Error ? error.message : String(error);
     const known = typeof code === 'string' ? code : null;
-    this.#options.toasts.push(refusalLine(known, message, this.#options.locale()), (locale) => refusalLine(known, message, locale));
+    this.#options.toasts.push(refusalLine(known, message, this.#options.locale()), (locale) => refusalLine(known, message, locale), { kind: 'error' });
   }
 }
 

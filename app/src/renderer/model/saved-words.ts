@@ -33,3 +33,19 @@ export function savedLine(state: SavedState, locale: Locale, now: Date, timeZone
   if (!marked) return t('saved.unchanged', { name });
   return count === null ? t('saved.changedSinceOpen', { name }) : t('saved.changesSinceOpen', { name, count });
 }
+
+// The status bar's words (m5c-ui-feedback-window; UI redesign 2.1, 11.1): the
+// same line without the name, and never a revision.
+export function savedBarLine(state: Omit<SavedState, 'name'>, locale: Locale, now: Date, timeZone?: string): string {
+  const t = translator(locale);
+  const { marked, savedAt, changes } = state;
+  const count = changes !== null && changes > 0 ? changes : null;
+  if (savedAt !== null) {
+    const when = recentTime(savedAt.toISOString(), now, locale, timeZone);
+    const time = when === null ? '' : when.today ? when.time : when.text;
+    if (!marked) return t('savedBar.saved', { time });
+    return count === null ? t('savedBar.lastSavedChanged', { time }) : t('savedBar.lastSaved', { time, count });
+  }
+  if (!marked) return t('savedBar.unchanged');
+  return count === null ? t('savedBar.changedSinceOpen') : t('savedBar.changesSinceOpen', { count });
+}

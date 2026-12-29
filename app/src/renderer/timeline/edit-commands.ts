@@ -58,7 +58,7 @@ function audioClip(snapshot: Snapshot, clipId: string): ClipEntity | null {
   return clip && clip.schema === 'siann.entity.clip.v1' && clip.position.domain === 'audio' ? clip : null;
 }
 
-function audioClips(snapshot: Snapshot, clipIds: readonly string[]): ClipEntity[] {
+export function audioClips(snapshot: Snapshot, clipIds: readonly string[]): ClipEntity[] {
   const seen = new Set<string>();
   const found: ClipEntity[] = [];
   for (const id of clipIds) {
@@ -162,7 +162,7 @@ export function splitAtCursor(snapshot: Snapshot, selection: readonly string[], 
 }
 
 // The start of the earliest and the end of the latest clip.
-function span(clips: readonly ClipEntity[]): { start: bigint; end: bigint } | null {
+export function span(clips: readonly ClipEntity[]): { start: bigint; end: bigint } | null {
   if (clips.length === 0) return null;
   let start = BigInt(clips[0]!.position.value);
   let end = start;
@@ -559,8 +559,9 @@ export function pasteCommand(snapshot: Snapshot, clipboard: ClipboardContent, at
   return issue(snapshot, commands);
 }
 
-// The most copies one repeat makes (the Ctrl+K dialog's range is 1 to it).
-export const MAX_REPEAT = 99;
+// The most copies one repeat makes (the Ctrl+K dialog's stepper is 1 to it;
+// UI redesign 3.2 and 11.1, m5c-ui-feedback-window).
+export const MAX_REPEAT = 64;
 
 // Ctrl+K and the repeat handle: `count` copies of the selection, copy k
 // shifted by k times the selection's span, keeping tracks and offsets.

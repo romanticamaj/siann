@@ -27,10 +27,10 @@ export function announceArrivals(
     const name = planName(plan, translator(locale()), NO_NAMES, can());
     if (name.kind === 'title') {
       const title = isolateName(name.title);
-      toasts.push(planArrivedTitledMessage(locale(), { title }), (next) => planArrivedTitledMessage(next, { title }));
+      toasts.push(planArrivedTitledMessage(locale(), { title }), (next) => planArrivedTitledMessage(next, { title }), { kind: 'assistant' });
       return;
     }
     const steps = plan.steps.length;
-    toasts.push(planArrivedMessage(locale(), { steps }), (next) => planArrivedMessage(next, { steps }));
+    toasts.push(planArrivedMessage(locale(), { steps }), (next) => planArrivedMessage(next, { steps }), { kind: 'assistant' });
   });
 }

@@ -288,6 +288,13 @@
   --track-list-w: calc(216px * var(--scale));
   /* the record path's cards and the monitor menu (UX review audio-setup, report.md: --popover-w) */
   --popover-w: calc(264px * var(--scale));
+  /* the messages' four kinds (UX review mix-ai, report.md section 8: --toast-info, --toast-ok, --toast-warn, --toast-err; feedback-a) */
+  --toast-info: var(--ai);
+  --toast-ok: var(--ok);
+  --toast-warn: var(--warn);
+  --toast-err: var(--err);
+  /* the least size of Chinese text (UX review mix-ai, report.md: --fs-cjk-min; UI redesign 11.1, 11.2) */
+  --fs-cjk-min: calc(11px * var(--scale));
   --zone-head: calc(32px * var(--scale));
   --marker-h: calc(20px * var(--scale));
   --strip-master-w: calc(112px * var(--scale));

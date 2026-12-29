@@ -36,12 +36,16 @@
 // zone's tabs (nothing in a zone with one tab).
 //
 // While the engine is disconnected (m5-ui-connection; UI redesign spec 7
-// P1-6): a full-width banner under the top bar says so, the four zones are
+// P1-6; since m5c-ui-feedback-window the banner of 11.1, ConnectionBanner.tsx,
+// with its countdown, Retry and Details): a full-width banner under the top
+// bar says so, the four zones are
 // inert and dimmed (no pointer, focus or key reaches their controls), and
 // the key dispatcher runs only the window's layout and focus commands, since
 // its window-level listener is not stopped by inert. The top bar's zone
-// buttons and the status bar send nothing and stay live. The toasts sit
-// outside the zones.
+// buttons and the status bar send nothing and stay live. The messages sit
+// outside the zones, at the lower edge of the project area in the centre
+// column (11.1), above the start view; Recent messages opens over the
+// status bar's Messages button.
 //
 // The audition (m5b-ui-audition; spec 4.3, 3.6): while a branch is heard
 // (audition.changed) .app carries data-hearing="proposal", on which shell.css
@@ -119,7 +123,11 @@ import { availableRacks } from '../mixer/routing';
 import { RackSwitches } from './RackSwitches';
 import { Icon } from './icons';
 import { RecordLine } from './Recording';
-import { StatusBar, type PendingInputSource } from './StatusBar';
+import { StatusBar, type PanelFlag, type PendingInputSource, type SavedSource } from './StatusBar';
+import { ConnectionBanner } from './ConnectionBanner';
+import { MessageList } from './MessageList';
+import { EngineStateStore } from '../model/engine-state';
+import { LossWatch, NOTHING_IN_FLIGHT } from '../model/loss-report';
 import type { DeviceListSource } from '../model/device-list';
 import type { ToastStore } from './toast-store';
 import { Toasts } from './Toasts';
@@ -253,8 +261,10 @@ export interface ShellProps {
   readonly startView?: ReactNode;
   // The Studio Setup dialog (m5b-ui-project).
   readonly studioSetup?: ReactNode;
-  // The saved mark, for the top bar's session name and the status bar's saved revision.
-  readonly saved?: { getSnapshot(): boolean; stamp?(): string; savedRevision(): string | null; subscribe(listener: () => void): () => void };
+  // The saved mark, for the top bar's session name and the status bar's saved words.
+  readonly saved?: SavedSource & { stamp?(): string };
+  // The disconnect banner's sources and About (m5c-ui-feedback-window).
+  readonly feedback?: ShellFeedback;
   // The project menu under the session's name (m5c-ui-start-projects): its entries and what a pick does.
   readonly projectMenu?: () => readonly ProjectMenuEntry[];
   readonly onProjectMenuPick?: (entry: ProjectMenuEntry) => void;
@@ -263,6 +273,34 @@ export interface ShellProps {
   // The device list and the macOS input that waits, for the status bar's device segment (m5c-ui-status-first-run).
   readonly devices?: DeviceListSource;
   readonly pendingInput?: PendingInputSource;
+}
+
+// The disconnect banner's sources (m5c-ui-feedback-window; UI redesign 11.1):
+// the shell's restart state, what was in flight at the loss, Retry, and the
+// About flag its Details raises.
+export interface ShellFeedback {
+  readonly engine: EngineStateStore;
+  readonly loss: LossWatch;
+  readonly retry: () => void;
+  readonly about: PanelFlag;
+}
+
+const NO_ENGINE = new EngineStateStore(null);
+const NO_LOSS = new LossWatch(() => NOTHING_IN_FLIGHT);
+
+function ShellConnectionBanner({ feedback }: { readonly feedback: ShellFeedback | undefined }) {
+  const engineStore = feedback?.engine ?? NO_ENGINE;
+  const lossWatch = feedback?.loss ?? NO_LOSS;
+  const engine = useSyncExternalStore(engineStore.subscribe, engineStore.getSnapshot, engineStore.getSnapshot);
+  const loss = useSyncExternalStore(lossWatch.subscribe, lossWatch.atLoss, lossWatch.atLoss);
+  return (
+    <ConnectionBanner
+      engine={engine}
+      loss={loss ?? NOTHING_IN_FLIGHT}
+      onRetry={() => feedback?.retry()}
+      onDetails={() => feedback?.about.set(true)}
+    />
+  );
 }
 
 interface ZoneFrameProps {
@@ -446,6 +484,7 @@ export function Shell({
   startView = null,
   studioSetup = null,
   saved,
+  feedback,
   projectMenu,
   onProjectMenuPick,
   onStudioSetup,
@@ -868,11 +907,7 @@ export function Shell({
       <div className="shell-banner">
         {/* What Record will do, while a record option is on (m5c-ui-transport). */}
         <RecordLine client={client} loopClick={loopClick} />
-        {offline ? (
-          <div className="connection-banner" data-testid="connection-banner" role="status">
-            {t('connection.banner')}
-          </div>
-        ) : null}
+        {offline ? <ShellConnectionBanner feedback={feedback} /> : null}
         {banner}
       </div>
       <ZoneFrame
@@ -917,6 +952,7 @@ export function Shell({
           {lower}
           {lowerTab === 'editor' ? lowerEditor : null}
         </ZoneFrame>
+        <Toasts store={toasts} />
       </main>
       <ZoneSeparator zone="right" disabled={zones.right.drawer} values={separatorValues('right')} dispatch={dispatch} />
       <ZoneFrame
@@ -932,10 +968,20 @@ export function Shell({
       >
         {shownRight === 'media' ? rightMedia : shownRight === 'meter' ? rightMeter : right}
       </ZoneFrame>
-      <StatusBar client={client} plans={plans} engineStatus={engineStatus} saved={saved} {...(devices ? { devices } : {})} {...(pendingInput ? { pendingInput } : {})} {...(onStudioSetup ? { onStudioSetup } : {})} />
+      <StatusBar
+        client={client}
+        plans={plans}
+        engineStatus={engineStatus}
+        toasts={toasts}
+        {...(saved ? { saved } : {})}
+        {...(feedback ? { about: feedback.about, engineExit: feedback.engine } : {})}
+        {...(devices ? { devices } : {})}
+        {...(pendingInput ? { pendingInput } : {})}
+        {...(onStudioSetup ? { onStudioSetup } : {})}
+      />
       {startView}
       {studioSetup}
-      <Toasts store={toasts} />
+      <MessageList store={toasts} />
     </div>
   );
 }

@@ -11,6 +11,8 @@
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
+import type { EngineState } from '../main/supervisor';
+
 // The renderer arguments main.ts adds under SIANN_SHELL_TEST=1.
 const TEST_HOOKS_ARG = '--siann-test-hooks';
 const TEST_LANGS_ARG = '--siann-test-langs=';
@@ -107,6 +109,20 @@ function newTarget(value: unknown): NewTarget | null {
   return { folder, path, exists, free, reason };
 }
 
+// The supervisor's restart state (m5c-ui-feedback-window), checked again here.
+function engineState(value: unknown): EngineState | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (v.kind === 'launching' || v.kind === 'running') return { kind: v.kind };
+  if (v.kind !== 'restarting' && v.kind !== 'gave-up') return null;
+  const code = typeof v.code === 'number' && Number.isInteger(v.code) ? v.code : null;
+  const signal = typeof v.signal === 'string' ? v.signal : null;
+  const stderr = Array.isArray(v.stderr) ? v.stderr.filter((line): line is string => typeof line === 'string').slice(-50) : [];
+  if (v.kind === 'gave-up') return { kind: 'gave-up', code, signal, stderr };
+  if (typeof v.inMs !== 'number' || !Number.isFinite(v.inMs) || v.inMs < 0 || typeof v.attempt !== 'number' || !Number.isInteger(v.attempt)) return null;
+  return { kind: 'restarting', inMs: v.inMs, attempt: v.attempt, code, signal, stderr };
+}
+
 const pathOrNull = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
 
 contextBridge.exposeInMainWorld('siann', {
@@ -114,6 +130,26 @@ contextBridge.exposeInMainWorld('siann', {
     current: async (): Promise<EngineEndpoint | null> => endpoint(await ipcRenderer.invoke('siann:engine:current')),
     onChange: (callback: (next: EngineEndpoint | null) => void): void => {
       ipcRenderer.on('siann:engine:changed', (_event, value: unknown) => callback(endpoint(value)));
+    },
+    // The restart state and Retry (m5c-ui-feedback-window: the disconnect banner).
+    state: async (): Promise<EngineState | null> => engineState(await ipcRenderer.invoke('siann:engine:state')),
+    onState: (callback: (state: EngineState) => void): void => {
+      ipcRenderer.on('siann:engine:state-changed', (_event, value: unknown) => {
+        const state = engineState(value);
+        if (state) callback(state);
+      });
+    },
+    retry: (): void => ipcRenderer.send('siann:engine:retry'),
+  },
+  // Closing the window while it records (m5c-ui-feedback-window): the main
+  // process asks; the renderer answers whether to close.
+  window: {
+    onCloseAsked: (callback: () => void): void => {
+      ipcRenderer.on('siann:window:close-asked', () => callback());
+    },
+    closeShown: (): void => ipcRenderer.send('siann:window:close-shown'),
+    answerClose: (close: boolean): void => {
+      if (typeof close === 'boolean') ipcRenderer.send('siann:window:close-answer', close);
     },
   },
   // Projects (m5b-ui-project, m5c-ui-start-projects): the record, the

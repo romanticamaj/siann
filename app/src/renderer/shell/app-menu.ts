@@ -29,6 +29,7 @@
 // Select All name their text-field action: while a text field has the focus
 // the shell runs that on the web contents instead of sending the command.
 
+import { LOCALE_NAMES, type Locale, type UserLocale } from '../i18n/locale';
 import type { T } from '../i18n/t';
 import { chordsOf } from '../keys/chord-label';
 import { commandName } from '../keys/command-names';
@@ -66,7 +67,9 @@ export type MenuItemModel =
   | MenuCommandItem
   | { readonly type: 'separator' }
   | { readonly type: 'role'; readonly role: 'quit' | 'close' | 'minimize'; readonly label: string }
-  | { readonly type: 'submenu'; readonly label: string; readonly items: readonly MenuItemModel[] };
+  | { readonly type: 'submenu'; readonly label: string; readonly items: readonly MenuItemModel[] }
+  // A language in Window > Language (m5c-ui-feedback-window).
+  | { readonly type: 'radio'; readonly command: string; readonly label: string; readonly checked: boolean };
 
 export interface MenuModel {
   readonly menus: ReadonlyArray<{ readonly id: MenuId; readonly label: string; readonly items: readonly MenuItemModel[] }>;
@@ -90,6 +93,8 @@ export interface AppMenuOptions {
   // Why Close Project (and New, which closes the open project) cannot run
   // now: a recording or a take being committed (m5c-ui-start-projects).
   readonly closeBlocked?: string | null;
+  // The UI's language: its radio item in Window > Language is checked.
+  readonly locale?: Locale;
 }
 
 // Where a command without a key is registered (its handler's scope).
@@ -178,7 +183,20 @@ const MENU_TITLES: Readonly<Record<MenuId, 'menu.file' | 'menu.edit' | 'menu.pro
 // Menu groups: commands, with a separator between groups that have items.
 type Group = ReadonlyArray<readonly [CommandId, boolean]>;
 
-export function appMenuModel({ t, recent, shell, startView = false, can, preset = CUBASE_PRESET, busSelected = false, guard = null, platform = 'other', closeBlocked = null }: AppMenuOptions): MenuModel {
+// Window > Language's items, in the order the dialogs mockup lists them, each
+// named in its own language (m5c-ui-feedback-window).
+const LANGUAGE_ITEMS: ReadonlyArray<readonly [string, UserLocale]> = [
+  ['locale.zhHant', 'zh-Hant'],
+  ['locale.zhHans', 'zh-Hans'],
+  ['locale.en', 'en'],
+];
+
+// The language a Window > Language item sets, or null for any other command.
+export function localeOfMenuCommand(command: string): UserLocale | null {
+  return LANGUAGE_ITEMS.find(([id]) => id === command)?.[1] ?? null;
+}
+
+export function appMenuModel({ t, recent, shell, startView = false, can, preset = CUBASE_PRESET, busSelected = false, guard = null, platform = 'other', closeBlocked = null, locale = 'en' }: AppMenuOptions): MenuModel {
   const item = (command: CommandId, label?: string, enabled = true): MenuCommandItem => {
     const key = chordsOf(command, preset)[0];
     const name = label ?? (MENU_LABELS[command] ? t(MENU_LABELS[command]!) : commandName(t, command));
@@ -344,6 +362,8 @@ export function appMenuModel({ t, recent, shell, startView = false, can, preset 
         ['plans.toggleGhosts', true],
       ],
     ]),
+    { type: 'separator' },
+    { type: 'submenu', label: t('menu.language'), items: LANGUAGE_ITEMS.map(([command, id]) => ({ type: 'radio' as const, command, label: LOCALE_NAMES[id], checked: locale === id })) },
     { type: 'separator' },
     { type: 'role', role: 'minimize', label: t('menu.minimize') },
   ];

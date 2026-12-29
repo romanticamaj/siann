@@ -23,6 +23,7 @@
 // Import send nothing and a toast gives the guard's reason, and a drop whose
 // imports end once heard places no clip and says so. Framework-free.
 
+import type { ToastOptions } from '../shell/toast-store';
 import type { Locale } from '../i18n/locale';
 import { translator } from '../i18n/t';
 import { GUARD_REASON } from './edit-guard';
@@ -81,7 +82,7 @@ export interface ImportClient {
 }
 
 export interface ImportToasts {
-  push(text: string, reword?: (locale: Locale) => string): number;
+  push(text: string, reword?: (locale: Locale) => string, options?: ToastOptions): number;
 }
 
 // A file being imported: its name, the job's progress (0 to 1, null before
@@ -228,7 +229,7 @@ export class MediaImporter {
   #guarded(): boolean {
     if (!this.#options.blocked?.()) return false;
     const text = (locale: Locale) => translator(locale)(GUARD_REASON);
-    this.#options.toasts.push(text(this.#options.locale()), text);
+    this.#options.toasts.push(text(this.#options.locale()), text, { kind: 'notice' });
     return true;
   }
 
@@ -309,7 +310,7 @@ export class MediaImporter {
     if (entry.state !== 'importing') return;
     entry.state = 'failed';
     const text = (locale: Locale) => importFailureLine(code, entry.name, translator(locale));
-    this.#options.toasts.push(text(this.#options.locale()), text);
+    this.#options.toasts.push(text(this.#options.locale()), text, { kind: 'error' });
     this.#remove(entry);
     entry.end();
   }
@@ -359,7 +360,7 @@ export class MediaImporter {
       const code = codeOf(error);
       const message = error instanceof Error ? error.message : '';
       const text = (locale: Locale) => translator(locale)('media.placeFailedFiles', { names: names.join(', '), reason: errorText(code, message, locale) });
-      this.#options.toasts.push(text(this.#options.locale()), text);
+      this.#options.toasts.push(text(this.#options.locale()), text, { kind: 'error' });
     }
   }
 

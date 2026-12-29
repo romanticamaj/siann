@@ -258,7 +258,7 @@ export class PluginActions {
     const { toasts, locale } = this.#options;
     if (!toasts) return;
     const { code, message } = failureOf(error);
-    toasts.push(refusalLine(code, message, locale?.() ?? 'en'), (next) => refusalLine(code, message, next));
+    toasts.push(refusalLine(code, message, locale?.() ?? 'en'), (next) => refusalLine(code, message, next), { kind: 'error' });
   }
 
   #setEditor(slotId: string, open: boolean): void {

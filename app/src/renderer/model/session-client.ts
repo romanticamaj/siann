@@ -267,6 +267,8 @@ export class SessionClient {
   #nextId = 0;
   #connection: Connection | null = null;
   #retry: (() => void) | null = null;
+  // The command.execute requests unanswered when the last connection was lost.
+  #unansweredAtLoss = 0;
   #state: ClientState = {
     status: 'disconnected',
     sessionId: null,
@@ -396,11 +398,29 @@ export class SessionClient {
     };
     socket.onclose = () => {
       if (this.#connection !== connection) return;
+      this.#unansweredAtLoss = [...connection.pending.values()].filter((p) => p.sent.method === 'command.execute').length;
       this.#drop(connection);
       this.#connection = null;
       this.#update({ status: 'disconnected' });
       this.#scheduleReconnect();
     };
+  }
+
+  // How many command.execute requests were unanswered when the connection
+  // was last lost (the disconnect banner's sentence, model/loss-report.ts).
+  unansweredAtLoss(): number {
+    return this.#unansweredAtLoss;
+  }
+
+  // Retry in a plain tab (m5c-ui-feedback-window): the wait before the next
+  // attempt is skipped and the client connects now.
+  reconnectNow(): void {
+    if (this.#connection && !this.#connection.closed) return;
+    if (this.#retry) {
+      this.#retry();
+      this.#retry = null;
+    }
+    void this.#options.currentEndpoint().then((next) => this.connect(next, true));
   }
 
   close(): void {
