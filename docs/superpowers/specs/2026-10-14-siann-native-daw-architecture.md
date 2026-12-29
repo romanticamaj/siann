@@ -4872,7 +4872,8 @@ is ADR-0020.
    `/` without a credential (it has to load before pairing): `GET` and `HEAD` only,
    a fixed table of content types, no listing, and no path that leaves the directory
    through `..`, an encoding or a link. A request whose `Host` is not one of the
-   certificate's names with the listener's port is 421 (DNS rebinding), and an
+   certificate's names with the listener's port (on port 443 also without it,
+   item 9) is 421 (DNS rebinding), and an
    `Origin` that is not one of those https origins is 403; there is no flag for
    extra origins in v0. The engine sends the content security policy as a header:
    the renderer's policy with `connect-src 'self'` and the engine's own `wss://`
@@ -4898,6 +4899,24 @@ is ADR-0020.
    the rate limit run on the injected clock with no sleep. Accepting the
    certificate in a real browser on another device is checked by hand on the
    maintainer's board (the `board` gate).
+9. Tightened at landing (2026-12-29), after the workflow's open finding and a
+   security review of the branch; `docs/schemas/protocol-lan-v0.md` carries each
+   in its section.
+   - Port 443: a browser leaves https's default port out of `Host` and `Origin`,
+     so on 443, and only there, the certificate's names are accepted with and
+     without the port (item 6 said "with the listener's port", which refused
+     every browser on 443).
+   - Revocation holds against what is in flight: the command thread looks the
+     client up for every request (`invalid_token` when it is gone), a removed
+     client's sockets lose their authentication and subscriptions before the
+     close completes, and a token accepted while its client is being revoked
+     gets no connection.
+   - A pairing code does not outlive the LAN client that made it.
+   - The TLS listener bounds a request before reading it: 8 KiB of request line
+     and headers, 1 KiB of `Content-Length`, and a body for `POST /v0/pair` only.
+   - `--lan-state` is compared with the session bundle after both are resolved
+     (links, case on Windows and macOS, the same directory under another name),
+     and a path that cannot be resolved is refused.
 
 Protocol v0 (decided 2026-11-04 with m3-protocol-server; refines the rules above,
 contradicts none of them):
