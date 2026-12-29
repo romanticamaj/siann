@@ -104,6 +104,10 @@ struct LanIdentity {
 LanIdentity systemLanIdentity();
 
 // ServerOptions::lan: the second, TLS listener (protocol-lan-v0.md).
+// Before authentication on the LAN listener (protocol-lan-v0.md, Opt-in).
+inline constexpr std::chrono::seconds kLanAuthDeadline{10};
+inline constexpr std::size_t kLanMaxUnauthenticated = 8;
+
 struct LanOptions {
     // The TLS listener; must outlive the server. Its listenTls carries the
     // certificate.
@@ -126,6 +130,13 @@ struct LanOptions {
     // on a WebSocket, before its connection is registered: the window a
     // revocation can fall in. Empty in the product.
     std::function<void()> authenticated;
+    // A socket on the LAN listener has this long to authenticate, by the
+    // server's steady clock (ServerOptions::steadyClock); then it is closed.
+    std::chrono::milliseconds authDeadline = kLanAuthDeadline;
+    // At most this many LAN sockets are unauthenticated at a time; one more is
+    // closed as it opens. Kept below the listener's maxConnections, so a peer
+    // that holds no token cannot take every connection.
+    std::size_t maxUnauthenticated = kLanMaxUnauthenticated;
 };
 
 // What the ready line's lan member carries (protocol-lan-v0.md, Opt-in).

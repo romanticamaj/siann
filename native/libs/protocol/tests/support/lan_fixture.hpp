@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -72,13 +73,20 @@ struct LanOnPort {
     std::uint16_t port = 0;
 };
 
+// The pre-authentication limits (LanOptions::authDeadline, maxUnauthenticated).
+struct LanLimits {
+    std::chrono::milliseconds authDeadline;
+    std::size_t maxUnauthenticated;
+};
+
 struct LanRig {
     LanRig(std::shared_ptr<LanWorld> shared, std::filesystem::path state, LanPorts enginePorts = {},
-           std::uint16_t port = 0)
+           std::uint16_t port = 0, std::optional<LanLimits> preAuth = std::nullopt)
         : world(shared ? std::move(shared) : std::make_shared<LanWorld>()),
           stateDir(state.empty() ? owned.emplace().path() : std::move(state)),
           ports(enginePorts),
-          lanPort(port) {}
+          lanPort(port),
+          limits(preAuth) {}
 
     ServerOptions options(bool forgetClients = false, std::optional<std::filesystem::path> uiDir = std::nullopt) {
         ServerOptions out = manualOptions();
@@ -92,6 +100,10 @@ struct LanRig {
         lan.port = lanPort;
         lan.uiDir = std::move(uiDir);
         lan.forgetClients = forgetClients;
+        if (limits) {
+            lan.authDeadline = limits->authDeadline;
+            lan.maxUnauthenticated = limits->maxUnauthenticated;
+        }
         lan.wallClock = [w] { return w->wall; };
         lan.identity = [] { return LanIdentity{"studio-pc", {"192.168.1.20"}}; };
         lan.random = [w](std::uint8_t* bytes, std::size_t size) {
@@ -116,6 +128,7 @@ struct LanRig {
     std::filesystem::path stateDir;
     LanPorts ports;
     std::uint16_t lanPort = 0;
+    std::optional<LanLimits> limits;
     // Runs once, on the next LAN token that authenticates, after the token was
     // accepted and before its connection is registered (LanOptions::authenticated).
     std::function<void()> onAuthenticated;
@@ -142,6 +155,10 @@ struct LanFixture : SessionHolder, LanRig, Harness {
     // A LAN server whose listener is bound to `port` (443: https's default).
     explicit LanFixture(LanOnPort port)
         : SessionHolder(), LanRig(nullptr, {}, {}, port.port), Harness(session, options()) {}
+
+    // A LAN server with its own pre-authentication limits.
+    explicit LanFixture(LanLimits limits)
+        : SessionHolder(), LanRig(nullptr, {}, {}, 0, limits), Harness(session, options()) {}
 
     const command::Revision& head() { return server.session().history().head(); }
 

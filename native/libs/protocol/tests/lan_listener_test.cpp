@@ -4,7 +4,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <cstddef>
 #include <string>
+#include <vector>
 
 #include "support/lan_fixture.hpp"
 
@@ -262,4 +265,185 @@ TEST_CASE("lanHostAllowed and lanOriginAllowed drop the port on 443 only", "[lan
     }
     // The ready line's origins keep the port, 443 too: both forms are accepted.
     CHECK(lanOrigins(names, 443).front() == "https://studio-pc:443");
+}
+
+// B6: a peer that is not paired can open sockets on the LAN listener. Each one
+// has 10 s to authenticate, and at most 8 are unauthenticated at a time, so the
+// transport's 32 connections are never all held by peers that hold no token.
+
+TEST_CASE("a LAN socket that has not authenticated within 10 s is closed, on either path", "[lan][preauth]") {
+    LanFixture f;
+    const PairedClient tablet = f.pair(f.bootstrapCode());
+    const ConnectionId paired = f.lanAuthed(tablet.token);
+    const ConnectionId idle = lanOpen(f);
+    const ConnectionId idleRealtime = lanOpen(f, "/v1/realtime");
+    auto local = f.transport.connect();
+    REQUIRE(local.connection.has_value());
+
+    f.world->advance(std::chrono::seconds(9));
+    f.server.pump();
+    CHECK_FALSE(f.lanTransport.closed(idle));
+    CHECK_FALSE(f.lanTransport.closed(idleRealtime));
+    // A socket opened later has its own 10 s.
+    const ConnectionId late = lanOpen(f);
+
+    f.world->advance(std::chrono::seconds(1));
+    f.server.pump();
+    CHECK(f.lanTransport.closed(idle));
+    CHECK(f.lanTransport.closeCode(idle) == 1008);
+    CHECK(f.lanTransport.closed(idleRealtime));
+    CHECK(f.lanTransport.closeCode(idleRealtime) == 1008);
+    CHECK_FALSE(f.lanTransport.closed(late));
+    // The deadline is for the authentication only, and for the LAN listener only.
+    CHECK_FALSE(f.lanTransport.closed(paired));
+    CHECK_FALSE(f.transport.closed(*local.connection));
+    f.lanOk(paired, "engine.about");
+
+    f.world->advance(std::chrono::seconds(9));
+    f.server.pump();
+    CHECK(f.lanTransport.closed(late));
+    CHECK_FALSE(f.lanTransport.closed(paired));
+    CHECK_FALSE(f.transport.closed(*local.connection));
+}
+
+TEST_CASE("a LAN socket past its 10 s cannot authenticate, before any pump", "[lan][preauth]") {
+    LanFixture f;
+    const PairedClient tablet = f.pair(f.bootstrapCode());
+    for (const char* path : {"/", "/v1/realtime"}) {
+        INFO(path);
+        const ConnectionId slow = lanOpen(f, path);
+        f.world->advance(std::chrono::seconds(10));
+        f.lanTransport.deliver(slow, f.lanAuthFrame(tablet.token));
+        CHECK(f.lanTransport.closed(slow));
+        CHECK(f.lanTransport.closeCode(slow) == 1008);
+        CHECK(f.lanTransport.sent(slow).empty());
+    }
+    // In time, the same token authenticates.
+    const ConnectionId prompt = lanOpen(f);
+    f.world->advance(std::chrono::seconds(9));
+    f.lanTransport.deliver(prompt, f.lanAuthFrame(tablet.token));
+    CHECK(at(replyOf(f.lanTransport, prompt), "ok").asBool());
+}
+
+TEST_CASE("the ninth unauthenticated LAN socket is refused, and authenticated ones do not count", "[lan][preauth]") {
+    LanFixture f;
+    const PairedClient tablet = f.pair(f.bootstrapCode());
+    std::vector<ConnectionId> held;
+    for (int i = 0; i < 8; ++i) {
+        held.push_back(lanOpen(f, i % 2 == 0 ? "/" : "/v1/realtime"));
+    }
+    const ConnectionId ninth = lanOpen(f);
+    CHECK(f.lanTransport.closed(ninth));
+    CHECK(f.lanTransport.closeCode(ninth) == 1008);
+    for (const ConnectionId open : held) {
+        CHECK_FALSE(f.lanTransport.closed(open));
+    }
+    // A refused socket is not a client's: its auth frame is not answered.
+    f.lanTransport.deliver(ninth, f.lanAuthFrame(tablet.token));
+    CHECK(f.lanTransport.sent(ninth).empty());
+
+    // One of the eight authenticates: its slot is free for the next peer.
+    f.lanTransport.deliver(held[0], f.lanAuthFrame(tablet.token));
+    REQUIRE(at(replyOf(f.lanTransport, held[0]), "ok").asBool());
+    const ConnectionId next = lanOpen(f);
+    CHECK_FALSE(f.lanTransport.closed(next));
+    CHECK(f.lanTransport.closed(lanOpen(f)));
+    // One closes: the same.
+    f.lanTransport.disconnect(held[1]);
+    CHECK_FALSE(f.lanTransport.closed(lanOpen(f)));
+    CHECK(f.lanTransport.closed(lanOpen(f)));
+    // The paired client's sockets work throughout, and more of them open.
+    f.lanOk(held[0], "engine.about");
+    f.lanTransport.disconnect(next);
+    for (int i = 0; i < 12; ++i) {
+        f.lanAuthed(tablet.token);
+    }
+}
+
+TEST_CASE("unauthenticated LAN sockets past their 10 s give their slots back without a pump", "[lan][preauth]") {
+    LanFixture f;
+    std::vector<ConnectionId> held;
+    for (int i = 0; i < 8; ++i) {
+        held.push_back(lanOpen(f));
+    }
+    REQUIRE(f.lanTransport.closed(lanOpen(f)));
+    f.world->advance(std::chrono::seconds(10));
+    // No pump: the next open closes the expired ones itself.
+    const ConnectionId fresh = lanOpen(f);
+    CHECK_FALSE(f.lanTransport.closed(fresh));
+    for (const ConnectionId open : held) {
+        CHECK(f.lanTransport.closed(open));
+        CHECK(f.lanTransport.closeCode(open) == 1008);
+    }
+}
+
+TEST_CASE("an expired socket whose close has not completed holds no slot and cannot authenticate",
+          "[lan][preauth]") {
+    LanFixture f;
+    const PairedClient tablet = f.pair(f.bootstrapCode());
+    std::vector<ConnectionId> held;
+    for (int i = 0; i < 8; ++i) {
+        held.push_back(lanOpen(f));
+    }
+    f.lanTransport.holdCloses();
+    f.world->advance(std::chrono::seconds(10));
+    f.server.pump();
+    for (const ConnectionId open : held) {
+        CHECK(f.lanTransport.closing(open));
+    }
+    // The closes were only asked for: eight new peers still get in.
+    for (int i = 0; i < 8; ++i) {
+        CHECK_FALSE(f.lanTransport.closing(lanOpen(f)));
+    }
+    CHECK(f.lanTransport.closing(lanOpen(f)));
+    f.lanTransport.deliver(held[0], f.lanAuthFrame(tablet.token));
+    CHECK(f.lanTransport.sent(held[0]).empty());
+}
+
+TEST_CASE("the loopback listener has neither the deadline nor the cap", "[lan][preauth]") {
+    LanFixture f;
+    std::vector<ConnectionId> local;
+    for (int i = 0; i < 12; ++i) {
+        auto upgrade = f.transport.connect();
+        REQUIRE(upgrade.connection.has_value());
+        local.push_back(*upgrade.connection);
+    }
+    f.world->advance(std::chrono::seconds(60));
+    f.server.pump();
+    for (const ConnectionId open : local) {
+        CHECK_FALSE(f.transport.closed(open));
+    }
+    f.transport.deliver(local[11], f.authFrame(false));
+    CHECK(at(replyOf(f.transport, local[11]), "ok").asBool());
+    // And they take no LAN slot.
+    for (int i = 0; i < 8; ++i) {
+        CHECK_FALSE(f.lanTransport.closed(lanOpen(f)));
+    }
+}
+
+TEST_CASE("LanOptions sets the authentication deadline and the cap, kept below the listener's connections",
+          "[lan][preauth]") {
+    CHECK(LanOptions{}.authDeadline == std::chrono::seconds(10));
+    CHECK(LanOptions{}.maxUnauthenticated == 8);
+    CHECK(LanOptions{}.maxUnauthenticated < TlsListenOptions{}.maxConnections);
+
+    LanFixture f(LanLimits{std::chrono::milliseconds(2000), 2});
+    const ConnectionId first = lanOpen(f);
+    const ConnectionId second = lanOpen(f);
+    CHECK(f.lanTransport.closed(lanOpen(f)));
+    f.world->advance(std::chrono::seconds(1));
+    f.server.pump();
+    CHECK_FALSE(f.lanTransport.closed(first));
+    f.world->advance(std::chrono::seconds(1));
+    f.server.pump();
+    CHECK(f.lanTransport.closed(first));
+    CHECK(f.lanTransport.closed(second));
+
+    // A cap at or over the listener's connections is brought under it.
+    LanFixture wide(LanLimits{std::chrono::milliseconds(2000), 1000});
+    std::size_t open = 0;
+    for (int i = 0; i < 40; ++i) {
+        open += wide.lanTransport.closed(lanOpen(wide)) ? 0 : 1;
+    }
+    CHECK(open == TlsListenOptions{}.maxConnections - 1);
 }
