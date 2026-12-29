@@ -487,6 +487,22 @@ years. Milestones are designed so that something useful exists at every stage.
   `session.sync` when the auth reply's `seq` is newer than its `lastSeq` or the
   `sessionId` changed (an engine restart), as `protocol-events-v1.md`, "Client
   read model", describes.
+- The restart state (m5c-ui-feedback-window; UI redesign 11.1). The supervisor emits
+  `state`: `restarting {inMs, attempt}` when an exit schedules the next launch,
+  `launching` when it spawns one, `running` at the ready line and `gave-up` with the
+  exit code and the last stderr lines; `retryNow()` cancels a scheduled restart and
+  launches at once, and after a give-up resets the restart count and launches again.
+  The shell sends each state to the window (IPC `siann:engine:state`, and an invoke
+  of the same name for the current one) and runs `retryNow()` on `siann:engine:retry`;
+  both check that the sender is the window's own page, as every project handler does.
+  The give-up has no native message box any more: the window's banner says it.
+- The close question (m5c-ui-feedback-window). While the renderer says it records
+  (`siann:power:recording`, the power-save signal), the window's close is held: the shell
+  sends `siann:window:close-asked`, and closes when the window answers
+  `siann:window:close-answer` with true (Stop and close, after the take has ended),
+  keeps the window on false (Keep recording), and closes anyway when no answer comes
+  within 5 s, so a wedged renderer never keeps the window open. Quitting from the
+  application menu goes through the same close.
 - Ending the engine: the engine catches SIGTERM and only sets a flag its main
   thread polls, so neither stdin EOF nor SIGTERM ends a wedged engine. On quit the
   shell closes the engine's stdin and sends SIGKILL after 5 s. A launch that writes
@@ -6493,6 +6509,20 @@ MySong.siann/                    a directory
 ## Frontend
 
 - TypeScript, one codebase for the Electron renderer and remote browsers.
+- Messages, the banner and the dialogs (m5c-ui-feedback-window; UI redesign 11.1).
+  Messages are at the lower edge of the project area in four kinds (assistant, done,
+  notice, error): what happened, what to do, then the code small; an error stays until
+  it is closed, and the last 50 of the run are in the status bar's Messages list. While
+  the engine is away the banner says "The audio engine stopped responding" with a
+  sentence built from what the window had at the loss (`model/loss-report.ts`: nothing
+  in flight is kept, since a revision seen in `session.changed` or a result is durable,
+  item 11; an unanswered command or gesture may be missing; a recording is kept to the
+  last checkpoint; a running job did not finish), the countdown of the shell's
+  `siann:engine:state`, and Retry (`siann:engine:retry` in the shell,
+  `SessionClient.reconnectNow()` in a plain tab). What `session.undo` can take back is
+  never asked about: the done message offers Undo while that action's revision is the
+  head (`model/undo-offer.ts`); a question (`dialog.dlg.ask`) is asked only before what
+  cannot be undone, with the safe button the default and Enter never pressing the other.
 - Framework: React, decided at the start of M5 (ADR-0019, 2026-11-09). The read
   model is framework-free TypeScript that React reads through
   `useSyncExternalStore`; the Canvas/WebGL surfaces are imperative classes
