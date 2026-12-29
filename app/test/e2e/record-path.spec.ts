@@ -212,7 +212,13 @@ async function firstStartInput(): Promise<void> {
   if (!MAC) return inputOpen();
   // The window read the device list (device-choice.ts) and the engine runs its device without an input.
   await expect.poll(async () => (await sent()).some((r) => r.method === 'engine.devices'), { timeout: 20_000 }).toBe(true);
-  await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? 'none', { timeout: 20_000 }).toBeNull();
+  // 'none' while no device runs; the running device's input is null while none is open.
+  await expect
+    .poll(async () => {
+      const device = (await engine!.call('engine.status')).device as { input: unknown } | null;
+      return device ? device.input : 'none';
+    }, { timeout: 20_000 })
+    .toBeNull();
   await expect(page.getByTestId('transport-record')).toHaveAttribute('title', en['record.reason.nothingArmed'], { timeout: 20_000 });
   expect((await sent()).filter((r) => r.method === 'engine.select_device')).toEqual([]);
 }
