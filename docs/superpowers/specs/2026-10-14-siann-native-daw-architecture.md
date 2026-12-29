@@ -508,6 +508,14 @@ years. Milestones are designed so that something useful exists at every stage.
   lifted and the user answers in their own time. Quitting from the application menu
   goes through the same close. The preload bridge's `window.siann.window` carries
   them: `onCloseAsked`, `closeShown()` and `answerClose(close)`.
+- About's Copy diagnostics (m5c-ui-feedback-window; UI redesign 11.1). The renderer's
+  permission handlers refuse the clipboard, so the window hands the text its About panel
+  shows to the shell (`window.siann.copyDiagnostics(text)`, the invoke
+  `siann:diagnostics:copy`, the sender checked), which writes it and answers true or
+  false, as `copyAgentConnection()` does for the MCP connection settings. A text that is
+  not a string, is empty or is longer than 64 KiB is refused. Before it writes, the shell
+  replaces every occurrence of the running engine's token and MCP key with `[redacted]`,
+  so neither can reach the clipboard this way whatever the text held.
 - Ending the engine: the engine catches SIGTERM and only sets a flag its main
   thread polls, so neither stdin EOF nor SIGTERM ends a wedged engine. On quit the
   shell closes the engine's stdin and sends SIGKILL after 5 s. A launch that writes
