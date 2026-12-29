@@ -588,11 +588,16 @@ test('Ctrl+Z and Ctrl+Shift+Z undo and redo a clip move; nothing to undo is a to
   await focusProject();
   await page.keyboard.press(`${MOD}+KeyZ`);
   await expect.poll(async () => (await sentOf('session.undo')).length).toBe(1);
-  await expect(page.getByTestId('toast-message')).toContainText('nothing_to_undo');
+  // Nothing left to undo is said as a notice that leaves, without the code
+  // (UI redesign 11.1, "Kinds and order").
+  await expect(page.getByTestId('toast-message')).toContainText(/nothing to undo/i);
   const toasts = await page.evaluate(() =>
-    (window as unknown as { __siannToasts?: { getSnapshot(): Array<{ text: string }> } }).__siannToasts!.getSnapshot().map((t) => t.text),
+    (window as unknown as { __siannToasts?: { getSnapshot(): Array<{ text: string; kind: string; detail?: unknown }> } }).__siannToasts!.getSnapshot().map((t) => ({ text: t.text, kind: t.kind, detail: t.detail ?? null })),
   );
-  expect(toasts.filter((text) => text.startsWith('nothing_to_undo: '))).toHaveLength(1);
+  const nothing = toasts.filter((toast) => /nothing to undo/i.test(toast.text));
+  expect(nothing).toHaveLength(1);
+  expect(nothing[0]).toMatchObject({ kind: 'notice', detail: null });
+  expect(nothing[0]!.text.startsWith('nothing_to_undo')).toBe(false);
 });
 
 test('with no audio device the transport is disabled, its tooltip gives the reason, and Space sends nothing', async () => {

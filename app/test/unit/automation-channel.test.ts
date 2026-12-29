@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { refusalLine } from '../../src/renderer/i18n/errors';
+import { refusalText } from '../../src/renderer/i18n/errors';
 import { translator } from '../../src/renderer/i18n/t';
 import { writeMenuChange, writeMenuItems } from '../../src/renderer/shell/write-menu';
 import {
@@ -232,7 +232,7 @@ test('a refusal raises one toast with the error\'s catalog line', async () => {
     const r = rig({ refuse: new ProtocolError(code, 'the engine says no') });
     r.controller.toggleWrite(A);
     await settle();
-    assert.deepEqual(r.toasts, [refusalLine(code, 'the engine says no', 'en')], code);
+    assert.deepEqual(r.toasts, [refusalText(code, 'the engine says no', 'en')], code);
   }
 });
 

@@ -31,7 +31,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { refusalLine } from '../../src/renderer/i18n/errors';
+import { refusalText } from '../../src/renderer/i18n/errors';
 import { translator } from '../../src/renderer/i18n/t';
 import { CommandRegistry } from '../../src/renderer/keys/commands';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
@@ -244,6 +244,7 @@ const DEVICE = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyF
 function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; caps?: Capabilities; answer?: (method: string, params: Record<string, unknown>) => unknown; pending?: unknown; blocked?: () => boolean; engineStatus?: unknown; deferred?: (setStatus: (next: EngineStatus | null) => void) => DeferredInput } = {}) {
   const sent: Sent[] = [];
   const toasts: string[] = [];
+  const toastDetails: Array<string | undefined> = [];
   const early: string[] = [];
   const continued: ContinuedGap[] = [];
   const tracks = options.tracks ?? [{ ...track('trk_1'), input: { port: 0, channels: 1 } }, track('trk_2')];
@@ -294,7 +295,12 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
     store,
     status: { getSnapshot: () => status, subscribe: () => () => undefined },
     capabilities: () => capabilitySelector(client.getState().capabilities),
-    toasts: { push: (text: string) => toasts.push(text) },
+    toasts: {
+      push: (text: string, _reword?: unknown, options?: { detail?: unknown }) => {
+        toastDetails.push(typeof options?.detail === 'string' ? options.detail : undefined);
+        return toasts.push(text);
+      },
+    },
     locale: () => 'en',
     schedule: scheduler.schedule,
     ...(options.blocked ? { blocked: options.blocked } : {}),
@@ -303,6 +309,7 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
   return {
     sent,
     toasts,
+    toastDetails,
     early,
     continued,
     scheduler,
@@ -471,12 +478,14 @@ test('Record sends transport.record on and off, and is blocked with the reason: 
   assert.equal(noDevice.controller.recordBlock(), 'noDevice');
 });
 
-test('a refused arm or Record is one toast with the engine\'s code', async () => {
+test('a refused arm or Record is one toast: what happened, then the engine\'s code small', async () => {
   const r = rig({ answer: () => new ProtocolError('no_input', 'no input is open') });
   r.store.apply({ recording: false, armed: ['trk_1'], takes: [] });
   r.controller.toggleRecord();
   await settle();
-  assert.deepEqual(r.toasts, [refusalLine('no_input', 'no input is open', 'en')]);
+  assert.deepEqual(r.toasts, [refusalText('no_input', 'no input is open', 'en')]);
+  assert.ok(!r.toasts[0]!.startsWith('no_input'), 'the text never leads with the code');
+  assert.deepEqual(r.toastDetails, ['no_input']);
 });
 
 test('the input and the monitor are one command.execute each, from the document', async () => {
@@ -565,7 +574,7 @@ test('a Keep whose job fails keeps the take listed and says why once; so does a 
   await settle();
   failed.scheduler.fire(100);
   assert.equal(await keep, false);
-  assert.deepEqual(failed.toasts, [refusalLine('invalid_state', 'not now', 'en')]);
+  assert.deepEqual(failed.toasts, [refusalText('invalid_state', 'not now', 'en')]);
   assert.deepEqual(failed.controller.pendingTakes().map((p) => p.takeId), ['take_a1']);
 
   const refused = rig({ pending: PENDING, answer: (method) => (method === 'record.recover_take' ? reply : new ProtocolError('not_found', 'no such job')) });
@@ -918,7 +927,7 @@ test('a refused input sends no arm and raises one toast; under the edit guard no
   assert.equal(r.controller.chooseInputAndArm('trk_3', { port: 1, channels: 1 }), true);
   await settle();
   assert.deepEqual(r.sent.map((s) => s.method), ['command.execute']);
-  assert.deepEqual(r.toasts, [refusalLine('stale_revision', 'stale', 'en')]);
+  assert.deepEqual(r.toasts, [refusalText('stale_revision', 'stale', 'en')]);
   const guarded = rig({ tracks: [monoTrack('trk_3')], blocked: () => true, answer: ARM_OR_SET });
   guarded.store.apply({ recording: false, armed: [], takes: [] });
   assert.equal(guarded.controller.chooseInputAndArm('trk_3', { port: 1, channels: 1 }), false);
