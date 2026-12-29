@@ -393,8 +393,8 @@ test('the whole window has no id of a pending part and every landed id of the mo
     const GONE = ['inspector-tabs'];
     const landed = named.filter((id) => mode(id) === 'report' && !matches(manifest.pixels.dynamic, id) && !GONE.includes(id));
     expect(landed.length).toBeGreaterThan(60);
-    // Four since m6a-ui-automation; the check is that some are still pending.
-    expect(named.filter((id) => mode(id) === 'pending').length).toBeGreaterThan(0);
+    // m6c-ui-master-channel landed the last pending parts (the master's M, rack, e and their row): none is pending now.
+    expect(named.filter((id) => mode(id) === 'pending'), 'ids of the mockup still pending').toEqual([]);
     expect(landed.filter((id) => !shown.includes(id)), 'landed ids of the mockup missing from the window').toEqual([]);
     // The ids the mockup's markup computes: a plan step that names a clip
     // (step()'s sixth argument true) wraps its title in plan-step-N-title
