@@ -3117,7 +3117,7 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
     // The toast has slid in (1.6: 160 ms) before the shot.
     await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations()).filter((a) => a.playState === 'running').length)).toBe(0);
     await shoot(page, 'Media tab: an explained import failure', 'A damaged WAV chosen with Import: the import fails, nothing is added to the list, and the toast says in one sentence which file and why ("the file is damaged or cannot be read as audio"), never the engine\'s code. Reference: the UX report, section 6.', { number: next(), ...feature });
-    while ((await page.getByTestId('toast').count()) > 0) await page.locator('.toast-close').first().click();
+    while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
     await expect(page.getByTestId('toast')).toHaveCount(0);
     // The Meter tab while the session plays.
     await page.getByTestId('tab-right-meter').click();
