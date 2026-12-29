@@ -112,13 +112,58 @@ test.afterAll(async () => {
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-async function open(locale = 'en-US'): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true, locale, viewport: { width: 1024, height: 700 } });
+interface Screen {
+  readonly width: number;
+  readonly height: number;
+  // A phone: Chromium's mobile emulation and touch.
+  readonly phone?: boolean;
+}
+const DESKTOP: Screen = { width: 1024, height: 700 };
+
+async function open(locale = 'en-US', screen: Screen = DESKTOP): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    locale,
+    viewport: { width: screen.width, height: screen.height },
+    ...(screen.phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 3 } : {}),
+  });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
   await page.goto(`${origin}/`);
   return { context, page, errors };
+}
+
+// The whole of each control is inside the window: toBeVisible is not enough,
+// a dialog below the fold of a page that cannot scroll is "visible" too.
+async function expectInWindow(page: Page, label: string, testIds: readonly string[]): Promise<void> {
+  const size = page.viewportSize()!;
+  for (const testId of testIds) {
+    const box = await page.getByTestId(testId).boundingBox();
+    expect(box, `${label} ${testId}`).not.toBeNull();
+    expect(box!.x, `${label} ${testId} left`).toBeGreaterThanOrEqual(0);
+    expect(box!.y, `${label} ${testId} top`).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width, `${label} ${testId} right`).toBeLessThanOrEqual(size.width);
+    expect(box!.y + box!.height, `${label} ${testId} bottom`).toBeLessThanOrEqual(size.height);
+    expect(box!.width * box!.height, `${label} ${testId} area`).toBeGreaterThan(0);
+  }
+}
+const PAIRING_PARTS = ['pairing-screen', 'pairing-intro', 'pairing-code', 'pairing-name', 'pairing-fingerprint', 'pairing-ok'];
+
+// The data-testid of the focused element, or its tag.
+function focused(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    return active?.dataset.testid ?? active?.tagName ?? 'none';
+  });
+}
+
+// Review screenshots, only with SIANN_LAN_SHOTS=<folder> (never committed).
+const SHOTS = process.env.SIANN_LAN_SHOTS ?? '';
+async function shot(page: Page, name: string): Promise<void> {
+  if (SHOTS === '') return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 }
 
 // What a tab shows of the session: its name and its track headers, in order.
@@ -179,6 +224,9 @@ test('pairing, the connected shell, a reload, a revoke, pairing again and a read
   await expect(page.getByTestId('pairing-screen')).toBeVisible();
   await expect(page.getByTestId('pairing-error')).toHaveText(translator('en')('pairing.error.revoked'));
   expect(await page.evaluate(() => localStorage.getItem('siann.lan.token'))).toBeNull();
+  // The screen that came back is the modal again, in the window, with the code field focused.
+  await expect(page.getByTestId('pairing-code')).toBeFocused();
+  await expectInWindow(page, 'after a revoke', [...PAIRING_PARTS, 'pairing-error']);
 
   // A code from the UI pairs again, at the scope it was made for.
   const started = await loopback('lan.pairing_start', { scope: 'operate', name: 'Tablet 2' });
@@ -249,6 +297,8 @@ test('the pairing screen fits in en, zh-Hant and zh-Hans', async () => {
   for (const locale of ['en-US', 'zh-TW', 'zh-CN']) {
     const { context, page } = await open(locale);
     await expect(page.getByTestId('pairing-screen')).toBeVisible();
+    // All of it is inside the window, the Connect button's bottom edge included.
+    await expectInWindow(page, locale, PAIRING_PARTS);
     // Every label, field, hint and button is no wider inside than it is shown,
     // and a button keeps its label on one line.
     const overflow = await page.evaluate(() =>
@@ -262,5 +312,175 @@ test('the pairing screen fits in en, zh-Hant and zh-Hans', async () => {
     const height = await button.evaluate((element) => element.getBoundingClientRect().height);
     expect(height, locale).toBeLessThan(lineHeight * 2 + 12);
     await context.close();
+  }
+});
+
+test('the pairing screen opens as a modal inside the window, with the code field focused', async () => {
+  const { context, page, errors } = await open();
+  await expect(page.getByTestId('pairing-screen')).toBeVisible();
+  await expectInWindow(page, 'as loaded', PAIRING_PARTS);
+  // A modal: centred by the browser, over a scrim, with the shell behind it inert.
+  expect(await page.getByTestId('pairing-screen').evaluate((dialog) => dialog.matches(':modal'))).toBe(true);
+  const box = (await page.getByTestId('pairing-screen').boundingBox())!;
+  const size = page.viewportSize()!;
+  expect(Math.abs(box.x + box.width / 2 - size.width / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.y + box.height / 2 - size.height / 2)).toBeLessThanOrEqual(1);
+  // The shell under it takes no click: the point of a shell control answers with the dialog's scrim.
+  const under = await page.evaluate(() => {
+    const control = document.querySelector<HTMLElement>('#root button');
+    if (!control) return 'no shell control';
+    const rect = control.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return hit !== null && control.contains(hit) ? 'the shell control' : 'not the shell';
+  });
+  expect(under).toBe('not the shell');
+  // Typing works at once.
+  await expect(page.getByTestId('pairing-code')).toBeFocused();
+  await page.keyboard.type('ab12');
+  await expect(page.getByTestId('pairing-code')).toHaveValue('ab12');
+  // Escape does not dismiss it: there is nothing behind it to use.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('pairing-screen')).toBeVisible();
+  expect(await page.getByTestId('pairing-screen').evaluate((dialog) => dialog.matches(':modal'))).toBe(true);
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+test('Tab and Shift+Tab stay inside the pairing dialog, from the page too', async () => {
+  const { context, page, errors } = await open();
+  await expect(page.getByTestId('pairing-code')).toBeFocused();
+  await page.getByTestId('pairing-code').fill('AAAA-AAAA');
+  const ring = ['pairing-code', 'pairing-name', 'pairing-ok'];
+  // Twice round, forward: the window's Tab binding (focus.next) moves nothing in the shell.
+  for (let step = 1; step <= 6; step += 1) {
+    await page.keyboard.press('Tab');
+    expect(await focused(page), `Tab ${step}`).toBe(ring[step % 3]);
+  }
+  for (let step = 1; step <= 6; step += 1) {
+    await page.keyboard.press('Shift+Tab');
+    expect(await focused(page), `Shift+Tab ${step}`).toBe(ring[(300 - step) % 3]);
+  }
+  // With the focus on the page (a click on the scrim), Tab enters the dialog and not the shell.
+  await page.mouse.click(3, 3);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Tab');
+  expect(ring).toContain(await focused(page));
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Shift+Tab');
+  expect(ring).toContain(await focused(page));
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+test('the pairing screen fits a phone: 390x844 with mobile emulation, and 320x568', async () => {
+  const screens: readonly Screen[] = [
+    { width: 390, height: 844, phone: true },
+    { width: 320, height: 568, phone: true },
+    { width: 320, height: 568 },
+  ];
+  for (const screen of screens) {
+    for (const locale of ['en-US', 'zh-TW', 'zh-CN']) {
+      const label = `${locale} ${screen.width}x${screen.height}${screen.phone ? ' phone' : ''}`;
+      const { context, page, errors } = await open(locale, screen);
+      await expect(page.getByTestId('pairing-screen')).toBeVisible();
+      // The page is laid out at the device's width (the viewport meta), not at a desktop's 980 px.
+      expect(await page.evaluate(() => window.innerWidth), label).toBe(screen.width);
+      await expectInWindow(page, label, PAIRING_PARTS);
+      // Nothing is cut inside the dialog.
+      const overflow = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-testid=pairing-screen] :is(h3, p, span, input, .hint, button)')]
+          .filter((element) => element.scrollWidth > element.clientWidth + 1)
+          .map((element) => `${element.tagName}.${element.className}: ${element.textContent}`),
+      );
+      expect(overflow, label).toEqual([]);
+      // Each field and the button takes a tap (a click where there is no touch).
+      const press = (testId: string) => (screen.phone ? page.getByTestId(testId).tap() : page.getByTestId(testId).click());
+      await press('pairing-name');
+      await expect(page.getByTestId('pairing-name'), label).toBeFocused();
+      await press('pairing-code');
+      await expect(page.getByTestId('pairing-code'), label).toBeFocused();
+      await page.getByTestId('pairing-code').fill('AAAA-AAAA');
+      await expectInWindow(page, `${label} typed`, PAIRING_PARTS);
+      await page.getByTestId('pairing-ok').click({ trial: true });
+      await shot(page, `r2-01-empty-${locale}-${screen.width}x${screen.height}${screen.phone ? '-phone' : ''}`);
+      expect(errors, label).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+// With SIANN_LAN_SHOTS only: the states of the screen for the design review.
+// The answers of /v0/pair are stood in for in the page, so no pairing request
+// reaches the engine and its rate limit is left to the tests above.
+test('review screenshots of the pairing screen', async () => {
+  test.skip(SHOTS === '', 'set SIANN_LAN_SHOTS to a folder');
+  const screens: readonly Screen[] = [
+    { width: 1440, height: 900 },
+    { width: 1024, height: 700 },
+    { width: 390, height: 844, phone: true },
+    { width: 320, height: 568, phone: true },
+  ];
+  const json = (status: number, code: string, headers: Record<string, string> = {}) => ({
+    status,
+    contentType: 'application/json',
+    headers,
+    body: JSON.stringify({ ok: false, error: { code, message: code } }),
+  });
+  for (const locale of ['en-US', 'zh-TW', 'zh-CN']) {
+    for (const screen of screens) {
+      const tag = `${locale}-${screen.width}x${screen.height}${screen.phone ? '-phone' : ''}`;
+      const { context, page } = await open(locale, screen);
+      await expect(page.getByTestId('pairing-code')).toBeFocused();
+      await shot(page, `r2-11-as-loaded-${tag}`);
+      const answers = [
+        ['04-error-wrong-code', json(403, 'pairing_failed')],
+        ['05-error-rate-limited-retry-after', json(429, 'rate_limited', { 'Retry-After': '37' })],
+        ['05-error-rate-limited', json(429, 'rate_limited')],
+        ['05-error-client-limit', json(409, 'lan_client_limit')],
+      ] as const;
+      for (const [name, answer] of answers) {
+        await page.unroute('**/v0/pair');
+        await page.route('**/v0/pair', (route) => route.fulfill(answer));
+        await page.getByTestId('pairing-code').fill('AAAA-AAAA');
+        await page.getByTestId('pairing-name').fill('Tablet');
+        await page.getByTestId('pairing-ok').click();
+        await expect(page.getByTestId('pairing-error')).toBeVisible();
+        await expect(page.getByTestId('pairing-screen')).toHaveAttribute('aria-busy', 'false');
+        await expectInWindow(page, `${tag} ${name}`, [...PAIRING_PARTS, 'pairing-error']);
+        await shot(page, `r2-${name}-${tag}`);
+      }
+      await page.unroute('**/v0/pair');
+      await page.route('**/v0/pair', (route) => route.abort());
+      await page.getByTestId('pairing-code').fill('AAAA-AAAA');
+      await page.getByTestId('pairing-ok').click();
+      await expect(page.getByTestId('pairing-error')).toBeVisible();
+      await shot(page, `r2-05-error-unreachable-${tag}`);
+      // Busy: the answer is held back.
+      let release = () => {};
+      await page.unroute('**/v0/pair');
+      await page.route('**/v0/pair', async (route) => {
+        await new Promise<void>((resolve) => (release = resolve));
+        await route.fulfill(json(403, 'pairing_failed'));
+      });
+      await page.getByTestId('pairing-code').fill('AAAA-AAAA');
+      await page.getByTestId('pairing-ok').click();
+      await expect(page.getByTestId('pairing-screen')).toHaveAttribute('aria-busy', 'true');
+      await shot(page, `r2-06-busy-${tag}`);
+      release();
+      await expect(page.getByTestId('pairing-screen')).toHaveAttribute('aria-busy', 'false');
+      await page.unroute('**/v0/pair');
+      // Tab to the button: its focus ring.
+      await page.getByTestId('pairing-code').fill('AAAA-AAAA');
+      await page.getByTestId('pairing-ok').focus();
+      await shot(page, `r2-03-button-focused-${tag}`);
+      // A token the engine does not know: the screen a revoked device comes back to.
+      await page.evaluate(() => localStorage.setItem('siann.lan.token', 'f'.repeat(64)));
+      await page.reload();
+      await expect(page.getByTestId('pairing-error')).toBeVisible();
+      await expect(page.getByTestId('pairing-code')).toBeFocused();
+      await expectInWindow(page, `${tag} revoked`, [...PAIRING_PARTS, 'pairing-error']);
+      await shot(page, `r2-08-revoked-${tag}`);
+      await context.close();
+    }
   }
 });

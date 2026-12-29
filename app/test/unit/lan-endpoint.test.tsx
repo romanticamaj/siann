@@ -141,3 +141,95 @@ test('the pairing screen: the code, the device name, its refusals, in the shared
     }
   }
 });
+
+test('a rate-limited pairing carries the seconds of Retry-After, when the header is a whole number', async () => {
+  const limited = (retryAfter: string | null) => async () => ({
+    status: 429,
+    json: async () => ({ ok: false, error: { code: 'rate_limited', message: 'x' } }),
+    headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? retryAfter : null) },
+  });
+  assert.deepEqual(await pairWithEngine(limited('37'), HTTPS, 'AAAA-BBBB', ''), { ok: false, code: 'rate_limited', retryAfterSeconds: 37 });
+  for (const header of [null, '', 'soon', '-5', '0', '1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '999999999']) {
+    assert.deepEqual(await pairWithEngine(limited(header), HTTPS, 'AAAA-BBBB', ''), { ok: false, code: 'rate_limited' }, String(header));
+  }
+  // No headers at all (an older fetch stand-in).
+  const bare = async () => ({ status: 429, json: async () => ({ ok: false, error: { code: 'rate_limited' } }) });
+  assert.deepEqual(await pairWithEngine(bare, HTTPS, 'AAAA-BBBB', ''), { ok: false, code: 'rate_limited' });
+});
+
+test('the pairing screen names the wait of a rate limit when it knows it', () => {
+  const nothing = () => {};
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const t = translator(locale);
+    const view = (retryAfterSeconds: number | null) =>
+      renderToStaticMarkup(
+        <PairingScreenView t={t} code="AAAA-BBBB" name="" busy={false} error="rate_limited" retryAfterSeconds={retryAfterSeconds} onCode={nothing} onName={nothing} onPair={nothing} />,
+      );
+    assert.ok(view(37).includes(t('pairing.error.rateLimitedIn', { seconds: 37 })), locale);
+    assert.match(t('pairing.error.rateLimitedIn', { seconds: 37 }), /37/);
+    assert.ok(view(null).includes(t('pairing.error.rateLimited')), locale);
+    assert.doesNotMatch(view(null), /37/);
+  }
+});
+
+test('the pairing screen marks the code field for a refused code only, and links the error line to it', () => {
+  const nothing = () => {};
+  const t = translator('en');
+  const view = (error: string | null, busy = false) =>
+    renderToStaticMarkup(<PairingScreenView t={t} code="AAAA-BBBB" name="" busy={busy} error={error} onCode={nothing} onName={nothing} onPair={nothing} />);
+  const codeField = (html: string) => /<input[^>]*data-testid="pairing-code"[^>]*>/.exec(html)![0];
+  // The code's own refusal.
+  const refused = codeField(view('pairing_failed'));
+  assert.match(refused, /class="[^"]*\bbad\b/);
+  assert.match(refused, /aria-invalid="true"/);
+  assert.match(refused, /aria-describedby="pairing-error"/);
+  assert.match(view('pairing_failed'), /id="pairing-error"[^>]*role="alert"|role="alert"[^>]*id="pairing-error"/);
+  // Any other refusal is not the code's fault: the line is still linked.
+  for (const error of ['rate_limited', 'lan_client_limit', 'unreachable', 'invalid_token', 'bad_request']) {
+    const field = codeField(view(error));
+    assert.doesNotMatch(field, /\bbad\b/, error);
+    assert.match(field, /aria-invalid="false"/, error);
+    assert.match(field, /aria-describedby="pairing-error"/, error);
+  }
+  const clean = codeField(view(null));
+  assert.doesNotMatch(clean, /\bbad\b|aria-describedby/);
+  assert.match(clean, /aria-invalid="false"/);
+  // The code is set in the numeral face (.mono), as codes are elsewhere.
+  assert.match(clean, /class="[^"]*\bmono\b/);
+});
+
+test('the busy pairing screen disables its fields and says it is busy', () => {
+  const nothing = () => {};
+  const t = translator('en');
+  const view = (busy: boolean) =>
+    renderToStaticMarkup(<PairingScreenView t={t} code="AAAA-BBBB" name="Pad" busy={busy} error={null} onCode={nothing} onName={nothing} onPair={nothing} />);
+  const busy = view(true);
+  assert.match(busy, /<dialog[^>]*aria-busy="true"/);
+  assert.match(busy, /<input[^>]*data-testid="pairing-code"[^>]*disabled=""/);
+  assert.match(busy, /<input[^>]*data-testid="pairing-name"[^>]*disabled=""/);
+  assert.match(busy, /data-testid="pairing-ok"[^>]*disabled=""/);
+  const idle = view(false);
+  assert.match(idle, /<dialog[^>]*aria-busy="false"/);
+  assert.doesNotMatch(idle, /disabled=""/);
+});
+
+test('the pairing screen says where the code comes from and how to check the certificate, with no fingerprint of its own', () => {
+  const nothing = () => {};
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const t = translator(locale);
+    const html = renderToStaticMarkup(<PairingScreenView t={t} code="" name="" busy={false} error={null} onCode={nothing} onName={nothing} onPair={nothing} />);
+    // The code is the one siann-engine prints with --lan: there is no desktop code UI yet.
+    assert.match(t('pairing.intro'), /siann-engine/, locale);
+    assert.match(t('pairing.intro'), /--lan/, locale);
+    // The intro is a paragraph of the dialog (.dlg p has the bottom margin), in the hint colour.
+    assert.match(html, /<p class="hint"[^>]*data-testid="pairing-intro"/, locale);
+    // The fingerprint is compared by the user: the page shows none (it would be the engine vouching for itself).
+    assert.match(html, /<p class="hint"[^>]*data-testid="pairing-fingerprint"/, locale);
+    assert.match(t('pairing.fingerprint'), /SHA-256/, locale);
+    assert.match(t('pairing.fingerprint'), /siann-engine/, locale);
+    assert.doesNotMatch(html, /([0-9A-Fa-f]{2}:){8}/, locale);
+  }
+  // A modal: the browser's showModal() opens it, so the markup carries no open attribute.
+  const html = renderToStaticMarkup(<PairingScreenView t={translator('en')} code="" name="" busy={false} error={null} onCode={nothing} onName={nothing} onPair={nothing} />);
+  assert.doesNotMatch(html, /<dialog[^>]*\sopen/);
+});
