@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
 import { installLocaleStore, translator } from '../../src/renderer/i18n/t';
 import { RepeatDialogView } from '../../src/renderer/timeline/RepeatDialog';
+import { onPlatform } from './support/platform';
 
 function fixedLocale(locale: Locale): LocaleStore {
   return { subscribe: () => () => undefined, getSnapshot: () => locale, setLocale: () => undefined } as unknown as LocaleStore;
@@ -20,7 +21,10 @@ const PREVIEW = { count: 3, first: '17.1.1', last: '27.3.1', overlap: null };
 
 test('the dialog is the shared .dlg: the title names the clip, the labelled row, the strip, the sentence and the button with the count', () => {
   installLocaleStore(fixedLocale('en'));
-  const html = renderToStaticMarkup(<RepeatDialogView text="3" preview={PREVIEW} names={['Chorus A']} trackName={() => ''} onText={() => undefined} onStep={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} />);
+  const dialog = () => renderToStaticMarkup(<RepeatDialogView text="3" preview={PREVIEW} names={['Chorus A']} trackName={() => ''} onText={() => undefined} onStep={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} />);
+  // The footer's keys are written for the window's platform (keys/chord-label.ts): Return is Apple's glyph on a Mac.
+  assert.ok(onPlatform('mac', dialog).includes('<span class="hint start">\u21a9 repeats · Esc cancels</span>'));
+  const html = onPlatform('other', dialog);
   assert.match(html, /^<dialog class="dlg repeat-dialog" data-testid="repeat-dialog" aria-labelledby="repeat-dialog-title">/);
   // The arrange mockup's dialogs: <h3>重複「Chorus A · take 3」</h3>, the clip by its title (fix round 2).
   assert.ok(html.includes('<h3 id="repeat-dialog-title">Repeat “Chorus A”</h3>'), html);

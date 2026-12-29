@@ -33,6 +33,7 @@ import { FadeCurveMenuView, InfoLine, InfoValueField, tipLeftOut } from '../../s
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
 import { clipInfoMarkup, eventHintMarkup, hintLineMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
+import { onPlatform, PLATFORMS } from './support/platform';
 import { clip, media, snapshotOf, track } from './support/timeline';
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'test', 'fidelity', 'manifest.json'), 'utf8')) as {
@@ -305,7 +306,12 @@ function renderHint(snapshot: Snapshot, clipId: string | null, tool: 'select' | 
 
 test('nothing selected, a tool given: .infoline.hintmode with the tool, its sentence and the previous and next keys', () => {
   const en = translator('en');
-  const app = renderHint(session(), null, 'split');
+  // The sentence's modifier is written for the window's platform (keys/chord-label.ts).
+  for (const platform of PLATFORMS) {
+    const sentence = elements(onPlatform(platform, () => renderHint(session(), null, 'split')))[1]!;
+    assert.equal(text(sentence), en('tool.splitHint', { key: { other: 'Ctrl', mac: '\u2318' }[platform] }), platform);
+  }
+  const app = onPlatform('other', () => renderHint(session(), null, 'split'));
   const mockup = hintLineMarkup(2);
   assert.ok(classes(app).includes('infoline') && classes(app).includes('hintmode'));
   assert.equal(app.attrs['data-part'], 'info-line');

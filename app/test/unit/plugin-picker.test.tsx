@@ -35,6 +35,7 @@ import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { byAttr, byClass, classes, elements, find, findAll, parse, sig, text, type Element } from './support/mockup';
+import { onPlatform } from './support/platform';
 import { snapshotOf, track } from './support/timeline';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
@@ -472,7 +473,9 @@ test('the panel is inserts-a\'s #pk: .menu.picker > .ph + input + .list[role=lis
   recent.record(TEST_PLUGIN);
   const { picker } = controller(fakeClient({ 'plugin.registry': registry(TEST_PLUGIN, SURGE, REVERB) }), { recent });
   await picker.open({ trackId: 'trk_a' }, { at: { x: 10, y: 20 } });
-  const root = panel(render(picker));
+  // The mockup writes the keys as Windows and Linux do; a Mac's Return is Apple's glyph (keys/chord-label.ts).
+  const root = panel(onPlatform('other', () => render(picker)));
+  assert.deepEqual(findAll(find(panel(onPlatform('mac', () => render(picker))), byClass('pf')), (el) => el.tag === 'kbd').map(text), ['\u2191', '\u2193', '\u21a9', 'Esc']);
   assert.equal(root.tag, 'div');
   assert.deepEqual(classes(root).sort(), classes(PK).sort(), 'the mockup\'s classes, .menu.picker');
   assert.deepEqual(elements(root).map(sig), ['div.ph', 'input', 'div.list', 'div.pf']);

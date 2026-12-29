@@ -36,6 +36,7 @@ import type { MediaEntity } from '../../src/renderer/model/document';
 import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
 import { FakeSessionClient, until } from './support/fakes';
 import { byAttr, byClass, classes, elements as childrenOf, find, findAll, parse, sig, text, type Element } from './support/mockup';
+import { onPlatform, PLATFORMS } from './support/platform';
 import { clip, instrument, media, snapshotOf, track } from './support/timeline';
 
 const en = translator('en');
@@ -172,7 +173,11 @@ test('one row is selected at a time; the footer names it and its actions; a disa
   assert.deepEqual(childrenOf(foot).map(sig), childrenOf(find(mockupMedia(), byClass('mfoot'))).map(sig));
   assert.equal(text(find(foot, byClass('who'))), 'Select a file');
   for (const id of ['media-insert', 'media-rename', 'media-remove']) assert.ok('disabled' in find(foot, byAttr('data-testid', id)).attrs, id);
-  assert.deepEqual(['media-insert', 'media-rename'].map((id) => findAll(find(foot, byAttr('data-testid', id)), (el) => el.tag === 'kbd').map(text)), [['Enter'], ['F2']]);
+  // The keys are written for the window's platform (keys/chord-label.ts): Return is Apple's glyph on a Mac.
+  for (const platform of PLATFORMS) {
+    const keys = onPlatform(platform, () => find(view(), byClass('mfoot')));
+    assert.deepEqual(['media-insert', 'media-rename'].map((id) => findAll(find(keys, byAttr('data-testid', id)), (el) => el.tag === 'kbd').map(text)), [[{ other: 'Enter', mac: '\u21a9' }[platform]], ['F2']], platform);
+  }
   const used = view({ selected: 'med_1' });
   assert.deepEqual(classes(find(used, byAttr('data-testid', 'media-row-med_1'))), ['mrow', 'sel']);
   assert.equal(find(used, byAttr('data-testid', 'media-row-med_1')).attrs['aria-selected'], 'true');

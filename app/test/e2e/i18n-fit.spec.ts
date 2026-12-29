@@ -2266,12 +2266,25 @@ test('the record path\'s cards, the monitor menu, the notice and the latency row
       await expect(page.getByTestId('monitor-latency')).toBeVisible();
       await check(`${where} (latency row)`, LATENCY, 'monitor-latency');
       // The mockup's .mini is one line: the figure, then the link. Only the pseudo-locale's long words may wrap it.
+      // The figure starts at the mockup's 46 px while the words leave that room, and the indent gives way before the
+      // line breaks: a platform's Chinese font is not to the pixel another's (macOS drew these words wider than the
+      // 0.5 px to spare). `wider` adds to every letter, as such a font does.
       if (locale !== 'pseudo') {
-        const oneLine = await page.getByTestId('monitor-latency').evaluate((el) => {
-          const [a, b] = [el.children[0]!.getBoundingClientRect(), el.children[1]!.getBoundingClientRect()];
-          return b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 0.5;
-        });
-        if (!oneLine) failures.push(`${where} (latency row): the figure and the link are not on one line`);
+        for (const wider of [0, 0.5, 1.5]) {
+          const line = await page.getByTestId('monitor-latency').evaluate((el, spacing) => {
+            const letters = [el, ...el.querySelectorAll<HTMLElement>('*')] as HTMLElement[];
+            for (const part of letters) part.style.letterSpacing = spacing ? `${spacing}px` : '';
+            const [row, a, b] = [el.getBoundingClientRect(), el.children[0]!.getBoundingClientRect(), el.children[1]!.getBoundingClientRect()];
+            const gap = parseFloat(getComputedStyle(el).columnGap);
+            const read = { oneLine: b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 0.5, indent: a.left - row.left, room: row.width - a.width - b.width - gap, flush: row.right - b.right };
+            for (const part of letters) part.style.letterSpacing = '';
+            return read;
+          }, wider);
+          const name = `${where} (latency row${wider ? `, letters ${wider} px wider` : ''})`;
+          if (!line.oneLine) failures.push(`${name}: the figure and the link are not on one line`);
+          if (Math.abs(line.flush) > 0.5) failures.push(`${name}: the link ends ${line.flush.toFixed(2)} px before the row's edge`);
+          if (Math.abs(line.indent - Math.min(46, line.room)) > 0.5) failures.push(`${name}: the figure starts at ${line.indent.toFixed(2)} px with ${line.room.toFixed(2)} px beside the words`);
+        }
       }
       await monitor.click();
       await expect(monitor).toHaveAttribute('aria-pressed', 'false');

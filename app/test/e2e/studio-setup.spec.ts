@@ -24,6 +24,11 @@ import { engineClient } from './support/engine-client';
 import { audioChoicePath, type AudioChoice } from './support/launch';
 import { launchApp, seedBundle } from './support/seed';
 
+// The button on the device line (model/studio-setup.ts, panelAction): a Mac's
+// window offers Audio MIDI Setup there whatever runs; elsewhere it is the
+// driver's control panel, and absent for a device without one (the fake device).
+const MAC = process.platform === 'darwin';
+
 let scratch = '';
 let sessionDir = '';
 let userData = '';
@@ -71,10 +76,11 @@ test('choosing the input takes effect at once, is kept, and is selected again af
   const dialog = page.getByTestId('studio-setup');
   await expect(page.getByTestId('setup-output').locator('option:checked')).toHaveText('fake');
   await expect(page.getByTestId('setup-input').locator('option:checked')).toHaveText(en['setup.noInput']);
-  // One kind of device: no driver row (the footer's buffer sizes are the one radio group). No Apply, and no control panel.
+  // One kind of device: no driver row (the footer's buffer sizes are the one radio group). No Apply, and no control panel
+  // (on macOS the device line's button is Audio MIDI Setup).
   await expect(dialog.locator('.setup-dev').getByRole('radiogroup')).toHaveCount(0);
   // The port columns' own buttons (link, main output, Test; m5c-ui-io-names) aside.
-  await expect(dialog.locator('button:not([role]):not([data-testid=io-ports] button)')).toHaveText(['', en['setup.done']]);
+  await expect(dialog.locator('button:not([role]):not([data-testid=io-ports] button)')).toHaveText(['', ...(MAC ? [en['setup.audioMidiSetup']] : []), en['setup.done']]);
   expect(await selects()).toEqual([]);
 
   await page.getByTestId('setup-input').selectOption('fake');
@@ -108,7 +114,7 @@ test('choosing the input takes effect at once, is kept, and is selected again af
 test('a first start opens an input of the default output: at once on Windows and Linux, at the first record enable on macOS', async () => {
   await launch({ audio: null });
   const record = page.getByTestId('track-record-trk_a');
-  if (process.platform === 'darwin') {
+  if (MAC) {
     await expect(record).not.toHaveAttribute('aria-disabled', 'true');
     expect(await selects()).toEqual([]);
   } else {
@@ -418,7 +424,9 @@ test('rate and buffer are chosen from the device\'s own values, follow engine.st
   // Each size says its round trip: the open one measured, the others estimated.
   await expect(radios.nth(2)).toHaveAttribute('title', en['setup.bufferRadio'].replace('{size}', '256').replace('{ms}', '10.7 ms'));
   await expect(radios.nth(1)).toHaveAttribute('title', en['setup.bufferRadio'].replace('{size}', '128').replace('{ms}', en['setup.estimate'].replace('{ms}', '5.3')));
-  await expect(page.getByTestId('setup-panel')).toHaveCount(0);
+  // The fake device has no control panel of its own.
+  if (MAC) await expect(page.getByTestId('setup-panel')).toHaveText(en['setup.audioMidiSetup']);
+  else await expect(page.getByTestId('setup-panel')).toHaveCount(0);
   // An unselected size is small text that carries meaning (UI redesign 11.2).
   expect(await contrastOf(radios.nth(0))).toBeGreaterThanOrEqual(4.5);
 
@@ -491,19 +499,25 @@ test('a Windows computer: Windows audio\'s rate and size are read-only and say s
   await openFromMenu();
   await phase('running');
   // ASIO: the driver's own panel, one request per click; its six sizes a row.
+  // A Mac's window has Audio MIDI Setup on that button, whatever the answered devices are
+  // (panelAction; both in test/unit/studio-setup.test.tsx): it is read here and not pressed.
   const panel = page.getByTestId('setup-panel');
-  await expect(panel).toHaveText(en['setup.controlPanel']);
-  await panel.click();
-  await expect.poll(() => route.panels).toBe(1);
-  await panel.click();
-  await expect.poll(() => route.panels).toBe(2);
+  if (MAC) {
+    await expect(panel).toHaveText(en['setup.audioMidiSetup']);
+  } else {
+    await expect(panel).toHaveText(en['setup.controlPanel']);
+    await panel.click();
+    await expect.poll(() => route.panels).toBe(1);
+    await panel.click();
+    await expect.poll(() => route.panels).toBe(2);
+  }
   await expect(page.getByTestId('setup-buffer').getByRole('radio')).toHaveCount(6);
   await expect(page.getByTestId('setup-rate').locator('select')).toBeEnabled();
 
   // Windows audio: Windows sets the rate and the one size.
   await page.getByTestId('setup-kind-shared').click();
   await phase('running');
-  await expect(panel).toHaveCount(0);
+  if (!MAC) await expect(panel).toHaveCount(0);
   const fixed = (value: string) => en['setup.fixed'].replace('{value}', value).replace('{by}', en['setup.fixedBy.windows']);
   const rate = page.getByTestId('setup-rate').locator('select');
   const size = page.getByTestId('setup-buffer').locator('select');

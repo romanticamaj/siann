@@ -23,6 +23,7 @@ import type { GridType, SnapType } from '../../src/renderer/timeline/snap';
 import { GridMenuView, SnapTypeMenuView, Toolbar, type ToolbarProps } from '../../src/renderer/timeline/Toolbar';
 import { gridMenuMarkup, snapMenuMarkup, toolbarMarkup, toolsMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, classes, elements, find, findAll, parse, sig, text, type Element } from './support/mockup';
+import { onPlatform, PLATFORMS } from './support/platform';
 
 const noop = () => undefined;
 const ALL = { select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, draw: true, play: true, snap: true, autoScroll: true };
@@ -146,7 +147,11 @@ test('span.hint says what snapping does, its whole text in its tooltip', () => {
   assert.equal(hint({}).attrs.title, 'Snap: Grid 1/16');
   assert.equal(hint({}).tag, 'span');
   assert.ok(!('role' in hint({}).attrs) && !('tabindex' in hint({}).attrs), 'text, not a control');
-  assert.equal(text(hint({ snap: { on: false, grid: '1/16', type: 'grid', triplet: false } })), en('snap.hintOff', { key: 'Ctrl' }));
+  // The key that skips snapping is written for the window's platform (keys/chord-label.ts).
+  for (const platform of PLATFORMS) {
+    const off = onPlatform(platform, () => hint({ snap: { on: false, grid: '1/16', type: 'grid', triplet: false } }));
+    assert.equal(text(off), en('snap.hintOff', { key: { other: 'Ctrl', mac: '\u2318' }[platform] }), platform);
+  }
   // zh-TW: the mockup's static row.
   assert.equal(text(hint({}, 'zh-Hant')), text(find(toolbarMarkup(), byClass('hint'))));
 });
