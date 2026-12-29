@@ -3379,6 +3379,8 @@ test('Recent messages, About, the disconnect banner, the close question while re
     toasts.push(removed, undefined, { kind: 'error', action: { label: () => undo, run: () => undefined } });
   }, { removed: translator('en')('removed.tracks', { count: 2 }), undo: translator('en')('toast.undo') });
   await expect(page.locator('.zone-project .zoomer')).toBeVisible();
+  // Measured at rest: a message slides in from below (1.6).
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations()).filter((a) => a.playState === 'running').length)).toBe(0);
   for (const next of LOCALES) {
     await locale(next);
     for (const size of SIZES) {

@@ -3507,7 +3507,8 @@ test('Messages, disconnection and About tour (m5c-ui-feedback-window)', async ()
     // Repeat (Ctrl+K) on the Keys clip: where the copies go, before anything changes.
     const keys = await clipRect('clp_06_keys');
     const cbox = await canvasBox();
-    await page.mouse.click(cbox.x + keys.x + keys.width / 2, cbox.y + keys.y + keys.height / 2);
+    // Near its start: with the Media tab open the clip runs past the canvas's right edge.
+    await page.mouse.click(cbox.x + keys.x + 40, cbox.y + keys.y + keys.height / 2);
     await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_06_keys');
     await page.keyboard.press('ControlOrMeta+KeyK');
     await expect(page.getByTestId('repeat-dialog')).toBeVisible();
