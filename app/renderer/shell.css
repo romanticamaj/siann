@@ -309,7 +309,7 @@ code, dd { font-family: var(--font-mono); }
 .lcd .loc > em { font-style: normal; color: var(--tx-3); }
 .lcd .loc button { min-height: 0; padding: 0 var(--space-half); letter-spacing: inherit; background: none; border: 0; border-radius: var(--radius-s); font: var(--fw-ui) var(--fs-session)/1.4 var(--font-num); color: var(--tx-2); }
 .lcd .loc button:hover { color: var(--tx-0); background: var(--bg-3); }
-.lcd .cell.static .val { color: var(--tx-3); }
+.lcd .cell.static .val { color: var(--tx-hint); }
 /* The position field over the position cell (Shift+P, or a click). */
 .lcd .cell[data-part="display-position"], .lcd .cell[data-part="display-locators"] { position: relative; }
 .lcd[data-editing="true"] [data-testid="position-primary"] { visibility: hidden; }
@@ -1387,6 +1387,27 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .devseg .dot.pulse { animation: setup-pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .devseg .dot.pulse { animation: none; } }
 .statusbar .xruns-warn, .statusbar .xruns-warn b { color: var(--warn-2); }
+/* Contrast and size (m5c-ui-feedback-window; UI redesign 11.1 "Contrast and
+   size", 11.2; the mix-ai report, section 9): text that carries meaning and
+   that the shared rules draw in --tx-3 or --tx-4 reads --tx-hint (4.5:1 up to
+   --bg-4), under its module's root, in every locale; Chinese text the shared
+   rules set under 11 px reads max(<its size>, var(--fs-cjk-min)). The shared
+   rules are not edited. --tx-4 stays for what is disabled and for decoration
+   (a display value's separators); a muted track's header and strip keep the
+   shared rules' dimming, which is the mute's own signal. M, S, R and e keep
+   the shared .msr rule, which shell.css never restates (the guard in
+   test/mockup-fidelity.test.js). test/ui-tokens.test.js lists the rows. */
+.topbar .lcd .lbl { color: var(--tx-hint); }
+:lang(zh) .topbar .lcd .lbl { font-size: max(var(--fs-micro), var(--fs-cjk-min)); }
+.zone-left .z-head .k { color: var(--tx-hint); }
+/* A key hint on a button (the empty Inspector's Add track, T) is not faded. */
+.zone-left .btn kbd { opacity: 1; }
+.zone-lower .tabs, .zone-lower .tabs kbd { color: var(--tx-hint); }
+.zone-right .p-head { color: var(--tx-hint); }
+.zone-project .corner .cnt { color: var(--tx-hint); }
+:lang(zh) .zone-project .corner .cnt { font-size: max(var(--fs-10h), var(--fs-cjk-min)); }
+.zone-project .th .idx, .zone-project .th .r2 { color: var(--tx-hint); }
+.app > .statusbar, .statusbar .devseg { color: var(--tx-hint); }
 /* The right-hand group (m5c-ui-feedback-window; UI redesign 2.1, 11.1; the
    mix-ai mockup's .sbar): Messages with its unread count, the saved words,
    the source link and About SIANN, the mockup's plain bar buttons. */
