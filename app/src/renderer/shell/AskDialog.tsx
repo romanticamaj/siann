@@ -12,6 +12,8 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { askKeyDown } from './dialog-keys';
 
 export interface AskButton {
+  // Names the button in its test id (`<dialog>-<id>`), so a test does not depend on its place; else its index.
+  readonly id?: string;
   readonly label: string;
   readonly kind: 'quiet' | 'primary' | 'danger' | 'plain';
   // The default answer (else the primary button, else the first).
@@ -83,7 +85,7 @@ export function AskDialogView({ testId, variant = 'plain', title, body, hint, bu
             type="button"
             className={buttonClass(button)}
             style={button.start ? { marginRight: 'auto' } : undefined}
-            data-testid={`${testId}-${i}`}
+            data-testid={`${testId}-${button.id ?? i}`}
             data-default={i === safe ? 'true' : undefined}
             data-unsafe={button.unsafe ? 'true' : undefined}
             ref={i === safe ? safeRef : undefined}

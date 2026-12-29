@@ -50,7 +50,7 @@
 // session's name, the saved mark after it while the head is newer than the
 // last save, and the app's name.
 
-import { guardLeave, LeaveQuestion, waitUntilIdle, type LeaveAction } from './model/close-question';
+import { guardLeave, LeaveQuestion, recordedNow, RecordedWatch, waitUntilIdle, type LeaveAction } from './model/close-question';
 import { EngineStateStore } from './model/engine-state';
 import { liveWitness, LossWatch } from './model/loss-report';
 import { UndoOffer } from './model/undo-offer';
@@ -121,6 +121,9 @@ import { RenameController } from './model/rename';
 import { MediaImporter, type ImportResult } from './model/media-import';
 import type { MediaHost } from './media/MediaTab';
 
+// package.json's version, defined by scripts/bundle-renderer.js.
+declare const __SIANN_APP_VERSION__: string | undefined;
+
 declare global {
   interface Window {
     // The preload bridge; absent in a plain browser tab.
@@ -160,6 +163,9 @@ declare global {
       // The Plans tab's Copy connection settings (m5c-ui-plans): true once the
       // main process put the MCP address and key on the clipboard; never the text.
       copyAgentConnection?(): Promise<boolean>;
+      // About's Copy diagnostics (m5c-ui-feedback-window): true once the main
+      // process put the text on the clipboard, without the engine's token or MCP key.
+      copyDiagnostics?(text: string): Promise<boolean>;
       // The power-save blocker while recording (m5b-ui-recording).
       power?: { recording(on: boolean): void };
       // The kept audio device (m5c-ui-device-choice).
@@ -582,6 +588,15 @@ const recordBusy = () => {
   const state = recordStore.getSnapshot();
   return state?.recording === true || state?.committing === true;
 };
+// The question names the tracks that record and how long they have (the mockup's "Vox Lead has recorded 0:42").
+const leaveRecorded = new RecordedWatch(
+  () => {
+    const snapshot = client.model.getSnapshot();
+    const nameOf = (id: string) => (snapshot?.entities[`track:${id}`] as { name?: string } | undefined)?.name ?? null;
+    return recordedNow(recordStore.getSnapshot(), nameOf, snapshot?.root?.sampleRate ?? null, locales.getSnapshot());
+  },
+  (listener) => recordStore.subscribe(listener),
+);
 const leaveGuard = {
   busy: recordBusy,
   ask: (action: LeaveAction) => leaveQuestion.ask(action),
@@ -723,8 +738,10 @@ const loss = new LossWatch(() =>
     gestureActive: gestures.active,
     gestureOpenAtLoss: gestures.openAtLoss,
     recording: recordStore.getSnapshot()?.recording === true,
+    committing: recordStore.getSnapshot()?.committing === true,
     exportState: exporting ? exporting.getSnapshot().job.state : null,
     importing: importer.getSnapshot().length,
+    recovering: recordController.recovering,
   }),
 );
 connection.subscribe(() => {
@@ -732,11 +749,26 @@ connection.subscribe(() => {
   else if (connection.getSnapshot().phase === 'online') loss.back();
 });
 const aboutFlag = new PanelFlag();
+// About's Copy diagnostics: the shell's clipboard (the renderer's own is
+// refused by the shell's permission handlers); a plain browser tab uses the
+// page's, where the browser allows it.
+const copyDiagnostics: ((text: string) => Promise<boolean>) | undefined = bridge?.copyDiagnostics
+  ? (text) => bridge.copyDiagnostics!(text)
+  : !bridge && typeof navigator.clipboard?.writeText === 'function'
+    ? (text) =>
+        navigator.clipboard.writeText(text).then(
+          () => true,
+          () => false,
+        )
+    : undefined;
 const feedback: ShellFeedback = {
   engine: engineState,
   loss,
   retry: retryAction(engineBridge?.retry ? { retry: () => engineBridge.retry?.() } : null, client),
   about: aboutFlag,
+  // The app's version: scripts/bundle-renderer.js defines it from package.json.
+  appVersion: typeof __SIANN_APP_VERSION__ === 'string' ? __SIANN_APP_VERSION__ : null,
+  ...(copyDiagnostics ? { copyDiagnostics } : {}),
 };
 const onTimelineHooks = testHooks?.timelineHooks
   ? (hooks: TimelineTestHooks | null) => {
@@ -830,6 +862,7 @@ const app = (
     undoOffer={undoOffer}
     feedback={feedback}
     leaveQuestion={leaveQuestion}
+    leaveRecorded={leaveRecorded}
     transport={transport}
     loopClick={loopClick}
     history={history}

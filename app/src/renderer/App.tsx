@@ -132,7 +132,7 @@ import { addBusCommand, busRemoval, newBusId, nextBusName, removeBusCommand } fr
 import { busRemovedWords } from './model/removal-words';
 import { removeWithUndo, type UndoOffer } from './model/undo-offer';
 import type { LeaveQuestion } from './model/close-question';
-import { LeaveDialog } from './shell/LeaveDialog';
+import { LeaveDialog, type RecordedSource } from './shell/LeaveDialog';
 import { busReveal } from './mixer/bus-reveal';
 import { busesListed } from './mixer/routing';
 import { useT } from './i18n/t';
@@ -201,6 +201,8 @@ export interface AppProps {
   readonly feedback?: ShellFeedback;
   // The close question while recording (m5c-ui-feedback-window).
   readonly leaveQuestion?: LeaveQuestion;
+  // What records now, which the question names (the track and the time).
+  readonly leaveRecorded?: RecordedSource;
 }
 
 export function App({
@@ -221,6 +223,7 @@ export function App({
   undoOffer = null,
   feedback,
   leaveQuestion,
+  leaveRecorded,
   transport,
   loopClick,
   history,
@@ -727,7 +730,7 @@ export function App({
         {exporting ? <ExportDialog controller={exporting} client={client} bundle={bundle} platform={platform} /> : null}
         {renaming ? <RenameDialog controller={renaming} /> : null}
         {inserts && pluginsListed(capabilitySelector(capabilities)) ? <PluginPicker picker={inserts.picker} trackName={trackName} busName={busName} /> : null}
-        {leaveQuestion ? <LeaveDialog question={leaveQuestion} /> : null}
+        {leaveQuestion ? <LeaveDialog question={leaveQuestion} {...(leaveRecorded ? { recorded: leaveRecorded } : {})} /> : null}
         {recoverable ? <PendingTakes controller={record.controller} client={client} /> : null}
         <RecordCardLayer />
         </HeardTakeContext.Provider>
