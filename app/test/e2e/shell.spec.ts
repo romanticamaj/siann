@@ -124,7 +124,7 @@ test('the renderer connects with the token handshake', async () => {
       current: current ? Object.keys(current) : null,
     };
   });
-  expect([...bridge.top].sort()).toEqual(['audio', 'copyAgentConnection', 'engine', 'exports', 'media', 'menu', 'power', 'project', 'shell', 'window']);
+  expect([...bridge.top].sort()).toEqual(['audio', 'copyAgentConnection', 'copyDiagnostics', 'engine', 'exports', 'media', 'menu', 'power', 'project', 'shell', 'window']);
   expect(bridge.exports).toEqual(['exists']);
   expect(bridge.shell).toEqual(['show']);
   expect([...bridge.project].sort()).toEqual(['chooseFolder', 'chooseOpen', 'closed', 'forget', 'newTarget', 'onChange', 'opened', 'scratch', 'show', 'state']);
