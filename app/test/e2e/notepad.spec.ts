@@ -268,11 +268,10 @@ test('while a proposal is heard the text area is read-only with the guard\'s rea
   await expect(area()).not.toHaveAttribute('readonly', '');
 });
 
-test('against capabilities without track.set_notes the section is absent and its empty box keeps the closed section\'s height', async () => {
+test('against capabilities without track.set_notes the section is absent and takes no space', async () => {
   await launch();
   await selectTrack('trk_a');
-  const tabsWith = (await page.locator('[data-part="inspector-tabs"]').boundingBox())!;
-  const boxWith = (await section().boundingBox())!;
+  await expect(section()).toHaveCount(1);
   const capabilities = (await engine!.call('engine.capabilities')) as { commands: string[] };
   const reduced = { ...capabilities, commands: capabilities.commands.filter((c) => c !== 'track.set_notes') };
   const file = path.join(scratch, 'capabilities-without-notes.json');
@@ -281,14 +280,7 @@ test('against capabilities without track.set_notes the section is absent and its
   await selectTrack('trk_a');
   await expect(page.locator('[data-part="inspector-notepad"]')).toHaveCount(0);
   await expect(page.getByTestId('notepad-text')).toHaveCount(0);
-  const empty = page.locator('.inspector-hold.notepad');
-  await expect(empty).toHaveCount(1);
-  await expect(empty).toHaveAttribute('aria-hidden', 'true');
-  for (const attr of ['role', 'tabindex', 'data-part']) expect(await empty.getAttribute(attr), attr).toBeNull();
-  await expect(empty).toHaveText('');
-  const box = (await empty.boundingBox())!;
-  expect(Math.abs(box.y - boxWith.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(box.height - boxWith.height)).toBeLessThanOrEqual(1);
-  const tabs = (await page.locator('[data-part="inspector-tabs"]').boundingBox())!;
-  for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(tabs[side] - tabsWith[side]), side).toBeLessThanOrEqual(1);
+  // Left out (11.2, m5c-ui-channel-inspector): no box, no foot.
+  await expect(page.locator('.inspector-hold')).toHaveCount(0);
+  await expect(page.locator('[data-part="inspector-tabs"]')).toHaveCount(0);
 });

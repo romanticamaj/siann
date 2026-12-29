@@ -4,14 +4,18 @@
 // siann-cli; waits are Playwright condition waits.
 //
 // - Off by default; the first zone button and Ctrl+Alt+C show and hide it;
-//   it holds one strip of the selected track, left of the Inspector, 96 px.
-// - Its divider drags within 80-160 px and collapses below; the keys step 8
+//   it holds channel-a's .cz of the selected track (m5c-ui-channel-inspector),
+//   left of the Inspector, 148 px.
+// - Its divider drags within 148-240 px and collapses below; the keys step 8
 //   and 32 px, Home and End go to the ends, Enter to the default; the state
 //   and the size survive a reload (siann.layout.v1).
-// - The strip is the MixConsole's: a fader gesture there is one revision and
-//   the MixConsole strip follows; its meter canvas draws while playing; with
-//   no track selected the zone is empty; the MixConsole's strips keep their
+// - Its fader is the MixConsole's: a gesture there is one revision and the
+//   MixConsole strip follows; its meter canvas draws while playing; with no
+//   track selected the zone is empty; the MixConsole's strips keep their
 //   count of data-part-item="strip".
+// - channel-a: the parts in order; the fader at most 240 px at 1440x900 and
+//   at least 140 px at 960x600; many inserts scroll the sections, the fixed
+//   rows stay; "+ Send" and "+ Insert" open their menu and picker.
 // - Tab and F6 order: channel, left, project, lower, right; its focus frame;
 //   the left zone hides while the Channel zone stays; at 1080 px it starts
 //   collapsed with the left zone; a shrinking window hides it after the left.
@@ -107,7 +111,7 @@ async function focused(): Promise<string | null> {
   return page.evaluate(() => document.querySelector('[data-zone][data-focused="true"]')?.getAttribute('data-zone') ?? null);
 }
 
-test('off by default; the first zone button and Ctrl+Alt+C show and hide one strip of the selected track, 96 px, left of the Inspector', async () => {
+test('off by default; the first zone button and Ctrl+Alt+C show and hide the selected track\'s channel, 148 px, left of the Inspector', async () => {
   await launch(seedBundle(scratch, TRACKS));
   await expect(channel()).toBeHidden();
   const button = page.getByTestId('zone-button-channel');
@@ -118,14 +122,15 @@ test('off by default; the first zone button and Ctrl+Alt+C show and hide one str
   await expect(channel()).toBeVisible();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
   await expect(button).toHaveClass('iconbtn on');
-  expect(await settled('zone-channel')).toBe(96);
+  expect(await settled('zone-channel')).toBe(148);
   // No track selected: the frame with nothing in it, no text.
-  await expect(channel().locator('.strip')).toHaveCount(0);
+  await expect(channel().locator('.cz')).toHaveCount(0);
   expect((await channel().innerText()).trim()).toBe('');
   // A header clicked selects the track; its strip shows in the zone.
   await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
   await expect(page.getByTestId('channel-mixer-strip-trk_bass')).toBeVisible();
-  await expect(channel().locator('.strip')).toHaveCount(1);
+  await expect(channel().locator('.cz')).toHaveCount(1);
+  await expect(channel().locator('.strip')).toHaveCount(0);
   // At the window's left edge, left of the Inspector.
   const zone = (await channel().boundingBox())!;
   const left = (await page.getByTestId('zone-left').boundingBox())!;
@@ -147,46 +152,46 @@ test('off by default; the first zone button and Ctrl+Alt+C show and hide one str
   await page.getByTestId('zone-button-left').click();
   await expect(page.getByTestId('zone-left')).toBeHidden();
   await expect(channel()).toBeVisible();
-  expect(await settled('zone-channel')).toBe(96);
+  expect(await settled('zone-channel')).toBe(148);
   await page.getByTestId('zone-button-left').click();
   await expect(page.getByTestId('zone-left')).toBeVisible();
 });
 
-test('the divider drags within 80-160 and collapses below; the keys; the state and size survive a reload', async () => {
+test('the divider drags within 148-240 and collapses below; the keys; the state and size survive a reload', async () => {
   const session = seedBundle(scratch, TRACKS);
   await launch(session);
   await page.getByTestId('zone-button-channel').click();
   const separator = page.getByTestId('separator-channel');
-  await expect(separator).toHaveAttribute('aria-valuemin', '80');
-  await expect(separator).toHaveAttribute('aria-valuemax', '160');
+  await expect(separator).toHaveAttribute('aria-valuemin', '148');
+  await expect(separator).toHaveAttribute('aria-valuemax', '240');
   await dragSeparator(200);
-  await expect.poll(() => width('zone-channel')).toBe(160);
+  await expect.poll(() => width('zone-channel')).toBe(240);
   await dragSeparator(-50);
-  await expect.poll(() => width('zone-channel')).toBe(110);
-  await expect(separator).toHaveAttribute('aria-valuenow', '110');
+  await expect.poll(() => width('zone-channel')).toBe(190);
+  await expect(separator).toHaveAttribute('aria-valuenow', '190');
   // The keys: 8 px, Shift 32 px, Home and End, Enter the default.
   await separator.focus();
   await page.keyboard.press('ArrowRight');
-  await expect(separator).toHaveAttribute('aria-valuenow', '118');
+  await expect(separator).toHaveAttribute('aria-valuenow', '198');
   await page.keyboard.press('Shift+ArrowLeft');
-  await expect(separator).toHaveAttribute('aria-valuenow', '86');
+  await expect(separator).toHaveAttribute('aria-valuenow', '166');
   await page.keyboard.press('End');
-  await expect(separator).toHaveAttribute('aria-valuenow', '160');
+  await expect(separator).toHaveAttribute('aria-valuenow', '240');
   await page.keyboard.press('Home');
-  await expect(separator).toHaveAttribute('aria-valuenow', '80');
+  await expect(separator).toHaveAttribute('aria-valuenow', '148');
   await page.keyboard.press('Enter');
-  await expect(separator).toHaveAttribute('aria-valuenow', '96');
+  await expect(separator).toHaveAttribute('aria-valuenow', '148');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  await expect(separator).toHaveAttribute('aria-valuenow', '112');
+  await expect(separator).toHaveAttribute('aria-valuenow', '164');
   // Kept in siann.layout.v1 and read back after a reload.
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('siann.layout.v1') ?? '{}') as { sizes?: { channel?: number }; collapsed?: { channel?: boolean } });
-  expect(stored.sizes?.channel).toBe(112);
+  expect(stored.sizes?.channel).toBe(164);
   expect(stored.collapsed?.channel).toBe(false);
   await page.reload();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(channel()).toBeVisible();
-  await expect.poll(() => width('zone-channel')).toBe(112);
+  await expect.poll(() => width('zone-channel')).toBe(164);
   // A drag below the minimum collapses it, and that is kept too.
   await dragSeparator(-60);
   await expect(channel()).toBeHidden();
@@ -268,18 +273,18 @@ test('small windows: at 1080 px it starts collapsed with the left zone; a shrink
   // (the order past the window's 960 px minimum is layout.test.ts's).
   await page.getByTestId('separator-channel').focus();
   await page.keyboard.press('End');
-  await expect(page.getByTestId('separator-channel')).toHaveAttribute('aria-valuenow', '160');
+  await expect(page.getByTestId('separator-channel')).toHaveAttribute('aria-valuenow', '240');
   await page.getByTestId('separator-left').focus();
   await page.keyboard.press('End');
   await expect(page.getByTestId('separator-left')).toHaveAttribute('aria-valuenow', '420');
-  await resize({ width: 1100, height: 900 });
+  await resize({ width: 1180, height: 900 });
   await expect(page.getByTestId('zone-left')).toBeVisible();
   await expect(channel()).toBeVisible();
-  await expect.poll(() => width('zone-channel')).toBe(160);
+  await expect.poll(() => width('zone-channel')).toBe(240);
   await expect.poll(() => width('zone-left')).toBeLessThan(420);
   // The stored sizes are untouched.
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('siann.layout.v1') ?? '{}') as { sizes: { left: number; channel: number } });
-  expect(stored.sizes).toMatchObject({ left: 420, channel: 160 });
+  expect(stored.sizes).toMatchObject({ left: 420, channel: 240 });
 });
 
 test('e on a strip selects its track, shows the zone on it and is lit; again it hides it; the Inspector\'s e likewise; the master has none', async () => {
@@ -341,4 +346,164 @@ test('Ctrl+Alt+Right and Left step the focused zone\'s tabs; nothing in the left
   await page.keyboard.press(`${MOD}+Alt+ArrowRight`);
   expect(await page.evaluate(() => localStorage.getItem('siann.layout.v1'))).toBe(tabs);
   await expect(page.getByTestId('tab-lower-mixconsole')).toHaveAttribute('aria-selected', 'true');
+});
+
+// ---- m5c-ui-channel-inspector (UI redesign 11.1 "The Channel zone and the
+// Inspector" (a)-(c); the mix-ai mockup's channel-a).
+
+const PLUGIN = process.env.SIANN_TEST_PLUGIN_CLAP;
+
+async function addSends(trackId: string, count: number): Promise<void> {
+  const commands: Array<Record<string, unknown>> = [];
+  for (let i = 1; i <= count; i += 1) {
+    commands.push({ op: 'bus.add', busId: `bus_${i}`, name: `Bus ${i}` });
+    commands.push({ op: 'send.add', sendId: `snd_${i}`, trackId, busId: `bus_${i}`, levelMilliDb: -12000, pre: i === 1 });
+  }
+  await engine!.call('command.execute', { commands });
+}
+
+const box = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
+
+test('channel-a: head, Routing, Inserts, Sends, spacer, pan, buttons, fader, readout, name tag, at 148 px; the fader at most 240 px', async () => {
+  await launch(seedBundle(scratch, TRACKS));
+  engine = await engineClient(page, { events: false });
+  await addSends('trk_bass', 1);
+  await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
+  await page.getByTestId('zone-button-channel').click();
+  expect(await settled('zone-channel')).toBe(148);
+  const cz = page.getByTestId('channel-mixer-strip-trk_bass');
+  expect(await cz.evaluate((el) => Array.from(el.children).map((c) => c.className))).toEqual(['zh', 'cz-secs', 'cz-gap', 'panrow', 'btns', 'fad', 'readout', 'nametag']);
+  await expect(cz.locator('.zh')).toContainText('Bass');
+  // A pre-fader send's value is whole in the 148 px zone (11.1 (b), channel-a's "前 −12.0 dB"): the mark, a space, the unit.
+  const value = page.getByTestId('channel-send-value-snd_1');
+  await expect(value).toHaveText(/^pre -12\.0 dB$/);
+  // Routing is channel-a's: a .kv row each, the label column (In, Out), then the slot with its name and chevron.
+  const kv = cz.locator('.cz-secs > .sec-b').first().locator('> .kv');
+  await expect(kv).toHaveCount(2);
+  expect(await kv.evaluateAll((rows) => rows.map((r) => Array.from(r.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()))).toEqual(['In', 'Out']);
+  for (const [row, id] of [[kv.nth(0), 'channel-strip-input-trk_bass'], [kv.nth(1), 'channel-output-trk_bass']] as const) {
+    const route = page.getByTestId(id);
+    expect(await route.evaluate((el) => el.className)).toMatch(/\bslot\b.*\broute\b|\broute\b.*\bslot\b/);
+    const r = (await row.boundingBox())!;
+    const b = (await route.boundingBox())!;
+    // The label column is 30 px and a 4 px gap (channel-a's .kv), the slot fills the rest.
+    expect(b.x - r.x).toBeGreaterThanOrEqual(33.5);
+    expect(b.x - r.x).toBeLessThanOrEqual(34.5);
+    expect(Math.abs(b.x + b.width - (r.x + r.width))).toBeLessThanOrEqual(0.5);
+    // The chevron: a ::after triangle at the slot's right.
+    expect(await route.evaluate((el) => getComputedStyle(el, '::after').borderTopStyle)).toBe('solid');
+    await expect(route.locator('em')).toHaveCount(0);
+  }
+  expect(await value.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  // M S R W and record, no e.
+  await expect(cz.locator('.btns .msr.e')).toHaveCount(0);
+  // The fader is at most 240 px tall (calc(var(--fader-cap-h) * 10)) at 1440x900; the spare room is above the pan row.
+  const fad = (await cz.locator('.fad').boundingBox())!;
+  expect(fad.height).toBeLessThanOrEqual(240.5);
+  expect(fad.height).toBeGreaterThanOrEqual(239.5);
+  const gap = (await cz.locator('.cz-gap').boundingBox())!;
+  expect(gap.height).toBeGreaterThan(0);
+  // The meter canvas lies over the zone's meter wells.
+  const wells = await box('channel-meter-trk_bass');
+  const canvas = (await channel().locator('canvas.channel-meters').boundingBox())!;
+  expect(wells.y).toBeGreaterThanOrEqual(canvas.y - 1);
+  expect(wells.y + wells.height).toBeLessThanOrEqual(canvas.y + canvas.height + 1);
+  // Home on the divider gives 148, the zone's minimum and default.
+  await page.getByTestId('separator-channel').focus();
+  await page.keyboard.press('Home');
+  await expect(page.getByTestId('separator-channel')).toHaveAttribute('aria-valuenow', '148');
+});
+
+test('a short window: the sections scroll as one with no scrollbar, the fixed rows stay, the fader keeps 140 px; e and Ctrl+Alt+C hide it', async () => {
+  await launch(seedBundle(scratch, TRACKS));
+  engine = await engineClient(page, { events: false });
+  await addSends('trk_bass', 8);
+  await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
+  await page.getByTestId('zone-button-channel').click();
+  await resize({ width: 1440, height: 600 });
+  const cz = page.getByTestId('channel-mixer-strip-trk_bass');
+  const secs = cz.locator('.cz-secs');
+  const scroll = await secs.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight, bar: (el as HTMLElement).offsetWidth - el.clientWidth }));
+  expect(scroll.scroll).toBeGreaterThan(scroll.client);
+  expect(scroll.bar).toBe(0);
+  // 11.1 (c): the fader gives way first, down to --fader-h (140 px); only then do the sections scroll.
+  const fad600 = (await cz.locator('.fad').boundingBox())!;
+  expect(fad600.height).toBeGreaterThanOrEqual(139.5);
+  expect(fad600.height).toBeLessThanOrEqual(140.5);
+  // The fixed rows never leave the zone.
+  const zone = (await channel().boundingBox())!;
+  const tag = await box('channel-strip-name-trk_bass');
+  expect(tag.y + tag.height).toBeLessThanOrEqual(zone.y + zone.height + 1);
+  // A focused slot scrolls into view.
+  await page.getByTestId('channel-send-level-snd_8').focus();
+  await expect.poll(() => secs.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await resize({ width: 960, height: 600 });
+  if (await channel().isVisible()) {
+    const fad = (await cz.locator('.fad').boundingBox())!;
+    expect(fad.height).toBeGreaterThanOrEqual(139.5);
+  }
+  await resize({ width: 1440, height: 900 });
+  await expect(channel()).toBeVisible();
+  // e (the strip's) and Ctrl+Alt+C hide it.
+  await page.getByTestId('edit-trk_bass').click();
+  await expect(channel()).toBeHidden();
+  await page.keyboard.press(`${MOD}+Alt+KeyC`);
+  await expect(channel()).toBeVisible();
+  await page.keyboard.press(`${MOD}+Alt+KeyC`);
+  await expect(channel()).toBeHidden();
+});
+
+test('the fader gives way before the sections scroll: between 240 and 140 px, and at 140 px whenever they scroll (11.1 (c))', async () => {
+  await launch(seedBundle(scratch, TRACKS));
+  engine = await engineClient(page, { events: false });
+  await addSends('trk_bass', 1);
+  await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
+  await page.getByTestId('zone-button-channel').click();
+  const cz = page.getByTestId('channel-mixer-strip-trk_bass');
+  const secs = cz.locator('.cz-secs');
+  const seen: number[] = [];
+  for (const height of [900, 800, 720, 660, 600]) {
+    await resize({ width: 1440, height });
+    await expect(cz).toBeVisible();
+    const fad = (await cz.locator('.fad').boundingBox())!;
+    const s = await secs.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+    expect(fad.height, `${height}: at most 240 px`).toBeLessThanOrEqual(240.5);
+    expect(fad.height, `${height}: at least 140 px`).toBeGreaterThanOrEqual(139.5);
+    // The sections are cut only once the fader is at its minimum.
+    if (s.scroll > s.client + 1) expect(fad.height, `${height}: the sections scroll, so the fader is at 140 px`).toBeLessThanOrEqual(140.5);
+    seen.push(Math.round(fad.height));
+  }
+  // A tall window leaves the fader at 240 px; a short one has taken its room first.
+  expect(seen[0]).toBe(240);
+  expect(seen.at(-1)!).toBeLessThan(240);
+  await resize({ width: 1440, height: 900 });
+});
+
+test('"+ Send" opens the add-send menu; a bus chosen is one revision and its slot shows', async () => {
+  await launch(seedBundle(scratch, TRACKS));
+  engine = await engineClient(page, { events: false });
+  await engine.call('command.execute', { commands: [{ op: 'bus.add', busId: 'bus_v', name: 'Verb' }] });
+  await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
+  await page.getByTestId('zone-button-channel').click();
+  const add = page.getByTestId('channel-send-add-trk_bass-0');
+  await expect(add).toHaveText('+ Send');
+  await add.click();
+  const menu = page.getByTestId('send-menu');
+  await expect(menu).toBeVisible();
+  const before = await revision();
+  await menu.getByText('Verb').click();
+  await expect.poll(revision).toBe(before + 1);
+  await expect(page.locator('[data-testid^="channel-send-snd_"], [data-testid^="channel-send-"][data-send-id]')).not.toHaveCount(0);
+});
+
+test('"+ Insert" opens the plugin picker at the slot', async () => {
+  test.skip(!PLUGIN, 'needs SIANN_TEST_PLUGIN_CLAP');
+  await launch(seedBundle(scratch, TRACKS));
+  await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
+  await page.getByTestId('zone-button-channel').click();
+  const add = page.getByTestId('channel-slot-add-trk_bass-0');
+  await expect(add).toHaveText('+ Insert');
+  await add.click();
+  await expect(page.locator('.picker')).toBeVisible();
+  await page.keyboard.press('Escape');
 });

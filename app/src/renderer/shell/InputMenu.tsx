@@ -219,8 +219,10 @@ export function InputMenu(props: InputMenuProps) {
 
 export interface InputPickerProps {
   readonly id: string;
-  // 'pick' (the Inspector, the add-track panel) or 'slot' (the routing rack).
-  readonly kind: 'pick' | 'slot';
+  // 'pick' (the Inspector, the add-track panel), 'slot' (the routing rack) or
+  // 'route' (the Channel zone's Routing row: channel-a's button.slot.route,
+  // the name in .n and the chevron, its label In in the row's .kv column).
+  readonly kind: 'pick' | 'slot' | 'route';
   readonly testId: string;
   readonly label: string;
   readonly width: 1 | 2;
@@ -238,7 +240,8 @@ export interface InputPickerProps {
 }
 
 // The button that opens the menu: `.pick` with span.nm > span.pn + the name
-// and the chevron, or the strip's `.slot` with its em and "number name".
+// and the chevron, the strip's `.slot` with its em and "number name", or the
+// Channel zone's `.slot.route` with span.n "number name" (the chevron is its ::after).
 export function InputPicker(props: InputPickerProps) {
   const own = useT();
   const t = props.t ?? own;
@@ -256,7 +259,7 @@ export function InputPicker(props: InputPickerProps) {
       <button
         ref={button}
         type="button"
-        className={props.kind === 'pick' ? 'pick' : props.current ? 'slot' : 'slot unset'}
+        className={props.kind === 'pick' ? 'pick' : `slot${props.kind === 'route' ? ' route' : ''}${props.current ? '' : ' unset'}`}
         data-testid={props.testId}
         data-value={portKey(props.current)}
         aria-label={props.label}
@@ -265,7 +268,7 @@ export function InputPicker(props: InputPickerProps) {
         {...(shown ? { 'aria-controls': menuId } : {})}
         disabled={props.disabled}
         {...(props.ariaDisabled ? { 'aria-disabled': 'true' as const } : {})}
-        title={props.title ?? (props.kind === 'slot' ? `${number} ${name}`.trim() : undefined)}
+        title={props.title ?? (props.kind !== 'pick' ? `${number} ${name}`.trim() : undefined)}
         onClick={() => {
           if (blocked) return;
           setAnchor(button.current);
@@ -282,6 +285,8 @@ export function InputPicker(props: InputPickerProps) {
             </span>
             <Icon name="chev" small />
           </>
+        ) : props.kind === 'route' ? (
+          <span className="n">{number ? `${number} ${name}` : name}</span>
         ) : (
           <>
             <em>{t('io.slotIn')}</em>

@@ -152,7 +152,9 @@ test('the zone sizes reach the grid as custom properties; a hidden zone is 0', (
 // .zone.zone-channel and data-zone="channel" but no data-region (the mockup's
 // six regions stay six), hidden by default; --left-zone-w carries the
 // Channel zone's width and the left zone's, and --channel-zone-w its own. Its
-// boundary with the Inspector is a separator, 80 to 160 px.
+// boundary with the Inspector is a separator, 148 to 240 px (m5c-ui-channel-inspector:
+// 148 px by default, the value of tokens.css's --channel-zone-w, which the
+// Shell overrides on .app with the live width, 0px while hidden).
 test('the Channel zone: its own aside in the first column, no region, its width in --left-zone-w and --channel-zone-w, its separator', () => {
   const store = createLayoutStore({ storage: null });
   const off = render(store);
@@ -171,16 +173,16 @@ test('the Channel zone: its own aside in the first column, no region, its width 
   const shown = /<aside[^>]*data-zone="channel"[^>]*>/.exec(on)![0];
   assert.ok(!/hidden/.test(shown));
   assert.match(shown, /data-visible="true"/);
-  assert.match(style(on), /--left-zone-w:312px/, '96 + 216');
-  assert.match(style(on), /--channel-zone-w:96px/);
+  assert.match(style(on), /--left-zone-w:364px/, '148 + 216');
+  assert.match(style(on), /--channel-zone-w:148px/);
   store.dispatch({ type: 'hide', zone: 'left', viewport: { width: 1440, height: 900 } });
-  assert.match(style(render(store)), /--left-zone-w:96px/);
+  assert.match(style(render(store)), /--left-zone-w:148px/);
   const divider = /<div[^>]*data-testid="separator-channel"[^>]*>/.exec(on)![0];
   assert.match(divider, /role="separator"/);
   assert.match(divider, /class="divider divider-channel"/);
-  assert.match(divider, /aria-valuenow="96"/);
-  assert.match(divider, /aria-valuemin="80"/);
-  assert.match(divider, /aria-valuemax="160"/);
+  assert.match(divider, /aria-valuenow="148"/);
+  assert.match(divider, /aria-valuemin="148"/);
+  assert.match(divider, /aria-valuemax="240"/);
   assert.match(divider, /aria-orientation="vertical"/);
   // Before the left zone in the document, so the Tab order starts with it.
   assert.ok(on.indexOf('data-zone="channel"') < on.indexOf('data-zone="left"'));

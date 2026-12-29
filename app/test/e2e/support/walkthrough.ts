@@ -30,7 +30,7 @@ import * as path from 'node:path';
 import type { HeardLatchReading } from '../../../src/renderer/model/heard-latch';
 import { engineClient, type EngineClient } from './engine-client';
 import { launchElectron } from './launch';
-import { agentFor, APP_DIR, exeFromEnv, hash8, MAIN, selectPlan, type Agent } from './seed';
+import { agentFor, APP_DIR, exeFromEnv, hash8, MAIN, openSection, selectPlan, type Agent } from './seed';
 import { pointerDragMediaRow } from './toolbar';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -858,6 +858,8 @@ export class Walkthrough {
     // input (the first one, from the add panel), armed with R. Its input meter is what the loopback carries,
     // which is how the click and the count-in are heard below.
     await this.selectTrack(this.trackC);
+    // The Inspector's Routing is shut by default (m5c-ui-channel-inspector): opened once, it stays open.
+    await openSection(page, 'routing');
     await expect(page.getByTestId('inspector-input')).toHaveAttribute('data-value', 'm0');
     expect((await this.track(this.trackC)).input).toEqual({ port: 0, channels: 1 });
     await this.focusProject();

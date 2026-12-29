@@ -238,30 +238,25 @@ test('e is lit while the Channel zone shows its track; the master and a proposed
   assert.equal(findAll(master, byAttr('data-part-of')).filter((el) => el.attrs['data-part-of'] === 'edit').length, 0);
 });
 
-// The Channel zone's strip (m5b-ui-editor-channel): the MixConsole's strip
-// component, without data-part-item (the MixConsole's strip-N numbering stays)
-// and with its test ids prefixed, so no id is the MixConsole strip's twin.
-test('the Channel zone\'s strip is the same component without data-part-item and with prefixed test ids', () => {
+// The Channel zone is no MixConsole strip since m5c-ui-channel-inspector
+// (channel-zone-port.test.tsx): Strip has no 'channel' variant, and every
+// strip it draws carries data-part-item and the MixConsole's own test ids.
+test('a strip is the MixConsole\'s only: data-part-item and unprefixed test ids', () => {
   const tracks = [kick()];
   const snap = snapshotOf(['trk_a'], tracks, [], []);
   const node: ReactNode = (
     <CapabilitiesContext.Provider value={FULL}>
       <RecordContext.Provider value={recordHost(snap, FULL)}>
         <AutomationContext.Provider value={automationHost(snap, FULL)}>
-          <Strip trackId="trk_a" client={fakeClient(snap)} gestures={gestures} variant="channel" editLit onEdit={() => undefined} />
+          <Strip trackId="trk_a" client={fakeClient(snap)} gestures={gestures} editLit onEdit={() => undefined} />
         </AutomationContext.Provider>
       </RecordContext.Provider>
     </CapabilitiesContext.Provider>
   );
   const root = parse(renderToStaticMarkup(node));
   const strip = find(root, byClass('strip'));
-  assert.ok(!('data-part-item' in strip.attrs), 'no data-part-item');
-  assert.deepEqual(elements(strip).map(sig), ['div.ins', 'div.panrow', 'div.btns', 'div.fad', 'div.readout', 'div.btns', 'div.nametag']);
-  const ids = findAll(root, byAttr('data-testid')).map((el) => el.attrs['data-testid']!);
-  assert.ok(ids.length > 5);
-  for (const id of ids) assert.ok(id.startsWith('channel-'), id);
-  for (const id of ['channel-mixer-strip-trk_a', 'channel-mute-trk_a', 'channel-solo-trk_a', 'channel-edit-trk_a', 'channel-fader-trk_a', 'channel-pan-trk_a', 'channel-meter-trk_a', 'channel-fader-value-trk_a', 'channel-strip-read-trk_a', 'channel-strip-write-trk_a']) assert.ok(ids.includes(id), id);
-  for (const el of findAll(root, (x) => 'id' in x.attrs)) assert.ok(el.attrs.id!.startsWith('channel-'), el.attrs.id!);
+  assert.equal(strip.attrs['data-part-item'], 'strip');
+  for (const id of findAll(root, byAttr('data-testid')).map((el) => el.attrs['data-testid']!)) assert.ok(!id.startsWith('channel-'), id);
   assert.ok(classes(find(strip, (el) => classes(el).includes('e'))).includes('on'));
 });
 

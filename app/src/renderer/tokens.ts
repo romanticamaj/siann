@@ -203,6 +203,7 @@ export const TOKENS = {
   "radius-14": "14px",
   "radius-round": "50%",
   "left-zone-w": "216px",
+  "channel-zone-w": "148px",
   "right-zone-w": "348px",
   "lower-zone-h": "280px",
   "track-list-w": "216px",

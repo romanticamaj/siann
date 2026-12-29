@@ -6,8 +6,9 @@
 // hover buttons; its menu is inserts-a's loaded-slot menu, each item present
 // only with its command or methods; a missing or not-allowed slot shows the
 // warn icon, the name and the word, the sentence in its description, and its
-// menu is state 5 or 6 of inserts-states. The Inspector's .islot keeps its
-// buttons and shows the word, not the code.
+// menu is state 5 or 6 of inserts-states. The Inspector's .islot is the
+// same slot with the mockup's e (m5c-ui-channel-inspector (h)) and shows the
+// word, not the code.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -265,10 +266,12 @@ test('a running slot whose state was not found says so in its tooltip only', () 
   assert.equal(slot.attrs.title, 'Comp · Its saved settings were not found: it runs with its defaults.');
 });
 
-test('the Inspector\'s .islot keeps its buttons and shows the word, not the code', () => {
+test('the Inspector\'s .islot is the dot, the name, the opener and the e, no Remove, and shows the word, not the code', () => {
   const root = renderRack([pluginSlot('slt_1', 'Comp'), pluginSlot('slt_2', 'Gate')], statusOf([{ slotId: 'slt_2', state: 'missing', code: 'plugin_not_approved' }]), { inspector: true });
   const [comp, gate] = findAll(root, (el) => classes(el).includes('islot') && !classes(el).includes('empty'));
-  assert.deepEqual(findAll(comp!, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['islot-edit-slt_1', 'islot-bypass-slt_1', 'islot-remove-slt_1']);
+  assert.equal(findAll(root, (el) => classes(el).includes('islot') && classes(el).includes('empty')).length, 0, 'no empty slot');
+  assert.deepEqual(elements(comp!).map(sig), ['button.pw', 'span.islot-name', 'button.slot-open', 'em']);
+  assert.deepEqual(findAll(comp!, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['islot-bypass-slt_1', 'islot-open-slt_1', 'islot-edit-slt_1']);
   assert.equal(text(find(gate!, byClass('islot-state'))), 'Locked');
   assert.ok(!text(gate!).includes('plugin_not_approved'));
 });

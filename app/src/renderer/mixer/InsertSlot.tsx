@@ -3,10 +3,13 @@
 // markup: a strip's rack is strip()'s .ins with one .slot per plugin_slot in
 // the owner's inserts order and the .slot.empty "+" in the positions left
 // (mixer/inserts.ts: two positions, or every slot then one empty slot,
-// scrolled inside the row by shell.css); the Inspector's Inserts section is
-// sec('Inserts', ...) with one .islot per slot and one .islot.empty "+ Add
-// insert". An empty slot opens the picker at the slot (PluginPicker.tsx); it
-// inserts at the end of the chain.
+// scrolled inside the row by shell.css); the Channel zone's Inserts
+// (m5c-ui-channel-inspector, channel-a) is every slot then "+ Insert"; the
+// Inspector's Inserts section is inspector-a's sec('Inserts', ...)
+// (shell/Section.tsx) with one .islot per slot, the head's count or "None",
+// the "+" beside the head, and the hint line while there is none. An empty
+// slot or the "+" opens the picker at itself (PluginPicker.tsx); it inserts
+// at the end of the chain.
 //
 // A strip's loaded slot is the mix-ai mockup's inserts-a slot (D6), as the
 // send slot: .slot.insert-slot > button.pw (the dot: bypass, plugin.set_bypass,
@@ -29,8 +32,10 @@
 // shows "Loading"; a running slot whose saved state was not found says so in
 // its tooltip.
 //
-// The Inspector's .islot keeps its bypass, e and Remove buttons (until
-// m5c-ui-channel-inspector) and shows the word in place of the engine's code.
+// The Inspector's .islot is the same slot (m5c-ui-channel-inspector (h)):
+// .insert-slot.islot > button.pw (bypass) + span.islot-name + button.slot-open,
+// then the mockup's <em> holding e (the plugin's editor); Remove and Replace
+// are in its menu and on Delete. It shows the word in place of the engine's code.
 //
 // The plan under review adds what 4.2 asks for, app-only rules in shell.css on
 // the --ai* tokens: a dashed slot numbered by its step for an insert (at its
@@ -54,6 +59,8 @@ import { ghostAttrs, type GhostView } from '../plans/ghost-context';
 import { slotGhosts, type Ghost, type SlotGhosts } from '../plans/ghosts';
 import { useEditGuard } from '../plans/heard-context';
 import { useCapabilities } from '../shell/Capable';
+import { summaryOf } from '../shell/inspector-sections';
+import { Section } from '../shell/Section';
 import { Icon } from '../shell/icons';
 import type { PopupPosition } from '../timeline/popup';
 import { AllowDialog } from './AllowDialog';
@@ -82,11 +89,12 @@ type Row =
   | { readonly kind: 'empty' };
 
 // The slots, with the proposed inserts at their index, then the empty slots:
-// two positions in a strip's rack, one empty slot after every slot in the Inspector.
+// two positions in a strip's rack, one empty slot after every slot in the
+// Channel zone, none in the Inspector (its head's + adds).
 function rows(inserts: readonly string[], slots: readonly (PluginSlotEntity | undefined)[], ghosts: SlotGhosts, positions: number): Row[] {
   const out: Row[] = inserts.map((slotId, i) => ({ kind: 'slot', slotId, slot: slots[i], index: i }));
   for (const ghost of ghosts.add) out.splice(Math.min(ghost.index, out.length), 0, { kind: 'ghost', ghost });
-  const empties = out.length >= positions ? 1 : positions - out.length;
+  const empties = positions === 0 ? 0 : out.length >= positions ? 1 : positions - out.length;
   for (let i = 0; i < empties; i += 1) out.push({ kind: 'empty' });
   return out;
 }
@@ -133,8 +141,10 @@ interface SlotProps {
   readonly view: GhostView;
   readonly host: InsertsHost | null;
   readonly buttons: SlotButtons;
-  // Before every test id (the Channel zone's strip: 'channel-'; m5b-ui-editor-channel).
+  // Before every test id (the Channel zone: 'channel-'; m5b-ui-editor-channel).
   readonly prefix?: string;
+  // A strip's (and the Channel zone's) .slot, or the Inspector's .islot.
+  readonly variant?: 'strip' | 'inspector';
 }
 
 // The tooltip of a slot: its name, and what its words say.
@@ -147,8 +157,9 @@ function useSlotTitle(name: string, words: SlotWords | null): string {
   return name;
 }
 
-// A strip's loaded slot (D6), or one whose plugin did not load (D9).
-function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, buttons, prefix = '' }: SlotProps) {
+// A strip's loaded slot (D6), or one whose plugin did not load (D9); in the
+// Inspector the .islot with its <em>e</em>.
+function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, buttons, prefix = '', variant = 'strip' }: SlotProps) {
   const t = useT();
   const can = useCapabilities();
   const guard = useEditGuard();
@@ -166,9 +177,10 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
   const failed = unloaded(words);
   const removal = ghosts.remove.find((g) => g.slotId === slotId);
   const ring = ghosts.bypass.find((g) => g.slotId === slotId);
-  const base = `${prefix}slot`;
+  const inspector = variant === 'inspector';
+  const base = `${prefix}${SLOT_CLASS[variant]}`;
   const title = useSlotTitle(name, words);
-  const stripClasses = ['slot', 'insert-slot', bypass ? 'off' : '', failed ? 'missing' : '', words?.kind === 'loading' ? 'loading' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
+  const stripClasses = [...(inspector ? ['insert-slot', 'islot'] : ['slot', 'insert-slot']), bypass ? 'off' : '', failed ? 'missing' : '', words?.kind === 'loading' ? 'loading' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
   const menuId = `insert-menu-${prefix}${slotId}`;
   const allow = allowState(install);
   const openMenu = () => {
@@ -258,8 +270,8 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
       {...(removal ? ghostAttrs(view, [removal.step], removal.mode) : {})}
     >
       {failed ? <Icon name="warn" small /> : dot}
-      <span className="n">{name}</span>
-      {words?.word && (failed || words.kind === 'loading') ? <span className="v">{t(words.word)}</span> : null}
+      <span className={inspector ? 'islot-name' : 'n'}>{name}</span>
+      {words?.word && (failed || words.kind === 'loading') ? <span className={inspector ? 'islot-state' : 'v'}>{t(words.word)}</span> : null}
       <button
         type="button"
         className="slot-open"
@@ -326,81 +338,22 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
           onCancel={() => setAsking(false)}
         />
       ) : null}
-    </div>
-  );
-}
-
-// The Inspector's slot: the name, the word of a slot that did not load, and its buttons.
-function InspectorSlot({ slotId, slot, ghosts, view, host, buttons }: SlotProps) {
-  const t = useT();
-  const guard = useEditGuard();
-  const status = useEngineStatus(host);
-  useEditorVersion(host);
-  const name = slot?.name ?? slotId;
-  const bypass = slot?.bypass === true;
-  const open = host?.actions.editorOpen(slotId) ?? false;
-  const words = slotWords(status, slotId);
-  const failed = unloaded(words);
-  const removal = ghosts.remove.find((g) => g.slotId === slotId);
-  const ring = ghosts.bypass.find((g) => g.slotId === slotId);
-  const title = useSlotTitle(name, words);
-  const islotClasses = ['islot', bypass ? 'bypassed' : '', failed ? 'missing' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
-  const bypassButton = buttons.bypass ? (
-    <button
-      type="button"
-      className={`islot-btn${bypass ? ' on' : ''}${ring ? ' ghost' : ''}`}
-      data-testid={`islot-bypass-${slotId}`}
-      aria-pressed={bypass}
-      aria-label={t('inserts.bypass', { plugin: name })}
-      title={guard ?? t('inserts.bypass', { plugin: name })}
-      disabled={guard !== null}
-      {...(ring ? ghostAttrs(view, [ring.step], ring.mode) : {})}
-      onClick={() => void host?.actions.setBypass(slotId, !bypass)}
-    >
-      <Icon name="power" small />
-    </button>
-  ) : null;
-  const edit = buttons.edit ? (
-    <button
-      type="button"
-      className={`islot-btn edit${open ? ' on' : ''}`}
-      data-testid={`islot-edit-${slotId}`}
-      aria-pressed={open}
-      aria-label={t('inserts.edit', { plugin: name })}
-      title={t('inserts.edit', { plugin: name })}
-      onClick={() => void host?.actions.toggleEditor(slotId)}
-    >
-      e
-    </button>
-  ) : null;
-  const remove = buttons.remove ? (
-    <button
-      type="button"
-      className="islot-btn"
-      data-testid={`islot-remove-${slotId}`}
-      aria-label={t('inserts.remove', { plugin: name })}
-      title={guard ?? t('inserts.remove', { plugin: name })}
-      disabled={guard !== null}
-      onClick={() => void host?.actions.remove(slotId)}
-    >
-      <Icon name="x" small />
-    </button>
-  ) : null;
-  return (
-    <div
-      className={islotClasses}
-      data-testid={`islot-${slotId}`}
-      data-slot-id={slotId}
-      data-state={slotState(status, slotId).state}
-      {...(words ? { 'data-words': words.kind } : {})}
-      {...(removal ? ghostAttrs(view, [removal.step], removal.mode) : {})}
-      title={title}
-    >
-      <span className="islot-name">{name}</span>
-      {words?.word && (failed || words.kind === 'loading') ? <span className="islot-state">{t(words.word)}</span> : null}
-      <em>{edit}</em>
-      {bypassButton}
-      {remove}
+      {inspector && buttons.edit ? (
+        <em>
+          <button
+            type="button"
+            className={open ? 'on' : undefined}
+            data-testid={`${base}-edit-${slotId}`}
+            aria-pressed={open}
+            aria-label={t('inserts.edit', { plugin: name })}
+            title={t('inserts.edit', { plugin: name })}
+            disabled={failed}
+            onClick={toggleEditor}
+          >
+            e
+          </button>
+        </em>
+      ) : null}
     </div>
   );
 }
@@ -438,12 +391,6 @@ function EmptySlot({ variant, id, label, onOpen, children, prefix = '' }: { vari
   );
 }
 
-interface RackProps {
-  readonly client: SessionClient;
-  readonly track: TrackEntity;
-  readonly view: GhostView;
-}
-
 // The owner of a strip's insert rack: a track, or a bus (m5b-ui-sends-buses).
 export interface RackOwner {
   readonly kind: 'track' | 'bus';
@@ -454,9 +401,20 @@ export interface RackOwner {
 
 const NO_SLOT_GHOSTS: SlotGhosts = Object.freeze({ add: [], remove: [], bypass: [] });
 
-// A strip's insert rack: strip()'s .ins. prefix goes before every test id
-// (the Channel zone's strip: 'channel-'; m5b-ui-editor-channel).
-export function InsertRack({ client, owner, view, prefix = '' }: { client: SessionClient; owner: RackOwner; view: GhostView; prefix?: string }) {
+interface SlotsProps {
+  readonly client: SessionClient;
+  readonly owner: RackOwner;
+  readonly view: GhostView;
+  // Before every test id (the Channel zone: 'channel-').
+  readonly prefix?: string;
+  // The positions the empty slots fill (mixer/inserts.ts), and the empty slot's text.
+  readonly positions?: number;
+  readonly plus?: string;
+}
+
+// The slots of a rack, a strip's or the Channel zone's (channel-a: every slot,
+// then one "+ Insert"), without the box around them.
+export function InsertSlots({ client, owner, view, prefix = '', positions = RACK_POSITIONS, plus = '+' }: SlotsProps) {
   const t = useT();
   const can = useCapabilities();
   const host = useInsertsHost();
@@ -467,53 +425,84 @@ export function InsertRack({ client, owner, view, prefix = '' }: { client: Sessi
   const target: InsertOwner = owner.kind === 'track' ? { trackId: owner.id } : { busId: owner.id };
   const open = (el: HTMLElement) => void host?.picker.open(target, { at: pickerAt(el) });
   return (
-    <div className="ins" data-rack="inserts" data-part-of="inserts" role="group" aria-label={t('inserts.rack', { track: owner.name })}>
-      {rows(inserts, slots, ghosts, RACK_POSITIONS).map((row, i) =>
+    <>
+      {rows(inserts, slots, ghosts, positions).map((row, i) =>
         row.kind === 'slot' ? (
           <StripSlot key={row.slotId} slotId={row.slotId} slot={row.slot} index={row.index} owner={target} ownerName={owner.name} ghosts={ghosts} view={view} host={host} buttons={buttons} prefix={prefix} />
         ) : row.kind === 'ghost' ? (
           <GhostSlot key={`g${row.ghost.step}`} variant="strip" ghost={row.ghost} view={view} prefix={prefix} />
         ) : (
           <EmptySlot key={`e${i}`} variant="strip" id={`${owner.id}-${i}`} label={t('inserts.addTo', { track: owner.name })} onOpen={open} prefix={prefix}>
-            +
+            {plus}
           </EmptySlot>
         ),
       )}
+    </>
+  );
+}
+
+// A strip's insert rack: strip()'s .ins.
+export function InsertRack({ client, owner, view }: { client: SessionClient; owner: RackOwner; view: GhostView }) {
+  const t = useT();
+  return (
+    <div className="ins" data-rack="inserts" data-part-of="inserts" role="group" aria-label={t('inserts.rack', { track: owner.name })}>
+      <InsertSlots client={client} owner={owner} view={view} />
     </div>
   );
 }
 
-// The Inspector's sec('Inserts', ...): its head with the count, every slot, then one empty slot.
-export function InspectorInserts({ client, track, view }: RackProps) {
+export interface InspectorInsertsProps {
+  readonly client: SessionClient;
+  readonly track: TrackEntity;
+  readonly view: GhostView;
+  // Open: the Inspector's (shell/inspector-sections.ts); alone, open while it holds something.
+  readonly open?: boolean;
+  readonly onToggle?: (only: boolean) => void;
+}
+
+// The Inspector's sec('Inserts', ...): its head with the count or "None" and
+// the + beside it, every slot, or the hint line while there is none.
+export function InspectorInserts({ client, track, view, open, onToggle = () => undefined }: InspectorInsertsProps) {
   const t = useT();
   const can = useCapabilities();
   const host = useInsertsHost();
+  const guard = useEditGuard();
   const inserts = track.inserts ?? [];
   const slots = useSlots(client, inserts);
   const ghosts = slotGhosts(view.ghosts, track.id);
   const buttons = buttonsListed(can);
   const target: InsertOwner = { trackId: track.id };
-  const open = (el: HTMLElement) => void host?.picker.open(target, { at: pickerAt(el) });
+  const label = t('inserts.addTo', { track: track.name });
+  const all = rows(inserts, slots, ghosts, 0);
+  const plus = (
+    <button
+      type="button"
+      className="plus"
+      data-testid="inspector-inserts-add"
+      aria-label={label}
+      title={guard ?? label}
+      aria-haspopup="dialog"
+      {...(guard !== null ? { 'aria-disabled': 'true' as const } : {})}
+      onClick={(event) => {
+        if (guard === null) void host?.picker.open(target, { at: pickerAt(event.currentTarget) });
+      }}
+    >
+      <Icon name="plus" small />
+    </button>
+  );
   return (
-    <div className="sec" data-part="inspector-inserts">
-      <div className="sec-h">
-        <Icon name="chev" small />
-        {t('inspector.inserts')}
-        <span>{String(inserts.length)}</span>
-      </div>
-      <div className="sec-b">
-        {rows(inserts, slots, ghosts, 1).map((row, i) =>
+    <Section part="inspector-inserts" testId="inspector-inserts-toggle" title={t('inspector.inserts')} summary={summaryOf({ section: 'inserts', count: inserts.length }, t)} open={open ?? all.length > 0} onToggle={onToggle} plus={plus}>
+      {all.length === 0 ? (
+        <div className="hint">{t('inspector.inserts.hint')}</div>
+      ) : (
+        all.map((row) =>
           row.kind === 'slot' ? (
-            <InspectorSlot key={row.slotId} slotId={row.slotId} slot={row.slot} index={row.index} owner={target} ownerName={track.name} ghosts={ghosts} view={view} host={host} buttons={buttons} />
+            <StripSlot key={row.slotId} variant="inspector" slotId={row.slotId} slot={row.slot} index={row.index} owner={target} ownerName={track.name} ghosts={ghosts} view={view} host={host} buttons={buttons} />
           ) : row.kind === 'ghost' ? (
             <GhostSlot key={`g${row.ghost.step}`} variant="inspector" ghost={row.ghost} view={view} />
-          ) : (
-            <EmptySlot key={`e${i}`} variant="inspector" id={`${track.id}-${i}`} label={t('inserts.addTo', { track: track.name })} onOpen={open}>
-              {`+ ${t('inserts.add')}`}
-            </EmptySlot>
-          ),
-        )}
-      </div>
-    </div>
+          ) : null,
+        )
+      )}
+    </Section>
   );
 }

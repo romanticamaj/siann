@@ -281,6 +281,8 @@
 
   /* fixed sizes of the mockup's layout at 1440x900 */
   --left-zone-w: calc(216px * var(--scale));
+  /* the Channel zone's default width (UX review mix-ai, report.md section 4: --channel-zone-w; channel-a) */
+  --channel-zone-w: calc(148px * var(--scale));
   --right-zone-w: calc(348px * var(--scale));
   --lower-zone-h: calc(280px * var(--scale));
   --track-list-w: calc(216px * var(--scale));

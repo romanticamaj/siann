@@ -307,9 +307,9 @@ None of these blocks M5b; each has no owner yet unless it names one.
    `m6a-engine-clip-mute`), Shuffle, slip, zoom history, the stationary cursor,
    context menus and the key-command editor stay in phase 3 of the UI redesign
    without a milestone.
-8. The left zone's Editor tab (the second span of `inspector-tabs`, Cubase's editor
-   Inspector) has no owner and no content defined: its box stays empty through M5b
-   (second round, 10.11, 11). Whoever defines it names the owner.
+8. Closed by `m5c-ui-channel-inspector`. The left zone's Editor tab (the second span
+   of `inspector-tabs`, Cubase's editor Inspector) had no owner and no content
+   defined; the Inspector's foot that held its box is removed (6A; UI redesign 11.1).
 9. The plugin picker of `m5b-ui-inserts-master` cannot choose among the plugins of
    one library (a VST3 shell, a CLAP with several descriptors): `plugin.approve`
    without a `uid` answers `invalid_params` naming them, and the picker shows that
@@ -466,6 +466,19 @@ plan phase of M5b" (several plugins in one library) stays open.
 3. There is no `plugin.move`: an insert cannot be moved in its chain (11.3,
    "moving an insert"); Replace is `plugin.remove` and `plugin.insert` in one
    `command.execute`, which drops the old slot's automation lanes (D7).
+
+## After m5c-ui-channel-inspector (decided in its spec check)
+
+For the maintainer (UI redesign 11.1, "The Channel zone and the Inspector", (d) and (i)):
+
+1. The Channel zone and the Inspector sharing one place under 1360 px (mix-ai
+   report, section 4) is not built: the give-way order of UI redesign 2.3 keeps the
+   event display's minimum, and 6A removes the left zone's tab row that would
+   switch them. Whether a window under 1360 px should show one of the two with a
+   tab between them is the maintainer's choice.
+2. The Inspector's empty state has no "select previous / next track" key row: the
+   preset has no such command (Up and Down are the take lanes'). The row comes
+   with the command.
 
 ## Where tests run
 

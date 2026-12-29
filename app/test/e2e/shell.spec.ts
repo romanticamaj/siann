@@ -389,7 +389,9 @@ test('the whole window has no id of a pending part and every landed id of the mo
     // The ids the mockup's markup names outright (dp() and dr()), landed and not dynamic.
     const mockup = fs.readFileSync(path.join(APP_DIR, '..', manifest.mockup), 'utf8');
     const named = [...new Set([...mockup.matchAll(/\$\{d[pr]\('([a-z0-9-]+)'\)\}/g)].map((m) => m[1]!))];
-    const landed = named.filter((id) => mode(id) === 'report' && !matches(manifest.pixels.dynamic, id));
+    // inspector-tabs, the Inspector's foot, is removed by 6A (m5c-ui-channel-inspector, UI redesign 11.1 (l)): the run reports it.
+    const GONE = ['inspector-tabs'];
+    const landed = named.filter((id) => mode(id) === 'report' && !matches(manifest.pixels.dynamic, id) && !GONE.includes(id));
     expect(landed.length).toBeGreaterThan(60);
     // Four since m6a-ui-automation; the check is that some are still pending.
     expect(named.filter((id) => mode(id) === 'pending').length).toBeGreaterThan(0);

@@ -601,3 +601,21 @@ test('--strip-rack-h is 40 px and new, --insert-slot-h is 16 px, and no other ea
   assert.ok(!/--strip-rack-h/.test(UI_CSS), 'no shared rule names --strip-rack-h');
   assert.ok(noComments(read('app', 'renderer', 'shell.css')).includes('var(--strip-rack-h)'), 'shell.css sizes the racks with it');
 });
+
+// m5c-ui-channel-inspector (UI redesign 11.1 "The Channel zone and the
+// Inspector" (k); the mix-ai report's token list): --channel-zone-w is the one
+// new token, 148 px, and the layout's default width of the zone is it; no
+// earlier token changes.
+test('--channel-zone-w is 148 px and new, the Channel zone\'s default size equals it, and no earlier token changed', () => {
+  const before = JSON.parse(read('test', 'fixtures', 'ui-tokens-before-cleanup.json')).tokens;
+  assert.match(TOKENS_CSS, /--channel-zone-w:\s*calc\(148px \* var\(--scale\)\);/);
+  assert.ok(!('channel-zone-w' in before), '--channel-zone-w is new');
+  assert.deepEqual(changedSince(before, tokens), []);
+  const layout = read('app', 'src', 'renderer', 'shell', 'layout.ts');
+  const sizes = /DEFAULT_SIZES[^=]*=[^{]*\{([^}]*)\}/.exec(layout);
+  assert.ok(sizes, 'layout.ts declares DEFAULT_SIZES');
+  assert.match(sizes[1], /channel:\s*148\b/, 'DEFAULT_SIZES.channel is the token\'s 148 px');
+  assert.match(layout, /channel:\s*\{\s*min:\s*148,\s*max:\s*240\s*\}/, 'the drag range is 148 to 240 px');
+  // The shared rules do not name it; the mockup of the mix-ai review does.
+  assert.ok(!/--channel-zone-w/.test(UI_CSS), 'no shared rule names --channel-zone-w');
+});

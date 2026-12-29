@@ -16,7 +16,8 @@
 // - the In row: sec('Routing')'s first .irow (a span, then .pick with the
 //   input's name and ic('chev','s')) inside the box held for the section;
 // - against capabilities without features.recording none of them is in the
-//   DOM and each box stays (msr-box, transport-hold-tbtn, the Routing box).
+//   DOM and each box stays (msr-box, transport-hold-tbtn) where 3.0 still
+//   holds; the Inspector leaves them out (m5c-ui-channel-inspector, 11.2).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -143,7 +144,7 @@ function renderZones(options: Options = {}): { headers: Element; mixer: Element;
   return {
     headers: wrap(<TrackList client={client} realtime={null} timeline={null} layout={createLayoutStore({ storage: null })} selectedTrackId="trk_a" onSelectTrack={() => undefined} />),
     mixer: wrap(<Mixer client={client} gestures={{} as unknown as GestureController} realtime={{ subscribe: () => () => undefined } as unknown as RealtimeClient} selectedTrackId="trk_a" />),
-    inspector: wrap(<Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" />),
+    inspector: wrap(<Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" sections={{ routing: true }} />),
   };
 }
 
@@ -277,9 +278,9 @@ test('inspector-record and inspector-monitor are the third and fourth .msr of .i
   assert.ok(!classes(monitor).includes('on'));
   assert.equal(monitor.attrs['aria-pressed'], 'false');
   assert.ok((monitor.attrs.title ?? '').includes(translator('en')('monitor.mode.off')));
-  // The boxes of read and write stay; e landed with m5b-ui-editor-channel.
-  elements(buttons).slice(4, 6).forEach((el, i) => assertEmptyBox(el, `i-btns box ${i}`));
-  assert.equal(elements(buttons)[6]!.attrs['data-part'], 'inspector-edit');
+  // Without the automation host read and write are left out (11.2); e landed with m5b-ui-editor-channel.
+  assert.equal(elements(buttons).length, 5);
+  assert.equal(elements(buttons)[4]!.attrs['data-part'], 'inspector-edit');
 });
 
 test('a monitored track\'s monitor is lit with its mode in the tooltip', () => {
@@ -441,7 +442,7 @@ function inspectorOf(trackId: string, options: { caps?: Capabilities; status?: E
     renderToStaticMarkup(
       <CapabilitiesContext.Provider value={caps}>
         <RecordContext.Provider value={{ ...host(snap, caps, options.state ?? ARMED, status), ...(options.noSetup ? {} : { onStudioSetup: () => undefined }) }}>
-          <Inspector client={fakeClient(snap, caps)} gestures={{} as unknown as GestureController} trackId={trackId} />
+          <Inspector client={fakeClient(snap, caps)} gestures={{} as unknown as GestureController} trackId={trackId} sections={{ routing: true }} />
         </RecordContext.Provider>
       </CapabilitiesContext.Provider>,
     ),
@@ -506,10 +507,10 @@ test('against capabilities without features.recording none of the parts is in th
   const r1 = find(find(zones.headers, byTestId('track-header-trk_a')), byClass('r1'));
   assert.equal(elements(r1).filter((el) => classes(el).includes('msr-box')).length >= 3, true, 'the boxes of record, read and write');
   const buttons = find(zones.inspector, byClass('i-btns'));
-  // Read and write's boxes too; e (m5b-ui-editor-channel) needs no engine method.
-  elements(buttons).slice(2, 6).forEach((el, i) => assertEmptyBox(el, `i-btns box ${i}`));
-  const routing = find(zones.inspector, (el) => classes(el).includes('inspector-hold') && classes(el).includes('routing'));
-  assertEmptyBox(routing, 'the Routing box');
+  // The Inspector leaves the parts out (11.2); e (m5b-ui-editor-channel) needs no engine method.
+  assert.equal(findAll(buttons, byClass('msr-box')).length, 0);
+  assert.equal(elements(buttons).at(-1)!.attrs['data-part'], 'inspector-edit');
+  assert.equal(findAll(zones.inspector, byClass('inspector-hold')).length, 0);
   // The reduced fixture has no transport at all; the full one without recording keeps it.
   const transport = renderTransport({ caps: { ...FULL, features: { ...FULL.features, recording: false } } });
   const group = find(transport, byAttr('data-part', 'transport-buttons'));
@@ -519,13 +520,13 @@ test('against capabilities without features.recording none of the parts is in th
   assert.deepEqual(findAll(transport, byAttr('data-part', 'transport-record')), []);
 });
 
-test('an engine without track.set_monitor or features.monitoring has no monitor; its box stays', () => {
+test('an engine without track.set_monitor or features.monitoring has no monitor; it is left out', () => {
   const caps = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'track.set_monitor') };
   const { inspector } = renderZones({ caps });
   assert.deepEqual(findAll(inspector, byAttr('data-part', 'inspector-monitor')), []);
   const buttons = find(inspector, byClass('i-btns'));
   assert.ok(elements(buttons)[2]!.attrs['data-part'] === 'inspector-record');
-  assertEmptyBox(elements(buttons)[3]!, 'the monitor box');
+  assert.equal(elements(buttons)[3]!.attrs['data-part'], 'inspector-edit', 'the monitor takes no space (11.2)');
 });
 
 test('while a proposal is heard Record, the In selector, the monitor and Keep are disabled with the guard\'s reason; record enable and Discard are not (4.5 C5; 10.11, 22)', () => {

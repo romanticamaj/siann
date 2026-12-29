@@ -75,5 +75,6 @@ test('shell.css hides each label below the travel the function drops it at', () 
     const re = new RegExp(`@container\\s+fader-scale\\s+\\(height\\s*<\\s*${under}px\\)\\s*\\{[^{}]*\\.scale\\s*>\\s*\\[data-db="${db}"\\]\\s*\\{\\s*display:\\s*none;?\\s*\\}`);
     assert.match(css, re, `${db} hides under ${under} px`);
   }
-  assert.ok(/\.strip \.scale\s*\{[^}]*container:\s*fader-scale\s*\/\s*size/.test(css), 'the scale is the size container');
+  // The strip's scale and the Channel zone's (one rule) are the size container.
+  assert.ok(/\.strip \.scale,\s*\.channel-zone \.cz \.scale\s*\{[^}]*container:\s*fader-scale\s*\/\s*size/.test(css), 'the scale is the size container');
 });

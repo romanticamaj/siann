@@ -43,7 +43,7 @@ import * as path from 'node:path';
 import { en } from '../../src/renderer/i18n/en';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
-import { agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
+import { agentFor, launchApp, openSection, seedBundle, selectPlan } from './support/seed';
 
 const RATE = 48000;
 // 240 BPM: one bar of four quarter notes is one second.
@@ -233,6 +233,7 @@ test('record enable from the header, the strip, the Inspector and R; another cli
   await expect(page.getByTestId('track-record-trk_src')).toHaveAttribute('aria-pressed', 'true');
   await selectTrack('trk_src');
   // m5c-ui-io-names: the port's number and the fake device's channel name.
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-input-name')).toHaveText('Fake In 2');
 
   // The input picker (track-io's listbox): the open input's mono ports, its stereo pair and No input.
@@ -461,6 +462,7 @@ test('while a proposal is heard Record, the In selector and the monitor are disa
   await expect(record).toHaveAttribute('aria-disabled', 'true');
   await guarded(record);
   await selectTrack('trk_rec');
+  await openSection(page, 'routing');
   const select = page.getByTestId('inspector-input');
   await expect(select).toBeDisabled();
   await guarded(select);
@@ -610,6 +612,7 @@ test('while a recording commits Record and the In selector of its track are disa
   await arm('trk_rec');
   await selectTrack('trk_rec');
   const record = page.getByTestId('transport-record');
+  await openSection(page, 'routing');
   const select = page.getByTestId('inspector-input');
   await record.click();
   await expect.poll(async () => Number((await redClips())[0]?.end ?? 0)).toBeGreaterThan(BAR / 2);
@@ -685,6 +688,7 @@ test('a project created while a recording commits leaves Record and the In selec
   // Before anything is armed: record.arm's result would tell the window that the commit is over.
   await expect(record).toHaveAttribute('title', en['record.reason.nothingArmed']);
   await selectTrack('trk_rec');
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-input')).not.toHaveAttribute('aria-disabled', 'true');
   expect(await redClips()).toEqual([]);
   await arm('trk_rec');
@@ -768,6 +772,7 @@ test('against capabilities without features.loopRecording the app is M5b\'s: the
   await expect.poll(() => recordState(watcher)!.committing).toBe(true);
   await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true');
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-input')).not.toHaveAttribute('aria-disabled', 'true');
   expect(await redClips()).toEqual([]);
   fs.writeFileSync(gate, '');

@@ -139,7 +139,7 @@ test('the Ardour-era rows are gone: section 3.2 has no engine-gated row and sect
 // before it and must be a title in that file ("..." elides part of it). Every
 // native test the feature's row credits is one the paragraph cites. An app e2e
 // spec is named `<name>.spec`.
-const REQUIRE_ITEM_PARAGRAPH = ['m5b-engine-monitoring', 'm6b-ui-take-lanes'];
+const REQUIRE_ITEM_PARAGRAPH = ['m5b-engine-monitoring', 'm6b-ui-take-lanes', 'm5c-ui-channel-inspector'];
 
 function walk(dir, out) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

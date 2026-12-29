@@ -64,7 +64,7 @@ import { translator } from '../../src/renderer/i18n/t';
 import { formatDb } from '../../src/renderer/format';
 import { sendValueText } from '../../src/renderer/mixer/send-menu';
 import { engineClient, type EngineClient } from './support/engine-client';
-import { agentFor, APP_DIR, launchApp, seedBundle, selectPlan } from './support/seed';
+import { agentFor, APP_DIR, launchApp, openSection, seedBundle, selectPlan } from './support/seed';
 
 const t = translator('en');
 const PLUGIN = process.env.SIANN_TEST_PLUGIN_CLAP;
@@ -224,11 +224,13 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   });
   await expect.poll(() => meterPeak(`bus:${bus}`), { timeout: 10_000 }).toBeLessThan(0.05);
 
-  // Pre-fader (the Inspector's slot, which always shows the switch): the bus reads the track before its fader again.
+  // Pre-fader (the send's menu, as on the strip and in the Inspector since m5c-ui-channel-inspector): the bus reads the track before its fader again.
+  const options = await sendMenu(sendId);
+  await oneRevision(() => options.getByTestId('send-options-pre').click());
+  expect(await entity(`send:${sendId}`)).toMatchObject({ pre: true });
   await page.getByTestId(`track-header-${KEYS}`).click();
-  await oneRevision(() => page.getByTestId(`islot-send-pre-${sendId}`).click());
-  await expect(page.getByTestId(`islot-send-pre-${sendId}`)).toHaveText('PRE');
-  await expect(page.getByTestId(`islot-send-pre-${sendId}`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId(`islot-send-pre-${sendId}`)).toHaveCount(0);
+  await expect(page.getByTestId(`islot-send-value-${sendId}`)).toHaveText(`${t('send.preMark')}0.0`);
   await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText(`${t('send.preMark')}0.0`);
   await expect.poll(() => meterPeak(`bus:${bus}`), { timeout: 10_000 }).toBeGreaterThan(0.2);
 
@@ -485,9 +487,11 @@ test('(e) every data-part id of the feature is in the window; reduced capabiliti
   for (const id of ['inspector-routing', 'inspector-sends', 'mixer-racks']) await expect(page.locator(`[data-part="${id}"]`), id).toHaveCount(1);
   await expect(page.getByTestId('rack-routing')).toHaveText('Routing');
   await expect(page.getByTestId('rack-sends')).toHaveText('Sends');
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-out-row')).toBeVisible();
-  // The Routing section keeps the mockup's box (91 px) and the Sends section is open.
-  await expect(page.locator('[data-part="inspector-sends"] .islot.empty')).toHaveCount(1);
+  // The Sends section has no empty slot; its head's + adds (m5c-ui-channel-inspector).
+  await expect(page.locator('[data-part="inspector-sends"] .islot.empty')).toHaveCount(0);
+  await expect(page.getByTestId('inspector-sends-add')).toBeVisible();
   await expect(page.getByTestId('mixer-add-bus')).toBeVisible();
   await app!.close();
   app = undefined;
@@ -502,10 +506,8 @@ test('(e) every data-part id of the feature is in the window; reduced capabiliti
   await expect(page.getByTestId('inspector-out-row')).toHaveCount(0);
   await expect(page.getByTestId('mixer-add-bus')).toHaveCount(0);
   expect(await app!.evaluate(({ Menu }) => [Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.add') ?? null, Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove') ?? null])).toEqual([null, null]);
-  // The Routing box keeps its size.
-  const hold = page.locator('.inspector-hold.routing');
-  await expect(hold).toHaveCount(1);
-  expect(await hold.evaluate((el) => el.getBoundingClientRect().height)).toBe(91);
+  // Left out, taking no space (11.2, m5c-ui-channel-inspector).
+  await expect(page.locator('.inspector-hold')).toHaveCount(0);
 });
 
 // A send in the strip's 80 px slot, en and zh-TW measured by i18n-fit.spec.ts:
@@ -638,6 +640,7 @@ test('(g) a bus strip: the fader is one bus gain gesture, M and S one revision e
   await expect(busStrip(bus)).not.toHaveClass(/\bsel\b/);
   // The Inspector's Out row: Keys to the bus, one track.set_output.
   await page.getByTestId(`track-header-${KEYS}`).click();
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-output-name')).toHaveText('Master');
   await oneRevision(() => chooseOutput(page.getByTestId('inspector-output'), bus));
   expect((await entity(`track:${KEYS}`))?.output).toEqual({ busId: bus });
@@ -714,7 +717,9 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     await guarded('mixer-add-bus');
     // The Inspector: its send's buttons and its Out row.
     await page.getByTestId(`track-header-${KEYS}`).click();
-    for (const id of [`islot-send-on-${sendId}`, `islot-send-pre-${sendId}`, `islot-send-remove-${sendId}`]) await guarded(id);
+    // The send's own dot; pre and Remove are in its menu (m5c-ui-channel-inspector), held above.
+    await guarded(`islot-send-on-${sendId}`);
+    await openSection(page, 'routing');
     await expect(page.getByTestId('inspector-output')).toBeDisabled();
     await expect(page.getByTestId('inspector-output')).toHaveAttribute('title', reason);
     // The Routing rack: every output selector.

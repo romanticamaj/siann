@@ -46,7 +46,7 @@ import { translator } from '../../src/renderer/i18n/t';
 import { inputLabel } from '../../src/renderer/model/input-ports';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT, type AudioChoice } from './support/launch';
-import { agentFor, APP_DIR, launchApp, seedBundle, type SeedTrack } from './support/seed';
+import { agentFor, APP_DIR, launchApp, openSection, seedBundle, type SeedTrack } from './support/seed';
 
 const MAC = process.platform === 'darwin';
 const MOD = MAC ? 'Meta' : 'Control';
@@ -154,6 +154,8 @@ async function focusProject(): Promise<void> {
 async function selectTrack(id: string): Promise<void> {
   await header(id).locator('.name').click();
   await expect(header(id)).toHaveAttribute('aria-selected', 'true');
+  // The Inspector's Routing (the In row and its latency line) is shut by default (m5c-ui-channel-inspector).
+  if ((await page.getByTestId('inspector-routing-toggle').count()) > 0) await openSection(page, 'routing');
 }
 
 // The running device's listed name (engine.devices), as the app names it.

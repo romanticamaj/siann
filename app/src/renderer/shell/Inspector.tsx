@@ -16,13 +16,22 @@
 //     .i-row     Volume: the label, the slider (.hs: its fill <i> and thumb <u>
 //                at the taper's position), the value (b.num, dB)
 //     .i-row     Pan: the label, the slider (its thumb only), the value (C, L35)
-//   sections     sec() for Routing, Inserts, Sends, Automation and Notepad,
-//                and between the last two the Agent changes section (the
-//                Notepad is sec() since m5b-ui-notepad: NotepadSection.tsx);
-//                Automation is sec() since m6a-ui-automation: AutomationSection.tsx)
-//   .z-foot      the Track tab and the box of Editor (the left zone's Editor
-//                tab, Cubase's editor Inspector: no feature of the usable
-//                release, empty through M5b; docs/harness/follow-ups.md)
+//   sections     inspector-a's sec() (UX review arrange, report.md section 6;
+//                m5c-ui-channel-inspector, UI redesign 11.1 (e)-(g); Section.tsx)
+//                for Routing, Inserts, Sends, Agent changes, Automation and
+//                Notepad: each head one button with its summary at the right,
+//                shut to that one line; Inserts and Sends open by themselves
+//                when they hold something, Agent changes while the track has
+//                a pending change, the others shut; what a user opened or
+//                closed is kept in siann.layout.v1 and wins
+//                (inspector-sections.ts). Ctrl-click (Cmd-click) on a head
+//                opens that section alone.
+//
+// With no track selected (or the selected one gone) the zone is its head and
+// inspector-a's empty state (.i-empty): the title and the sentence, the
+// project's facts (its name, tracks and buses, its length, the first tempo,
+// the rate), Add Track with its key, and the first keys from the preset.
+// There is no foot (6A): the Track tab and the Editor box are gone.
 //
 // The track is the app's selected track (trackId: a header clicked, or the
 // selected clip's track), read with the strip's own select() (useTrack), so a
@@ -31,45 +40,39 @@
 // are value controls (value-gesture.ts: a drag is one gesture and one
 // revision, Shift is fine, Ctrl-click sets the default, an arrow key steps;
 // the fill and the thumb follow in the pointer handler), a double-click on a
-// value types one, and M and S commit through command.execute. With no track
-// selected, the zone holds its head and foot and nothing between them.
+// value types one, and M and S commit through command.execute.
 //
-// An absent part keeps its space empty (spec 3.0): the boxes have no role, no
-// focus, no data-part id and are hidden from assistive technology; shell.css
-// sizes them (the shut ones and the buttons by the shared rules' sizes). The
-// capability rule (3.0): an unlisted control leaves its box.
+// A missing part is left out and takes no space (UI redesign 11.2): an
+// unlisted button, slider or section is not drawn, and keeps no box.
 //
 // Routing and Sends (m5b-ui-sends-buses; UI redesign 3.0, 3.4; 10.11, 25):
 // sec('Routing', ...) holds the In row (m5b-ui-recording's input selector)
 // and the Out row (mixer/OutputSelector.tsx: the master or a bus), each a
-// label and a .pick; it is rendered when either row can be (In: features.
-// recording and track.set_input; Out: features.buses and track.set_output),
-// a row that cannot be an empty .irow box, and with neither it is the empty
-// box shell.css sizes with a calc() of the shared rules' tokens (the 91 px
-// the mockup measures). sec('Sends', body, count) (mixer/SendSlot.tsx) lists
-// the track's sends and one .islot.empty, open where the mockup draws it
-// shut; without features.sends or send.add it is the shut empty box.
+// label and a .pick, and its summary is "Input → Output"; it is rendered when
+// either row can be (In: features.recording and track.set_input; Out:
+// features.buses and track.set_output), a row that cannot be is left out, and
+// with neither so is the section. sec('Sends', body, count)
+// (mixer/SendSlot.tsx) lists the track's sends, the "+" beside its head;
+// without features.sends or send.add it is left out.
 //
 // Inserts (m5b-ui-inserts-master) is the mockup's sec('Inserts', ...)
-// (mixer/InsertSlot.tsx): the head with the count, every slot of the track in
-// signal order with the mockup's <em>e</em> as the place of e and the added
-// bypass and Remove, then one .islot.empty. On an engine without plugins the
-// section is an empty box, sized by a shell.css calc() of the tokens the
-// shared rules size the section with (the 117 px the mockup measures).
+// (mixer/InsertSlot.tsx): the head with the count and the "+", every slot of
+// the track in signal order with its bypass dot and the mockup's <em>e</em>.
+// On an engine without plugins the section is left out.
 //
 // Notepad (m5b-ui-notepad; UI redesign 3.4, 10.11 item 24) is the mockup's
 // sec('Notepad','') (NotepadSection.tsx): shut by default, its head opens it (the
 // Shell keeps whether it is open in siann.layout.v1), and open it holds the
 // track's notes in a text area whose drafts are notepad.ts's store. On an
-// engine without the command track.set_notes it is the empty box of the
-// closed section, sized by shell.css (--section-head-h + --hairline).
+// engine without the command track.set_notes it is left out.
 //
 // Agent changes (m5b-ui-ghosts; UI redesign 4.2, 4.4) is the mockup's
-// sec('Agent changes'): a .hist row for each applied plan that touched the
-// track ("r31 · <its step on the track> by <b>plan</b> · N steps", the plan
-// named by plans/plan-name.ts until E-7), then a row for each ticked step of
-// the plan under review on the track, or the mockup's "No pending change on
-// this track."; a step is on the track when it names it or one of its clips
+// sec('Agent changes'), rendered only while the track has a pending change
+// (11.1 (f)), its summary "N pending": a .hist row for each applied plan that
+// touched the track ("r31 · <its step on the track> by <b>plan</b> · N
+// steps", the plan named by plans/plan-name.ts until E-7), then a row for
+// each ticked step of the plan under review on the track; a step is on the
+// track when it names it or one of its clips
 // (plans/track-steps.ts), and the rows come from the plan, so they stay while
 // the ghosts are toggled off. The Volume and Pan values show the pending value
 // after them (.ghost-to; the current one then without its unit, and shell.css
@@ -83,7 +86,7 @@
 // aria-hidden (the value text says both values) and leave with the ghosts. A
 // pending mute or solo rings M or S (.msr.ghost), as the header and the strip do.
 
-import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 
 import { formatDb, formatPan } from '../format';
 import { useT } from '../i18n/t';
@@ -99,7 +102,7 @@ import type { PlanStore } from '../model/plan-store';
 import type { SessionClient } from '../model/session-client';
 import { describeStep } from '../plans/describe';
 import { ghostAttrs, useGhostView, type GhostView } from '../plans/ghost-context';
-import { trackGhosts, type Ghost } from '../plans/ghosts';
+import { sendGhosts, slotGhosts, trackGhosts, type Ghost } from '../plans/ghosts';
 import { useEditGuard } from '../plans/heard-context';
 import { useStepNames } from '../plans/hooks';
 import { ISOLATE } from '../plans/isolate';
@@ -109,12 +112,11 @@ import { stepsOnTrack } from '../plans/track-steps';
 import { Icon } from './icons';
 import { trackColourVar } from '../timeline/track-colour';
 import { useCapabilities } from './Capable';
-import { Hold } from './Hold';
 import { InspectorInserts } from '../mixer/InsertSlot';
 import { pluginsListed } from '../mixer/inserts';
 import { recordGates } from '../model/record';
 import { useRecordHost } from './record-context';
-import { InputRow, MonitorButton, MonitorLatencyRow, RecordEnable } from './Recording';
+import { InputRow, MonitorButton, MonitorLatencyRow, RecordEnable, useInputName } from './Recording';
 import { Notepad } from './NotepadSection';
 import { createNotepadStore, type NotepadStore } from './notepad';
 import { automationGates } from '../model/automation';
@@ -122,10 +124,14 @@ import { ReadWrite } from './Automation';
 import { useAutomationHost } from './automation-context';
 import { AutomationSection } from './AutomationSection';
 import { refusalOf } from '../plans/RefusalLine';
-import { OutputRow } from '../mixer/OutputSelector';
+import { OutputRow, useOutputName } from '../mixer/OutputSelector';
 import { routingListed, sendsListed } from '../mixer/routing';
 import { InspectorSends } from '../mixer/SendSlot';
 import type { RecordHost } from './record-context';
+import type { InspectorSection, InspectorSections } from './layout';
+import { projectSummary, sectionOpen, summaryOf } from './inspector-sections';
+import { Section } from './Section';
+import type { CommandId } from '../keys/commands';
 
 export interface InspectorProps {
   readonly client: SessionClient;
@@ -136,12 +142,13 @@ export interface InspectorProps {
   // The Notepad's drafts (m5b-ui-notepad), kept by App while the window
   // lives; without one the Inspector keeps its own.
   readonly notepad?: NotepadStore;
-  // Whether the Notepad section is open (siann.layout.v1) and its head's toggle.
-  readonly notepadOpen?: boolean;
-  readonly onNotepadToggle?: () => void;
-  // The same of the Automation section (m6a-ui-automation).
-  readonly automationOpen?: boolean;
-  readonly onAutomationToggle?: () => void;
+  // What a user opened or closed (siann.layout.v1), and a head's toggle:
+  // only, a Ctrl-click (Cmd-click on macOS), opens that section alone; open,
+  // the state to store (the other than the one shown).
+  readonly sections?: InspectorSections;
+  readonly onSection?: (section: InspectorSection, only: boolean, open: boolean) => void;
+  // Add Track of the empty state (track.add, the T key's command).
+  readonly onAddTrack?: () => void;
   // e (m5b-ui-editor-channel): the Channel zone is shown (on the selected track), and e's press.
   readonly channelVisible?: boolean;
   readonly onEditChannel?: (trackId: string) => void;
@@ -152,43 +159,48 @@ export interface InspectorProps {
 const KEY_CHORD = chordsOf('zone.left.toggle').at(-1);
 const KEY_HINT = KEY_CHORD === undefined ? '' : formatChord(KEY_CHORD, currentPlatform());
 
-// The sections sec() draws, in its order, as the classes of their empty boxes
-// (spec 3.0): the section's name, and .shut where the mockup draws it shut (an
-// open one holds a body in the mockup). A literal table, so every class is
-// spelled out (m5-ui-port-cleanup).
-const SECTIONS = ['routing', 'inserts', 'sends', 'automation'] as const;
-const SECTION_HOLDS: Readonly<Record<(typeof SECTIONS)[number] | 'notepad', string>> = {
-  routing: 'inspector-hold routing',
-  inserts: 'inspector-hold inserts',
-  sends: 'inspector-hold sends shut',
-  automation: 'inspector-hold automation shut',
-  notepad: 'inspector-hold notepad shut',
+// A chord of the preset, written for the platform.
+const keyOf = (id: CommandId): string => {
+  const chord = chordsOf(id)[0];
+  return chord === undefined ? '' : formatChord(chord, currentPlatform());
 };
+
+const NO_SECTIONS: InspectorSections = Object.freeze({});
 
 const NO_PLANS = { subscribe: () => () => undefined, getSnapshot: () => null };
 
-// sec('Routing', ...): its head and the In and Out rows, a row that cannot be an empty .irow box;
-// then, with features.monitoring, the monitoring latency (m5c-ui-record-path).
-function RoutingSection({ client, track, record, input, output, monitor }: { client: SessionClient; track: TrackEntity; record: RecordHost | null; input: boolean; output: boolean; monitor: boolean }) {
+interface SectionToggle {
+  readonly open: boolean;
+  readonly onToggle: (only: boolean) => void;
+}
+
+// The names the Routing summary reads, each only where its row is drawn.
+function InputName({ host, track, children }: { host: RecordHost; track: TrackEntity; children: (name: string) => ReactNode }) {
+  return <>{children(useInputName(host, track))}</>;
+}
+
+function OutputName({ client, track, children }: { client: SessionClient; track: TrackEntity; children: (name: string) => ReactNode }) {
+  return <>{children(useOutputName(client, { kind: 'track', id: track.id }))}</>;
+}
+
+// sec('Routing', ...): its head with "Input → Output", and the In and Out
+// rows, each only where it can be; then, with features.monitoring, the
+// monitoring latency (m5c-ui-record-path).
+function RoutingSection({ client, track, record, input, output, monitor, open, onToggle }: { client: SessionClient; track: TrackEntity; record: RecordHost | null; input: boolean; output: boolean; monitor: boolean } & SectionToggle) {
   const t = useT();
-  return (
-    <div className="sec" data-part="inspector-routing">
-      <div className="sec-h">
-        <Icon name="chev" small />
-        {t('inspector.routing')}
-        <span />
-      </div>
-      <div className="sec-b">
-        {input && record ? <InputRow host={record} track={track} /> : <div className="irow" aria-hidden="true" />}
-        {output ? <OutputRow client={client} trackId={track.id} name={track.name} /> : <div className="irow" aria-hidden="true" />}
-        {monitor && record ? <MonitorLatencyRow host={record} track={track} /> : null}
-      </div>
-    </div>
+  const draw = (inName: string | null, outName: string | null) => (
+    <Section part="inspector-routing" testId="inspector-routing-toggle" title={t('inspector.routing')} summary={summaryOf({ section: 'routing', input: inName, output: outName }, t)} open={open} onToggle={onToggle}>
+      {input && record ? <InputRow host={record} track={track} /> : null}
+      {output ? <OutputRow client={client} trackId={track.id} name={track.name} /> : null}
+      {monitor && record ? <MonitorLatencyRow host={record} track={track} /> : null}
+    </Section>
   );
+  const withOut = (inName: string | null) => (output ? <OutputName client={client} track={track}>{(outName) => draw(inName, outName)}</OutputName> : draw(inName, null));
+  return input && record ? <InputName host={record} track={track}>{(inName) => withOut(inName)}</InputName> : withOut(null);
 }
 
 // sec('Agent changes') for the track: the applied plans that touched it, then what is pending on it.
-function AgentChanges({ client, track, plans }: { client: SessionClient; track: TrackEntity; plans?: PlanStore }) {
+function AgentChanges({ client, track, plans, stored, onSection }: { client: SessionClient; track: TrackEntity; plans?: PlanStore; stored: InspectorSections; onSection?: InspectorProps['onSection'] }) {
   const t = useT();
   const can = useCapabilities();
   const names = useStepNames(client);
@@ -212,38 +224,28 @@ function AgentChanges({ client, track, plans }: { client: SessionClient; track: 
   const ticked = view.ticked ?? null;
   const pending = view.plan ? onTrack(view.plan.steps).filter((i) => ticked === null || ticked.has(i)).map((i) => i + 1) : [];
   const reviewed = planNameParts(view.plan, t, names, can);
+  // Rendered only while something is pending on the track (11.1 (f)).
+  if (pending.length === 0 || !view.plan) return null;
+  const open = sectionOpen('agentChanges', stored, { inserts: 0, sends: 0, pending: pending.length });
   return (
-    <div className="sec" data-part="inspector-agent-changes">
-      <div className="sec-h">
-        <Icon name="chev" small />
-        {t('inspector.agentChanges')}
-        <span />
-      </div>
-      <div className="sec-b">
-        {applied.map(({ plan, step, name }) => (
-          <div key={plan.hash} className="hist" data-testid={`agent-change-${plan.hash.slice(7, 15)}`} {...ISOLATE}>
-            <span className="mono">{plan.appliedRevision}</span>
-            {` · ${t('agent.appliedBy', { change: describeStep(step, t, names) })} `}
-            <b>{name.lead}</b>
-            {` · ${name.steps}`}
-          </div>
-        ))}
-        {pending.length > 0 && view.plan ? (
-          pending.map((n) => (
-            <div key={`pending-${n}`} className="hist" data-testid={`agent-pending-${n}`} {...ghostAttrs(view, [n])} {...ISOLATE}>
-              <span className="mono">{t('agent.step', { n })}</span>
-              {` · ${describeStep(view.plan!.steps[n - 1] ?? {}, t, names)} ${t('agent.pendingIn')} `}
-              <b>{reviewed?.lead ?? ''}</b>
-              {` · ${reviewed?.steps ?? ''}`}
-            </div>
-          ))
-        ) : (
-          <div className="hist" style={{ color: 'var(--tx-3)' }}>
-            {t('agentChanges.none')}
-          </div>
-        )}
-      </div>
-    </div>
+    <Section part="inspector-agent-changes" testId="inspector-agentChanges-toggle" title={t('inspector.agentChanges')} summary={summaryOf({ section: 'agentChanges', pending: pending.length }, t)} open={open} onToggle={(only) => onSection?.('agentChanges', only, !open)}>
+      {applied.map(({ plan, step, name }) => (
+        <div key={plan.hash} className="hist" data-testid={`agent-change-${plan.hash.slice(7, 15)}`} {...ISOLATE}>
+          <span className="mono">{plan.appliedRevision}</span>
+          {` · ${t('agent.appliedBy', { change: describeStep(step, t, names) })} `}
+          <b>{name.lead}</b>
+          {` · ${name.steps}`}
+        </div>
+      ))}
+      {pending.map((n) => (
+        <div key={`pending-${n}`} className="hist" data-testid={`agent-pending-${n}`} {...ghostAttrs(view, [n])} {...ISOLATE}>
+          <span className="mono">{t('agent.step', { n })}</span>
+          {` · ${describeStep(view.plan!.steps[n - 1] ?? {}, t, names)} ${t('agent.pendingIn')} `}
+          <b>{reviewed?.lead ?? ''}</b>
+          {` · ${reviewed?.steps ?? ''}`}
+        </div>
+      ))}
+    </Section>
   );
 }
 
@@ -330,16 +332,56 @@ function Head() {
   );
 }
 
-// The Track tab, and the box of the left zone's Editor tab: Cubase's editor
-// Inspector, which is no feature of the usable release (UI redesign 2.1;
-// docs/harness/follow-ups.md), so the box stays empty through M5b. (The lower
-// zone's Editor tab is m5b-ui-editor-channel's, and another tab.)
-function Foot() {
+// inspector-a's empty state (#inspEmpty): the title, the sentence, the
+// project's facts (none before a session is read), Add Track with its key (only where the engine lists
+// track.add and the Shell can run it), and the first keys from the preset
+// (Record enable only with features.recording).
+function Empty({ client, onAddTrack }: { client: SessionClient; onAddTrack?: () => void }) {
   const t = useT();
+  const can = useCapabilities();
+  const snapshot = useSyncExternalStore((l) => client.model.subscribe(l), () => client.model.getSnapshot(), () => client.model.getSnapshot());
+  const facts = projectSummary(snapshot);
   return (
-    <div className="z-foot" data-part="inspector-tabs">
-      <span className="on">{t('tab.track')}</span>
-      <span aria-hidden="true" />
+    <div className="i-empty" data-testid="inspector-empty">
+      <h3>{t('inspector.empty.title')}</h3>
+      {t('inspector.empty.sentence')}
+      {facts ? (
+      <dl>
+        <dt>{t('inspector.empty.project')}</dt>
+        <dd dir={ISOLATE.dir} title={facts.name}>{facts.name}</dd>
+        <dt>{t('inspector.empty.tracks')}</dt>
+        <dd>{t('inspector.empty.counts', { tracks: facts.tracks, buses: facts.buses })}</dd>
+        <dt>{t('inspector.empty.length')}</dt>
+        <dd className="mono">{t('inspector.empty.lengthValue', { bars: facts.bars, time: facts.time })}</dd>
+        <dt>{t('inspector.empty.tempo')}</dt>
+        <dd className="mono">{facts.tempo}</dd>
+        <dt>{t('inspector.empty.rate')}</dt>
+        <dd className="mono">{t('status.sampleRate', { khz: facts.khz })}</dd>
+      </dl>
+      ) : null}
+      {onAddTrack && can.command('track.add') ? (
+        <button type="button" className="btn" data-testid="inspector-add-track" onClick={onAddTrack}>
+          <Icon name="plus" small />
+          {t('inspector.empty.addTrack')}
+          <kbd>{keyOf('track.add')}</kbd>
+        </button>
+      ) : null}
+      <ul>
+        <li>
+          <span>{t('inspector.empty.muteSolo')}</span>
+          <kbd>{`${keyOf('track.muteSelected')} / ${keyOf('track.soloSelected')}`}</kbd>
+        </li>
+        {can.feature('recording') ? (
+          <li>
+            <span>{t('inspector.empty.recordEnable')}</span>
+            <kbd>{keyOf('track.recordEnable')}</kbd>
+          </li>
+        ) : null}
+        <li>
+          <span>{t('inspector.empty.keyCommands')}</span>
+          <kbd>{t('inspector.empty.helpMenu')}</kbd>
+        </li>
+      </ul>
     </div>
   );
 }
@@ -354,7 +396,7 @@ function useOwnNotepad(client: SessionClient, given: NotepadStore | undefined): 
   return given ?? own!;
 }
 
-export function Inspector({ client, gestures, trackId, plans, notepad, notepadOpen = false, onNotepadToggle, automationOpen = false, onAutomationToggle, channelVisible = false, onEditChannel }: InspectorProps) {
+export function Inspector({ client, gestures, trackId, plans, notepad, sections = NO_SECTIONS, onSection, onAddTrack, channelVisible = false, onEditChannel }: InspectorProps) {
   const t = useT();
   const can = useCapabilities();
   const notes = useOwnNotepad(client, notepad);
@@ -369,7 +411,7 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
     return (
       <>
         <Head />
-        <Foot />
+        <Empty client={client} onAddTrack={onAddTrack} />
       </>
     );
   }
@@ -384,6 +426,19 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
   const gesturable = can.has('gesture.begin') && can.feature('gestures');
   const gainListed = gesturable && can.command('track.set_gain');
   const panListed = gesturable && can.command('track.set_pan');
+  const input = record !== null && recordable.input;
+  const output = routingListed(can);
+  const routingShown = input || output;
+  // The counts the automatic rule reads: the track's inserts and sends, the proposed ones too.
+  const counts = {
+    inserts: (track.inserts?.length ?? 0) + slotGhosts(view.ghosts, track.id).add.length,
+    sends: (track.sends?.length ?? 0) + sendGhosts(view.ghosts, track.id).add.length,
+    pending: 0,
+  };
+  const toggle = (section: InspectorSection): SectionToggle => {
+    const open = sectionOpen(section, sections, counts);
+    return { open, onToggle: (only) => onSection?.(section, only, !open) };
+  };
   // The swatch as the mockup styles it inline, in the track's colour.
   const swatch: CSSProperties = { width: 'var(--inspector-swatch)', height: 'var(--inspector-swatch)', borderRadius: 'var(--radius-s)', background: colour };
   // The shared rule draws the stripe in Vox Lead's colour (--track-6); here it is the selected track's.
@@ -404,19 +459,15 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
             <button type="button" className={`msr m${track.mute ? ' on' : ''}${mute ? ' ghost' : ''}`} {...(mute ? ghostAttrs(view, [mute.step], mute.mode) : {})} disabled={guard !== null} title={guard ?? undefined} data-testid="inspector-mute" data-part="inspector-mute" aria-label={t('strip.muteLabel', { track: track.name })} aria-pressed={track.mute} onClick={() => toggleTrack(client, track, 'track.set_mute')}>
               M
             </button>
-          ) : (
-            <Hold className="msr-box" />
-          )}
+          ) : null}
           {can.command('track.set_solo') ? (
             <button type="button" className={`msr s${track.solo ? ' on' : ''}${solo ? ' ghost' : ''}`} {...(solo ? ghostAttrs(view, [solo.step], solo.mode) : {})} disabled={guard !== null} title={guard ?? undefined} data-testid="inspector-solo" data-part="inspector-solo" aria-label={t('strip.soloLabel', { track: track.name })} aria-pressed={track.solo} onClick={() => toggleTrack(client, track, 'track.set_solo')}>
               S
             </button>
-          ) : (
-            <Hold className="msr-box" />
-          )}
-          {record && recordable.record ? <RecordEnable host={record} track={track} testId="inspector-record" part="inspector-record" /> : <Hold className="msr-box" />}
-          {record && recordable.monitor ? <MonitorButton host={record} track={track} /> : <Hold className="msr-box" />}
-          <ReadWrite channel={ref} name={track.name} readId="inspector-read" writeId="inspector-write" parts="inspector" />
+          ) : null}
+          {record && recordable.record ? <RecordEnable host={record} track={track} testId="inspector-record" part="inspector-record" /> : null}
+          {record && recordable.monitor ? <MonitorButton host={record} track={track} /> : null}
+          <ReadWrite channel={ref} name={track.name} readId="inspector-read" writeId="inspector-write" parts="inspector" leaveOut />
           {/* e (m5b-ui-editor-channel): the mockup's span.msr.e, at the row's end. */}
           <button
             type="button"
@@ -434,7 +485,7 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
         </div>
         <div className="i-row" data-part="inspector-volume">
           <span>{t('inspector.volume')}</span>
-          {gainListed ? <Slider kind="gain" track={track} gestures={gestures} testId="inspector-volume" label={t('strip.gainLabel', { track: track.name })} ghosts={ghosts.gain} view={view} /> : <Hold className="hs-box" />}
+          {gainListed ? <Slider kind="gain" track={track} gestures={gestures} testId="inspector-volume" label={t('strip.gainLabel', { track: track.name })} ghosts={ghosts.gain} view={view} /> : null}
           <ValueReadout
             tag="b"
             className="num"
@@ -450,7 +501,7 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
         </div>
         <div className="i-row" data-part="inspector-pan">
           <span>{t('strip.pan')}</span>
-          {panListed ? <Slider kind="pan" track={track} gestures={gestures} testId="inspector-pan" label={t('strip.panLabel', { track: track.name })} ghosts={ghosts.pan} view={view} /> : <Hold className="hs-box" />}
+          {panListed ? <Slider kind="pan" track={track} gestures={gestures} testId="inspector-pan" label={t('strip.panLabel', { track: track.name })} ghosts={ghosts.pan} view={view} /> : null}
           <ValueReadout
             tag="b"
             className="num"
@@ -465,22 +516,12 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
           />
         </div>
       </div>
-      {SECTIONS.map((name) => {
-        if (name === 'inserts' && pluginsListed(can)) return <InspectorInserts key={name} client={client} track={track} view={view} />;
-        if (name === 'routing') {
-          const input = record !== null && recordable.input;
-          const output = routingListed(can);
-          if (input || output) return <RoutingSection key={name} client={client} track={track} record={record} input={input} output={output} monitor={record !== null && recordable.monitor} />;
-        }
-        if (name === 'sends' && sendsListed(can)) return <InspectorSends key={name} client={client} gestures={gestures} track={track} view={view} />;
-        if (name === 'automation' && automation && automatable.read) {
-          return <AutomationSection key={name} host={automation} channel={ref} open={automationOpen} onToggle={onAutomationToggle ?? (() => undefined)} writable={automatable.write} />;
-        }
-        return <Hold key={name} className={SECTION_HOLDS[name]} />;
-      })}
-      <AgentChanges client={client} track={track} plans={plans} />
-      {can.command('track.set_notes') ? <Notepad track={track} store={notes} open={notepadOpen} onToggle={onNotepadToggle ?? (() => undefined)} /> : <Hold className={SECTION_HOLDS.notepad} />}
-      <Foot />
+      {routingShown ? <RoutingSection client={client} track={track} record={record} input={input} output={output} monitor={record !== null && recordable.monitor} {...toggle('routing')} /> : null}
+      {pluginsListed(can) ? <InspectorInserts client={client} track={track} view={view} {...toggle('inserts')} /> : null}
+      {sendsListed(can) ? <InspectorSends client={client} gestures={gestures} track={track} view={view} {...toggle('sends')} /> : null}
+      <AgentChanges client={client} track={track} plans={plans} stored={sections} onSection={onSection} />
+      {automation && automatable.read ? <AutomationSection host={automation} channel={ref} writable={automatable.write} {...toggle('automation')} /> : null}
+      {can.command('track.set_notes') ? <Notepad track={track} store={notes} {...toggle('notepad')} /> : null}
     </>
   );
 }

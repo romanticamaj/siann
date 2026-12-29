@@ -45,10 +45,10 @@
 // hidden from assistive technology; the shared rules' rows and columns, or
 // the --ms-w / --ms-h of the button it stands for, size it.
 //
-// The Channel zone (m5b-ui-editor-channel; UI redesign 2.1) shows the same
-// component for the selected track (variant 'channel'): without
-// data-part-item, so the MixConsole's strip-N numbering does not shift, and
-// with every test id prefixed channel-, so no id is its MixConsole twin's.
+// The Channel zone is channel-a's own column since m5c-ui-channel-inspector
+// (ChannelZone.tsx), built of this file's parts (Fader, PanRow, Meter,
+// PeakValue, Scale) with its test ids prefixed channel-; a strip drawn here
+// is the MixConsole's.
 //
 // The plan under review (m5b-ui-ghosts; UI redesign 4.2) adds to a strip what
 // strip() draws for it: a gain change's step badge, the line from the real cap
@@ -124,8 +124,6 @@ export interface StripProps {
   // A press on the MixConsole strip's name tag or blank area (m5c-ui-mixconsole):
   // the track and the track list's selection mode (strip-select.ts).
   readonly onSelect?: (trackId: string, mode: TrackSelectMode) => void;
-  // The MixConsole's strip, or the Channel zone's (m5b-ui-editor-channel).
-  readonly variant?: 'mixer' | 'channel';
   // e: lit while the Channel zone shows this track; a press reports the track.
   readonly editLit?: boolean;
   readonly onEdit?: (trackId: string) => void;
@@ -426,13 +424,12 @@ export function PanRow({ id, name, value, entityRef, gestures, listed, disabledR
 }
 
 // One of a track strip's racks, when the engine can show it (the strips are
-// given only those; the empty box is the fallback). prefix goes before its
-// test ids (the Channel zone's strip).
-function TrackRack({ client, gestures, track, rack, view, prefix }: { client: SessionClient; gestures: GestureController; track: TrackEntity; rack: Rack; view: GhostView; prefix: string }) {
+// given only those; the empty box is the fallback).
+function TrackRack({ client, gestures, track, rack, view }: { client: SessionClient; gestures: GestureController; track: TrackEntity; rack: Rack; view: GhostView }) {
   const can = useCapabilities();
-  if (rack === 'inserts' && pluginsListed(can)) return <InsertRack client={client} owner={{ kind: 'track', id: track.id, name: track.name, inserts: track.inserts }} view={view} prefix={prefix} />;
-  if (rack === 'routing' && routingListed(can)) return <RoutingRack client={client} owner={{ kind: 'track', id: track.id }} name={track.name} prefix={prefix} input={<InputSlot track={track} prefix={prefix} />} />;
-  if (rack === 'sends' && sendsListed(can)) return <SendRack client={client} gestures={gestures} track={track} view={view} prefix={prefix} />;
+  if (rack === 'inserts' && pluginsListed(can)) return <InsertRack client={client} owner={{ kind: 'track', id: track.id, name: track.name, inserts: track.inserts }} view={view} />;
+  if (rack === 'routing' && routingListed(can)) return <RoutingRack client={client} owner={{ kind: 'track', id: track.id }} name={track.name} input={<InputSlot track={track} />} />;
+  if (rack === 'sends' && sendsListed(can)) return <SendRack client={client} gestures={gestures} track={track} view={view} />;
   return <EmptyRack rack={rack} />;
 }
 
@@ -453,7 +450,7 @@ export const STEP_BADGE: CSSProperties = {
   top: 'calc(var(--strip-gain-step-top) - var(--strip-inserts-h) - var(--strip-pan-h) - var(--strip-row-h))',
 };
 
-export const Strip = memo(function Strip({ trackId, client, gestures, selected = false, racks = DEFAULT_RACKS, variant = 'mixer', editLit = false, onEdit, onSelect }: StripProps) {
+export const Strip = memo(function Strip({ trackId, client, gestures, selected = false, racks = DEFAULT_RACKS, editLit = false, onEdit, onSelect }: StripProps) {
   const t = useT();
   const can = useCapabilities();
   const record = useRecordHost();
@@ -463,9 +460,6 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
   const view = useGhostView();
   const guard = useEditGuard();
   if (!track) return null;
-  // The Channel zone's strip: its test ids prefixed, no data-part-item.
-  const prefix = variant === 'channel' ? 'channel-' : '';
-  const tid = (id: string) => `${prefix}${id}`;
   const ghosts = trackGhosts(view.ghosts, trackId);
   const gain = ghosts.gain.at(-1);
   const mute = ghosts.mute.at(-1);
@@ -480,15 +474,15 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
   return (
     <div
       className={classes}
-      data-testid={tid(`mixer-strip-${trackId}`)}
-      data-part-item={variant === 'channel' ? undefined : 'strip'}
+      data-testid={`mixer-strip-${trackId}`}
+      data-part-item="strip"
       role="group"
       aria-label={track.name}
       data-racks={racks.length}
       style={style}
       {...(ghosts.steps.length > 0 ? ghostAttrs(view, ghosts.steps) : {})}
       onPointerDown={
-        variant === 'mixer' && onSelect
+        onSelect
           ? (event) => {
               const mode = stripPressMode(event);
               if (mode) onSelect(trackId, mode);
@@ -497,9 +491,9 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
       }
     >
       {racks.map((rack) => (
-        <TrackRack key={rack} client={client} gestures={gestures} track={track} rack={rack} view={view} prefix={prefix} />
+        <TrackRack key={rack} client={client} gestures={gestures} track={track} rack={rack} view={view} />
       ))}
-      <PanRow id={track.id} name={track.name} value={track.pan} entityRef={ref} gestures={gestures} listed={panListed} ghost={ghosts.pan.at(-1)} view={view} prefix={prefix} />
+      <PanRow id={track.id} name={track.name} value={track.pan} entityRef={ref} gestures={gestures} listed={panListed} ghost={ghosts.pan.at(-1)} view={view} />
       <div className="btns" data-part-of="buttons">
         {mute && mute.step > 0 ? (
           <span className="stepn" data-part-of="mute-step-ghost" {...ghostAttrs(view, [mute.step])} style={{ position: 'absolute', zIndex: 2, left: 0 }} onClick={() => view.pin(mute.step)}>
@@ -512,14 +506,14 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
           </span>
         ) : null}
         {can.command('track.set_mute') ? (
-          <button type="button" className={`msr m${track.mute ? ' on' : ''}${mute ? ' ghost' : ''}`} data-testid={tid(`mute-${trackId}`)} data-part-of="mute" {...(mute?.mode ? { 'data-ghost-mode': mute.mode } : {})} disabled={guard !== null} title={guard ?? undefined} aria-label={t('strip.muteLabel', { track: track.name })} aria-pressed={track.mute} onClick={() => toggleTrack(client, track, 'track.set_mute')}>
+          <button type="button" className={`msr m${track.mute ? ' on' : ''}${mute ? ' ghost' : ''}`} data-testid={`mute-${trackId}`} data-part-of="mute" {...(mute?.mode ? { 'data-ghost-mode': mute.mode } : {})} disabled={guard !== null} title={guard ?? undefined} aria-label={t('strip.muteLabel', { track: track.name })} aria-pressed={track.mute} onClick={() => toggleTrack(client, track, 'track.set_mute')}>
             M
           </button>
         ) : (
           <Hold className="msr-box" />
         )}
         {can.command('track.set_solo') ? (
-          <button type="button" className={`msr s${track.solo ? ' on' : ''}${solo ? ' ghost' : ''}`} data-testid={tid(`solo-${trackId}`)} data-part-of="solo" {...(solo?.mode ? { 'data-ghost-mode': solo.mode } : {})} disabled={guard !== null} title={guard ?? undefined} aria-label={t('strip.soloLabel', { track: track.name })} aria-pressed={track.solo} onClick={() => toggleTrack(client, track, 'track.set_solo')}>
+          <button type="button" className={`msr s${track.solo ? ' on' : ''}${solo ? ' ghost' : ''}`} data-testid={`solo-${trackId}`} data-part-of="solo" {...(solo?.mode ? { 'data-ghost-mode': solo.mode } : {})} disabled={guard !== null} title={guard ?? undefined} aria-label={t('strip.soloLabel', { track: track.name })} aria-pressed={track.solo} onClick={() => toggleTrack(client, track, 'track.set_solo')}>
             S
           </button>
         ) : (
@@ -528,7 +522,7 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
         <button
           type="button"
           className={`msr e${editLit ? ' on' : ''}`}
-          data-testid={tid(`edit-${trackId}`)}
+          data-testid={`edit-${trackId}`}
           data-part-of="edit"
           aria-label={t('strip.editLabel', { track: track.name })}
           title={t('strip.editLabel', { track: track.name })}
@@ -546,11 +540,11 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
         ) : null}
         <Scale />
         {faderListed ? (
-          <Fader entityRef={ref} value={track.gainMilliDb} id={trackId} label={t('strip.gainLabel', { track: track.name })} gestures={gestures} ghosts={ghosts.gain} view={view} prefix={prefix} />
+          <Fader entityRef={ref} value={track.gainMilliDb} id={trackId} label={t('strip.gainLabel', { track: track.name })} gestures={gestures} ghosts={ghosts.gain} view={view} />
         ) : (
           <div aria-hidden="true" />
         )}
-        <Meter meterRef={ref} testId={tid(`meter-${trackId}`)} />
+        <Meter meterRef={ref} testId={`meter-${trackId}`} />
       </div>
       <div className="readout" data-part-of="readout">
         <ValueReadout
@@ -558,34 +552,34 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
           entityRef={ref}
           value={track.gainMilliDb}
           gestures={gestures}
-          testId={tid(`fader-value-${trackId}`)}
+          testId={`fader-value-${trackId}`}
           label={t('strip.levelLabel', { track: track.name })}
-          typing={faderListed ? { testId: tid(`gain-input-${trackId}`), label: t('strip.gainInput', { track: track.name }) } : undefined}
+          typing={faderListed ? { testId: `gain-input-${trackId}`, label: t('strip.gainInput', { track: track.name }) } : undefined}
         />
         {gain ? (
-          <span className="to" data-testid={tid(`fader-value-${trackId}-ghost`)} {...ghostAttrs(view, [gain.step], gain.mode)}>
+          <span className="to" data-testid={`fader-value-${trackId}-ghost`} {...ghostAttrs(view, [gain.step], gain.mode)}>
             {`→ ${formatDb(gain.after).replace(/ dB$/, '')}`}
           </span>
         ) : (
-          <PeakValue meterRef={ref} testId={tid(`peak-value-${trackId}`)} label={t('strip.peakLabel', { track: track.name })} />
+          <PeakValue meterRef={ref} testId={`peak-value-${trackId}`} label={t('strip.peakLabel', { track: track.name })} />
         )}
       </div>
       {recordHost || readListed ? (
         <div className="btns" data-part-of="automation">
-          <ReadWrite channel={ref} name={track.name} readId={tid(`strip-read-${trackId}`)} writeId={tid(`strip-write-${trackId}`)} parts="of" />
-          {recordHost ? <RecordEnable host={recordHost} track={track} testId={tid(`strip-record-${trackId}`)} partOf="record" /> : <Hold className="msr-box" />}
+          <ReadWrite channel={ref} name={track.name} readId={`strip-read-${trackId}`} writeId={`strip-write-${trackId}`} parts="of" />
+          {recordHost ? <RecordEnable host={recordHost} track={track} testId={`strip-record-${trackId}`} partOf="record" /> : <Hold className="msr-box" />}
         </div>
       ) : (
         <div className="btns" aria-hidden="true" />
       )}
       <div
         className="nametag"
-        data-testid={tid(`strip-name-${trackId}`)}
+        data-testid={`strip-name-${trackId}`}
         data-part-of="name"
         dir={ISOLATE.dir}
         style={{ ...ISOLATE.style }}
         title={renameTitle(track.name, rename?.after)}
-        {...(variant === 'mixer' && onSelect
+        {...(onSelect
           ? {
               role: 'button',
               tabIndex: 0,
