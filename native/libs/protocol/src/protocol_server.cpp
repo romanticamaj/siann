@@ -1080,6 +1080,9 @@ struct ProtocolServer::Impl {
         // One POST /v0/pair from match to use, and a revocation with the voiding
         // of the revoked client's code. Never taken under `Impl::mutex` or with it.
         std::mutex pairMutex;
+        // Command thread: when clients.json was last tried while it was behind
+        // (kLanStateRetry).
+        std::optional<std::chrono::steady_clock::time_point> stateTried;
     };
     std::unique_ptr<LanMode> lan;
 
@@ -1565,7 +1568,13 @@ struct ProtocolServer::Impl {
             const Value given = body->name ? Value(*body->name) : Value(nullptr);
             name = detail::sanitizeClientName(&given, "LAN client");
         }
-        std::optional<detail::LanClients::Paired> paired = lan->clients.add(code->scope, name);
+        std::optional<detail::LanClients::Paired> paired;
+        try {
+            paired = lan->clients.add(code->scope, name);
+        } catch (const detail::LanStateError&) {
+            // Nobody was paired and the code is not used up.
+            return jsonResponse(500, httpError("lan_state_unusable", "the paired clients could not be stored"));
+        }
         if (!paired) {
             return jsonResponse(403, httpError("lan_client_limit", "16 clients are paired; revoke one first"));
         }
@@ -1683,18 +1692,47 @@ struct ProtocolServer::Impl {
         // lan.revoke
         onlyParams(request.params, {"clientId"}, method);
         const std::string& clientId = requireString(request.params, "clientId", method);
+        detail::LanClients::Revocation revocation;
+        std::exception_ptr failed;
         {
             // One step for POST /v0/pair, which holds pairMutex from the match to
             // the new client: it cannot use this client's code between the
             // removal and the voiding.
             std::lock_guard lock(lan->pairMutex);
-            if (!lan->clients.revoke(clientId).removed) {
-                throw ProtocolError("not_found", "lan.revoke: no paired client " + clientId);
+            try {
+                revocation = lan->clients.revoke(clientId);
+            } catch (...) {
+                failed = std::current_exception();
             }
+            // Whatever the write did: the code this client made is void, and
+            // below its sockets close.
             lan->pairing.cancelMadeBy(clientId);
         }
+        lan->stateTried = steadyNow();
         closeRemovedLanClients();
-        return success(request.requestId, Value(Object{}));
+        if (failed) {
+            std::rethrow_exception(failed);
+        }
+        if (!revocation.removed) {
+            throw ProtocolError("not_found", "lan.revoke: no paired client " + clientId);
+        }
+        // durable false: the client is refused from now on, and clients.json
+        // still names it; the write is tried again (flushLanState).
+        return success(request.requestId, Value(Object{{"durable", Value(revocation.durable)}}));
+    }
+
+    // Command thread, each pump: clients.json again while it is behind the
+    // clients in memory, at most once per kLanStateRetry.
+    void flushLanState() {
+        if (!lan || !lan->clients.dirty()) {
+            return;
+        }
+        const auto now = steadyNow();
+        if (lan->stateTried && now - *lan->stateTried < detail::kLanStateRetry) {
+            return;
+        }
+        lan->stateTried = now;
+        lan->clients.flush();
     }
 
     // Any thread: an MCP tool call into the inbox, under the current session.
@@ -4813,6 +4851,7 @@ struct ProtocolServer::Impl {
         publishEndedPasses();
         syncArmState();
         closeRemovedLanClients();
+        flushLanState();
         finishImports();
         finishRecovers();
         finishBounces();
@@ -4932,6 +4971,9 @@ void ProtocolServer::stop() {
         impl_->loopback.stop();
         if (impl_->lan) {
             impl_->lan->options.transport->stop();
+            // The last chance before a restart reads the file: a removal that
+            // is not on disk yet is tried once more.
+            impl_->lan->clients.flush();
         }
         impl_->started = false;
     }

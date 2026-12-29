@@ -141,9 +141,11 @@ public:
     LanClients(std::filesystem::path file, WallClock clock, RandomSource random, StateWriter writer = {});
 
     // Reads the file (absent: no clients) and drops the expired clients. A file
-    // that does not parse is LanLaunchError lan_state_unusable.
+    // that does not parse, or that cannot be written without the clients that
+    // expired, is LanLaunchError lan_state_unusable: the launch fails closed.
     void load();
-    // Removes every client (--lan-forget-clients) and writes the file.
+    // Removes every client (--lan-forget-clients) and writes the file;
+    // LanLaunchError lan_state_unusable when it cannot be written.
     void forgetAll();
 
     struct Paired {
@@ -186,7 +188,10 @@ public:
 
 private:
     void expireLocked();
-    void saveLocked();
+    // Writes the file and returns whether it holds the clients in memory now.
+    // Never throws: a failed write leaves `dirty_` set for the next try.
+    bool saveLocked();
+    void writeLocked();
 
     std::filesystem::path file_;
     WallClock clock_;
@@ -195,6 +200,12 @@ private:
     std::mutex mutex_;
     std::vector<LanClient> clients_;
     std::vector<std::string> removed_;
+    // Set before every write and cleared only by one that succeeded: while it
+    // is set the file is behind the clients in memory.
+    bool dirty_ = false;
+    // The ids removed since the file was last written: lan.revoke of one of
+    // them is a revocation that is not durable yet, not an unknown client.
+    std::vector<std::string> unwritten_;
 };
 
 // ---- Scopes (lan_scopes.cpp) ----------------------------------------------

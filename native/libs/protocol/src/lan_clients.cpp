@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <array>
+#include <exception>
 #include <filesystem>
+#include <iostream>
 #include <string>
 #include <system_error>
 
@@ -118,10 +120,11 @@ void LanClients::load() {
         }
         clients_.push_back(std::move(client));
     }
-    const std::size_t before = clients_.size();
     expireLocked();
-    if (clients_.size() != before) {
-        saveLocked();
+    if (dirty_) {
+        // A client that expired is still in the file, and the next launch may
+        // not see it as expired (a clock set back): no listener over that.
+        unusable(file_, "cannot be written without the expired clients");
     }
 }
 
@@ -129,9 +132,12 @@ void LanClients::forgetAll() {
     std::lock_guard lock(mutex_);
     for (const LanClient& client : clients_) {
         removed_.push_back(client.clientId);
+        unwritten_.push_back(client.clientId);
     }
     clients_.clear();
-    saveLocked();
+    if (!saveLocked()) {
+        unusable(file_, "cannot be written without the forgotten clients");
+    }
 }
 
 std::optional<LanClients::Paired> LanClients::add(LanScope scope, std::string name) {
@@ -154,8 +160,15 @@ std::optional<LanClients::Paired> LanClients::add(LanScope scope, std::string na
     }
     const std::string now = formatUtc(clock_());
     out.client = LanClient{std::move(id), std::move(name), scope, tokenHash(out.token), now, now};
+    const bool behind = dirty_;
     clients_.push_back(out.client);
-    saveLocked();
+    if (!saveLocked()) {
+        // Not paired: a client the file does not hold would vanish at the next
+        // restart. The file is as far behind as it was before.
+        clients_.pop_back();
+        dirty_ = behind;
+        throw LanStateError(file_.string() + ": the new client could not be written");
+    }
     return out;
 }
 
@@ -177,6 +190,8 @@ std::optional<LanClient> LanClients::authenticate(std::string_view token) {
     const auto seen = parseUtc(found->lastSeenAt);
     if (!seen || now - *seen >= kSeenGranularity) {
         found->lastSeenAt = formatUtc(now);
+        // A failed write only leaves the file with an older lastSeenAt (the
+        // token would expire sooner, not later); it is tried again.
         saveLocked();
     }
     return *found;
@@ -198,20 +213,28 @@ LanClients::Revocation LanClients::revoke(std::string_view clientId) {
     const auto it = std::find_if(clients_.begin(), clients_.end(),
                                  [&](const LanClient& client) { return client.clientId == clientId; });
     if (it == clients_.end()) {
-        return Revocation{false, true};
+        // Removed already, perhaps by a revocation whose write failed: that
+        // write is tried again, and the caller learns whether it is on disk.
+        const bool known = std::find(unwritten_.begin(), unwritten_.end(), clientId) != unwritten_.end();
+        const bool durable = !dirty_ || saveLocked();
+        return Revocation{known, durable};
     }
+    // Out of memory first: from here the token and the id are refused, whatever
+    // the write does.
     removed_.push_back(it->clientId);
+    unwritten_.push_back(it->clientId);
     clients_.erase(it);
-    saveLocked();
-    return Revocation{true, true};
+    return Revocation{true, saveLocked()};
 }
 
 bool LanClients::dirty() {
-    return false;
+    std::lock_guard lock(mutex_);
+    return dirty_;
 }
 
 bool LanClients::flush() {
-    return true;
+    std::lock_guard lock(mutex_);
+    return !dirty_ || saveLocked();
 }
 
 std::vector<LanClient> LanClients::list() {
@@ -251,6 +274,7 @@ void LanClients::expireLocked() {
                                           return false;
                                       }
                                       removed_.push_back(client.clientId);
+                                      unwritten_.push_back(client.clientId);
                                       return true;
                                   }),
                    clients_.end());
@@ -259,7 +283,29 @@ void LanClients::expireLocked() {
     }
 }
 
-void LanClients::saveLocked() {
+bool LanClients::saveLocked() {
+    // Behind until the write has succeeded: a write that throws must not leave
+    // the file looking current.
+    const bool wasBehind = dirty_;
+    dirty_ = true;
+    try {
+        writeLocked();
+    } catch (const std::exception& e) {
+        if (!wasBehind) {
+            // Once per failure, not per retry. No token and no hash.
+            std::cerr << "siann-engine: lan: the paired clients could not be written (" << e.what()
+                      << "); a client removed since would be read back by a restart until a write succeeds\n";
+        }
+        return false;
+    } catch (...) {
+        return false;
+    }
+    dirty_ = false;
+    unwritten_.clear();
+    return true;
+}
+
+void LanClients::writeLocked() {
     Array list;
     for (const LanClient& client : clients_) {
         list.push_back(Value(Object{{"clientId", Value(client.clientId)},
