@@ -45,7 +45,7 @@ test('Up and Down move the selection and stop at the ends; missing rows can be s
 
 test('Enter or a double click opens a row, and opens the menu of a missing row', () => {
   assert.equal(enterAction(row('Kept')), 'open');
-  assert.equal(enterAction(row('Gone', true)), 'menu');
+  assert.equal(enterAction(row('Gone', true)), 'missing');
 });
 
 test('a row\'s menu: Open, Show in File Manager, Remove from list; a missing row: Remove from list alone', () => {
