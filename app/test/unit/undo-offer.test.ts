@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
-import { UndoOffer } from '../../src/renderer/model/undo-offer';
+import { removeWithUndo, UndoOffer } from '../../src/renderer/model/undo-offer';
 
 class Head {
   revision: string | null = 'r10';
@@ -126,4 +126,19 @@ test('a press after the head moved undoes nothing', () => {
   assert.equal(r.undos(), 0);
   r.toasts.act(id);
   assert.equal(r.undos(), 0);
+});
+
+// command.execute's result names its revision as {id} (protocol-v1): the
+// offer reads the id, as it reads a bare string.
+test('removeWithUndo sends the command and offers Undo on the revision the result names', async () => {
+  for (const revision of [{ id: 'r11', parent: 'r10' }, 'r11']) {
+    const r = rig();
+    const sent: unknown[] = [];
+    const client = { execute: async (commands: readonly unknown[]) => (sent.push(commands), { revision }) };
+    assert.equal(removeWithUndo(client, r.offer, { commands: [{ op: 'track.remove', trackId: 'trk_a' }] }, () => ({ text: 'Removed track “Vox”', detail: '' })), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(sent, [[{ op: 'track.remove', trackId: 'trk_a' }]]);
+    assert.deepEqual(r.shown(), [['Removed track “Vox”', 'done', 'Undo']], JSON.stringify(revision));
+  }
+  assert.equal(removeWithUndo({ execute: async () => ({}) }, null, null, () => ({ text: '', detail: '' })), false);
 });
