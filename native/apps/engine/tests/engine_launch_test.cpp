@@ -715,6 +715,25 @@ TEST_CASE("a --lan-state that names the bundle in another case is a usage error"
 #endif
 }
 
+TEST_CASE("a --lan-state with .. after a missing name is a usage error, and one outside the bundle is used resolved",
+          "[engine][launch][lan]") {
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    expectLanStateRefused(bundle, dir.path() / "missing" / ".." / "state");
+    expectLanStateRefused(bundle, dir.path() / "missing" / ".." / "Song.siann" / "lan");
+    CHECK_FALSE(fs::exists(dir.path() / "missing"));
+    CHECK_FALSE(fs::exists(dir.path() / "state"));
+
+    // ".." through names that exist is resolved, and the state lands there.
+    fs::create_directories(dir.path() / "there");
+    PipedProcess child(SIANN_ENGINE_EXE,
+                       withArgs(launchArgs(bundle), {"--lan", "--lan-state", utf8(dir.path() / "there" / ".." / "state"),
+                                                     "--lan-host", "127.0.0.1"}));
+    REQUIRE(child.firstLine().has_value());
+    CHECK(holdsLanState(dir.path() / "state"));
+    CHECK_FALSE(holdsLanState(bundle));
+}
+
 TEST_CASE("a --lan-state reached through a link into the bundle is a usage error", "[engine][launch][lan]") {
     TempDir dir;
     const fs::path bundle = dir.path() / "Song.siann";
@@ -733,6 +752,13 @@ TEST_CASE("a --lan-state reached through a link into the bundle is a usage error
     expectLanStateRefused(bundle, toBundle / "lan");
     expectLanStateRefused(bundle, toInner);
     expectLanStateRefused(bundle, toInner / "lan" / "state");
+    // ".." after a name that does not exist: nothing resolves the link behind
+    // it, so the path that would be checked is not the path that would be used.
+    expectLanStateRefused(bundle, dir.path() / "missing" / ".." / "to-inner" / "x");
+    expectLanStateRefused(bundle, dir.path() / "missing" / "deeper" / ".." / ".." / "to-bundle" / "x");
+    CHECK_FALSE(fs::exists(bundle / "inner" / "x"));
+    CHECK_FALSE(fs::exists(bundle / "x"));
+    CHECK_FALSE(fs::exists(dir.path() / "missing"));
     CHECK_FALSE(fs::exists(bundle / "lan"));
     CHECK_FALSE(fs::exists(bundle / "inner" / "lan"));
     CHECK_FALSE(holdsLanState(bundle));
