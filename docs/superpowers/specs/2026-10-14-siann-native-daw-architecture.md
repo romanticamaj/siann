@@ -492,9 +492,11 @@ years. Milestones are designed so that something useful exists at every stage.
   `launching` when it spawns one, `running` at the ready line and `gave-up` with the
   exit code and the last stderr lines; `retryNow()` cancels a scheduled restart and
   launches at once, and after a give-up resets the restart count and launches again.
-  The shell sends each state to the window (IPC `siann:engine:state`, and an invoke
-  of the same name for the current one) and runs `retryNow()` on `siann:engine:retry`;
-  both check that the sender is the window's own page, as every project handler does.
+  The shell sends each state to the window (IPC `siann:engine:state-changed`, and the
+  invoke `siann:engine:state` for the current one) and runs `retryNow()` on
+  `siann:engine:retry`; both check that the sender is the window's own page, as every
+  project handler does. The preload bridge passes them as `window.siann.engine.state()`,
+  `onState` and `retry()`, checking each state's shape again.
   The give-up has no native message box any more: the window's banner says it.
 - The close question (m5c-ui-feedback-window). While the renderer says it records
   (`siann:power:recording`, the power-save signal), the window's close is held: the shell
@@ -504,7 +506,8 @@ years. Milestones are designed so that something useful exists at every stage.
   within 5 s, so a wedged renderer never keeps the window open. The window sends
   `siann:window:close-shown` as it shows the question: it is alive, so the bound is
   lifted and the user answers in their own time. Quitting from the application menu
-  goes through the same close.
+  goes through the same close. The preload bridge's `window.siann.window` carries
+  them: `onCloseAsked`, `closeShown()` and `answerClose(close)`.
 - Ending the engine: the engine catches SIGTERM and only sets a flag its main
   thread polls, so neither stdin EOF nor SIGTERM ends a wedged engine. On quit the
   shell closes the engine's stdin and sends SIGKILL after 5 s. A launch that writes
