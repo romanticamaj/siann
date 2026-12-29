@@ -692,7 +692,7 @@ test('UX screenshot tour', async () => {
   await shoot(page, 'Fader drag held', `Bass fader held mid-drag (pointer down) at ${held} from ${startValue}: the cap, the level value and the tooltip show the gesture's value; no revision is committed until release. The MixConsole is the mockup's strip() (m5-ui-port-mixer-strip): the insert rack (m5b-ui-inserts-master: Vox Lead's SIANN Test Plugin, whose bypass, e and Remove show while the slot is hovered or focused, and the empty + slots), pan knob, M and S, the dB scale, the fader with its unity line, two meter channels, the level and peak readout and the name tag; the automation row is an empty box. The lower zone's tab row ends with the rack switches Routing, Inserts and Sends (m5b-ui-sends-buses), Inserts lit: one rack at a time in the strips' rack row. The Inspector's Routing section (In and Out rows) and its Sends section (+ Add send) are the mockup's sec().`);
   await page.mouse.up();
   await expect(page.getByTestId('fader-value-trk_bass')).toHaveText(held);
-  await shoot(page, 'Fader released', `Bass fader released: one revision committed at ${held}; the strip's cap and readout show it. The master strip has its fader at 0.0 dB (m5b-ui-inserts-master), its meter, its level and peak value and its name; its M, rack and e are M6c's and their boxes stay empty. The lower zone's tab row ends with the rack switches Routing, Inserts and Sends (m5b-ui-sends-buses), Inserts lit: one rack at a time in the strips' rack row.`);
+  await shoot(page, 'Fader released', `Bass fader released: one revision committed at ${held}; the strip's cap and readout show it. The master strip has its insert rack with two empty + slots, M and e (m6c-ui-master-channel), its fader at 0.0 dB (m5b-ui-inserts-master), its meter, its level and peak value, R and W and its name. The lower zone's tab row ends with the rack switches Routing, Inserts and Sends (m5b-ui-sends-buses), Inserts lit: one rack at a time in the strips' rack row.`);
   await scrollTop();
 
   // ---- 5. A clip selected, mid-move, and moved.
@@ -2650,7 +2650,7 @@ test('MixConsole tour (m5c-ui-mixconsole)', async () => {
     await shoot(
       page,
       'MixConsole: two racks lit',
-      'mixconsole-a: the rack switches as a labelled segmented control, Inserts and Sends lit (two at most; a third lit drops the earliest), each strip showing its insert rack and then its sends rack in boxes of the same height, Vox Lead\'s sends to Verb and Delay, a bus\'s Sends and the master\'s racks empty boxes. The scale reads +6, 0, -6, -12, -24, -40, -60 with signs; at the default 280 px the labels that would collide leave. The master stays at the right with a shadow on its left. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/mixconsole-a.png.',
+      'mixconsole-a: the rack switches as a labelled segmented control, Inserts and Sends lit (two at most; a third lit drops the earliest), each strip showing its insert rack and then its sends rack in boxes of the same height, Vox Lead\'s sends to Verb and Delay, a bus\'s Sends and the master\'s Sends empty boxes, the master\'s Inserts its insert rack (m6c-ui-master-channel). The scale reads +6, 0, -6, -12, -24, -40, -60 with signs; at the default 280 px the labels that would collide leave. The master stays at the right with a shadow on its left. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/mixconsole-a.png.',
       { number: next(), ...feature },
     );
     // The lower zone at 372 px: the fader grows to two cap heights and the scale shows every label.
@@ -3570,4 +3570,67 @@ test('Messages, disconnection and About tour (m5c-ui-feedback-window)', async ()
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: messages, disconnection, About, the dialogs and Window > Language states to ${number - 1} in ${OUT}`);
+});
+
+// The master's M, insert rack and e (m6c-ui-master-channel; UI redesign 3.4;
+// 10.11, 28): five states appended after the others, their numbers from the
+// highest so far plus one. The insert and the picker need the test plugin.
+const MASTER_CHANNEL_FEATURE = 'm6c-ui-master-channel';
+
+test('Master channel tour (m6c-ui-master-channel)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== MASTER_CHANNEL_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(124, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: MASTER_CHANNEL_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-master-channel-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), TEST_PLUGIN ? { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(TEST_PLUGIN)]) } : {});
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
+    await waveformsDrawn();
+    engine = await engineClient(page);
+    const master = page.getByTestId('mixer-strip-master');
+    await expect(master.locator('.ins[data-part-of="inserts"] .slot.empty')).toHaveCount(2);
+    await shoot(page, 'Master: M, e and the insert rack', 'The pinned master strip: its insert rack with two empty + slots, the LUFS-S row, M and e in its buttons row (the old mockup\'s master, lines 199-208), its fader, meter, readout, R and W and its name. Reference: mockup.png (the master strip).', { number: next(), ...feature });
+    await page.getByTestId('strip-master-mute').click();
+    await expect(page.getByTestId('strip-master-mute')).toHaveAttribute('aria-pressed', 'true');
+    await shoot(page, 'Master: muted', 'M pressed: one master.set_mute, one revision; M lit as a track\'s M is. The master outputs silence while every meter before it keeps running. App-only state: the review reads it by eye.', { number: next(), ...feature });
+    await engine.call('session.undo');
+    await expect(page.getByTestId('strip-master-mute')).toHaveAttribute('aria-pressed', 'false');
+    if (TEST_PLUGIN) {
+      const install = await testPluginInstall(engine);
+      await master.locator('.slot.empty').first().click();
+      const picker = page.getByTestId('plugin-picker');
+      await expect(picker).toBeVisible();
+      await expect(page.getByTestId('picker-install').first()).toBeVisible();
+      await shoot(page, 'Master: the picker at its slot', 'The master\'s empty slot opens the plugin picker at the slot, "Insert on Master · slot 1": the search field, the recently used and the installed plugins. Reference: mix-ai/shots/inserts-a.png (the picker).', { number: next(), ...feature });
+      await page.keyboard.press('Escape');
+      await expect(picker).toBeHidden();
+      await engine.call('plugin.instantiate', { master: true, index: 0, descriptor: { format: install.format, path: install.path } });
+      await expect(master.locator('.slot:not(.empty)')).toHaveCount(1);
+      await shoot(page, 'Master: an insert', 'A plugin on the master (plugin.instantiate {master: true}): the track strips\' slot, its bypass dot, its name, then one empty + slot; a double-click or Enter opens its editor, its menu has Replace and Remove. Reference: mockup.png (the master\'s Limiter slot).', { number: next(), ...feature });
+    }
+    await page.getByTestId('strip-master-edit').click();
+    await expect(page.getByTestId('channel-mixer-strip-master')).toBeVisible();
+    await expect(page.getByTestId('strip-master-edit')).toHaveAttribute('aria-pressed', 'true');
+    await shoot(page, 'Master: e and the Channel zone on the master', 'The master\'s e lit: the Channel zone shows the master (its head, Inserts with every slot and "+ Insert", M R W, the fader, its readout and the name), the track selection unchanged and no track\'s e lit. Reference: mix-ai/shots/channel-a.png.', { number: next(), ...feature });
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: master channel states to ${number - 1} in ${OUT}`);
 });

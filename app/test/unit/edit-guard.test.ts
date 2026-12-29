@@ -109,6 +109,8 @@ test('the table of structural ops', () => {
     'group.adjust_gain',
     'group.set_mute',
     'group.set_solo',
+    // m6c-ui-master-channel: the master's M commits onto main, as a bus's M does.
+    'master.set_mute',
   ];
   // A plugin's editor window, the registry and an approval change no session.
   for (const op of ['plugin.open_editor', 'plugin.close_editor', 'plugin.registry', 'plugin.approve', 'master.set_gain']) assert.equal(isStructural(op), false, op);

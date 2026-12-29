@@ -80,6 +80,23 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
   const noMaster = read('capabilities-no-master.json');
   assert.equal(capabilitySelector(noMaster).feature('masterGain'), false);
   assert.equal(capabilitySelector(noMaster).command('master.set_gain'), true, 'only the feature is left out');
+  // m6c-ui-master-channel: the reduced fixtures of the master's mute and inserts are the full one less what they drop.
+  const noMasterMute = read('capabilities-no-master-mute.json');
+  assert.deepEqual(FULL.features?.masterMute, true);
+  assert.deepEqual(FULL.features?.masterInserts, true);
+  assert.ok(FULL.commands?.includes('master.set_mute'));
+  assert.deepEqual(
+    { ...noMasterMute, commands: [...(noMasterMute.commands ?? []), 'master.set_mute'].sort(), features: { ...noMasterMute.features, masterMute: true } },
+    { ...FULL, commands: [...(FULL.commands ?? [])].sort(), features: { ...FULL.features } },
+    'the no-master-mute fixture is the full one less features.masterMute and master.set_mute',
+  );
+  assert.equal(capabilitySelector(noMasterMute).feature('masterMute'), false);
+  assert.equal(capabilitySelector(noMasterMute).command('master.set_mute'), false);
+  assert.equal(capabilitySelector(noMasterMute).feature('masterInserts'), true);
+  const noMasterInserts = read('capabilities-no-master-inserts.json');
+  assert.deepEqual({ ...noMasterInserts, features: { ...noMasterInserts.features, masterInserts: true } }, FULL, 'the no-master-inserts fixture is the full one less features.masterInserts');
+  assert.equal(capabilitySelector(noMasterInserts).feature('masterInserts'), false);
+  assert.equal(capabilitySelector(noMasterInserts).feature('masterMute'), true);
   // m5-ui-loop-click: the engine reports locators (and cycle and click with a transport port).
   assert.equal(full.feature('locators'), true);
   assert.equal(reduced.feature('locators'), false);

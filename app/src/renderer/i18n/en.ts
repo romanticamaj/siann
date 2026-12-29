@@ -1160,6 +1160,8 @@ export const en = {
   'step.setBusPan': 'Pan bus {bus} to {pan}',
   'step.muteBus': 'Mute bus {bus}',
   'step.unmuteBus': 'Unmute bus {bus}',
+  'step.muteMaster': 'Mute the master',
+  'step.unmuteMaster': 'Unmute the master',
   'step.soloBus': 'Solo bus {bus}',
   'step.unsoloBus': 'Unsolo bus {bus}',
   'step.routeBus': 'Route bus {bus} to {target}',

@@ -33,10 +33,8 @@ export interface ClipName {
   readonly mediaId?: string;
 }
 
-export interface SlotName {
-  readonly trackId: string;
-  readonly name: string;
-}
+// A slot's plugin and its owner: a track, or the master (m6c-ui-master-channel).
+export type SlotName = { readonly trackId: string; readonly name: string } | { readonly master: true; readonly name: string };
 
 // A marker as a step names it (m5b-ui-markers): its number (null while a
 // plan's marker.add leaves it to the engine), its name and its kind.
@@ -110,7 +108,9 @@ export function namesFromSnapshot(snapshot: Snapshot | null, timeFormat: TimeFor
     },
     slot: (id) => {
       const slot = entity(`plugin_slot:${id}`);
-      if (typeof slot?.trackId !== 'string' || typeof slot.name !== 'string' || slot.name === '') return undefined;
+      if (typeof slot?.name !== 'string' || slot.name === '') return undefined;
+      if (slot.master === true) return { master: true, name: slot.name };
+      if (typeof slot.trackId !== 'string') return undefined;
       return { trackId: slot.trackId, name: slot.name };
     },
     bus: (id) => {
@@ -169,6 +169,7 @@ export function overlay(names: StepNames, earlier: readonly Record<string, unkno
         const name = str((step.descriptor as Record<string, unknown> | undefined)?.name);
         const slotId = str(step.slotId);
         if (slotId && trackId && name) slots.set(slotId, { trackId, name });
+        else if (slotId && step.master === true && name) slots.set(slotId, { master: true, name });
         break;
       }
       case 'bus.add':
@@ -266,7 +267,7 @@ function targetOf(output: unknown, names: StepNames, t: T): string | undefined {
 
 function pluginOf(slot: SlotName | undefined, names: StepNames, t: T): string {
   if (!slot) return t('step.aPlugin');
-  const track = named(names.track(slot.trackId));
+  const track = 'master' in slot ? t('step.theMaster') : named(names.track(slot.trackId));
   const plugin = isolateName(slot.name);
   return track ? t('step.pluginOn', { plugin, track }) : plugin;
 }
@@ -439,7 +440,7 @@ export function describeStep(
     case 'plugin.insert': {
       const name = str((step.descriptor as Record<string, unknown> | undefined)?.name);
       const trackId = str(step.trackId);
-      const slot = name && trackId ? { trackId, name } : undefined;
+      const slot: SlotName | undefined = name && trackId ? { trackId, name } : name && step.master === true ? { master: true, name } : undefined;
       return t('step.insertPlugin', { plugin: slot ? pluginOf(slot, names, t) : t('step.aPlugin') });
     }
     case 'plugin.remove':
@@ -448,6 +449,9 @@ export function describeStep(
       const plugin = pluginOf(str(step.slotId) ? names.slot(step.slotId as string) : undefined, names, t);
       return t(step.bypass ? 'step.bypassPlugin' : 'step.unbypassPlugin', { plugin });
     }
+    // m6c-ui-master-channel: the master's M.
+    case 'master.set_mute':
+      return t(step.muted ? 'step.muteMaster' : 'step.unmuteMaster');
     // m5b-ui-sends-buses: the fourteen bus, send and routing commands.
     case 'bus.add':
       if (typeof step.name === 'string') return t('step.addBus', { name: isolateName(step.name) });

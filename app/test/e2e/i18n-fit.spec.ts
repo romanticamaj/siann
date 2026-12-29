@@ -3499,3 +3499,66 @@ test('Recent messages, About, the disconnect banner, the close question while re
   await expect(missing).toHaveCount(0);
   expect(failures).toEqual([]);
 });
+
+// m6c-ui-master-channel (UI redesign 3.4, 6.3; 10.11, 28): the master's M and
+// e, its insert slots (a slot whose plugin is not on this computer, with its
+// word, and the empty "+") and the Channel zone on the master (its head, the
+// Inserts section with "+ Insert", M, R and W) fit in en, zh-TW and zh-CN at
+// 1440x900 and 1024x700: no control is wider inside than its box, no label
+// wraps, the zone's parts stay inside it, and Chinese text is 11 px or more.
+// A slot's plugin name ellipsises inside its box by design, so the check is on
+// the controls, the word and the "+".
+test('the master\'s M, e and insert slots and the Channel zone on the master fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-master-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [], {
+    commands: [{ op: 'plugin.insert', master: true, index: 0, slotId: 'slt_fit_master', descriptor: { format: 'clap', uid: 'org.example.lsp-limiter', name: 'LSP Limiter', path: path.join(scratch, 'gone', 'LSP Limiter.clap') }, stateBlob: null }],
+  });
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const master = page.getByTestId('mixer-strip-master');
+  await expect(master.getByTestId('slot-slt_fit_master')).toBeVisible();
+  const CONTROLS = '.strip.master .btns > .msr, .strip.master .slot.empty, .strip.master .slot .v, .channel-zone .zh > *, .channel-zone .sec-h > *, .channel-zone .slot.empty, .channel-zone .slot .v, .channel-zone .btns > .msr, .channel-zone .nametag';
+  const failures: string[] = [];
+  for (const size of SIZES) {
+    await layOut(size, ['lower']);
+    // The zone on the master, by its e.
+    const e = page.getByTestId('strip-master-edit');
+    if ((await e.getAttribute('aria-pressed')) !== 'true') await e.click();
+    await expect(page.getByTestId('channel-mixer-strip-master')).toBeVisible();
+    await expect(page.getByTestId('zone-channel')).toHaveAttribute('data-visible', 'true');
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
+    for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+      const at = `${locale} ${size.width}x${size.height}`;
+      await page.evaluate((next) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(next), locale);
+      await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+      await expect(master.getByTestId('slot-slt_fit_master')).toHaveAttribute('data-words', 'missing');
+      for (const entry of await overflowing(CONTROLS)) failures.push(`${at}: ${entry}`);
+      for (const entry of await wrapped(CONTROLS)) failures.push(`${at}: ${entry}`);
+      const report = await page.evaluate(() => {
+        const out: string[] = [];
+        const zone = document.querySelector('[data-zone=channel]')?.getBoundingClientRect();
+        for (const el of document.querySelectorAll<HTMLElement>('.channel-zone .zh > *, .channel-zone .sec-h > *, .channel-zone .btns > *, .channel-zone .readout > *, .channel-zone .slot')) {
+          const r = el.getBoundingClientRect();
+          if (zone && r.width > 0 && (r.left < zone.left - 0.5 || r.right > zone.right + 0.5)) out.push(`${el.className || el.tagName.toLowerCase()} leaves the Channel zone`);
+        }
+        // M and e keep the strip's button box.
+        for (const el of document.querySelectorAll<HTMLElement>('.strip.master [data-part-of=buttons] > *')) {
+          const r = el.getBoundingClientRect();
+          const strip = el.closest('.strip')!.getBoundingClientRect();
+          if (r.left < strip.left - 0.5 || r.right > strip.right + 0.5) out.push(`${el.className} leaves the master strip`);
+        }
+        return out;
+      });
+      for (const entry of report) failures.push(`${at}: ${entry}`);
+      if (locale !== 'en') {
+        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.strip.master .slot .v, .strip.master .slot.empty, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .slot .v, .channel-zone .nametag')]
+          .filter((el) => el.getClientRects().length > 0 && (el.textContent ?? '').trim() !== '' && /\p{Script=Han}/u.test(el.textContent ?? '') && parseFloat(getComputedStyle(el).fontSize) < 11)
+          .map((el) => `${el.className} "${(el.textContent ?? '').trim()}" ${getComputedStyle(el).fontSize}`));
+        for (const entry of small) failures.push(`${at}: under 11 px: ${entry}`);
+      }
+    }
+  }
+  expect(failures).toEqual([]);
+});

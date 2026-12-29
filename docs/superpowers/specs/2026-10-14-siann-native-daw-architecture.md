@@ -971,6 +971,10 @@ records who that is:
   it keeps running. The click and the count-in are added by the graph driver
   after the graph's output, so the master mute never silences them (and the
   offline driver has none). The master still has no pan.
+  The MixConsole's master strip (m6c-ui-master-channel) shows M (`master.set_mute`),
+  the track strips' insert rack on the master's slots and e, which shows the master
+  in the Channel zone; each is left out when `engine.capabilities` lacks
+  `features.masterMute` or `features.masterInserts`.
 - Buses (m5b-engine-buses-sends): a bus sums the tracks and buses that output to
   it and the sends that target it, then runs its inserts and its fader (gain, pan,
   mute) and feeds its meter (meter key `bus:<id>`). The meter legend lists the

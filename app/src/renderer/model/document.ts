@@ -120,9 +120,11 @@ export interface PluginSlotEntity {
   readonly schema: 'siann.entity.plugin_slot.v1';
   readonly id: string;
   // Exactly one of trackId or busId (m5b-engine-buses-sends): a bus's slot has
-  // busId and no trackId.
+  // busId and no trackId; a master's slot (m6c-engine-master-channel) has
+  // master: true and neither.
   readonly trackId?: string;
   readonly busId?: string;
+  readonly master?: true;
   readonly format: string;
   readonly uid: string;
   readonly name: string;
@@ -150,6 +152,9 @@ export interface MasterEntity {
   readonly schema: 'siann.entity.master.v1';
   readonly id: 'master';
   readonly gainMilliDb: number;
+  // m6c-engine-master-channel: written only as true, and only while not empty.
+  readonly mute?: true;
+  readonly inserts?: readonly string[];
 }
 
 // A bus (m5b-engine-buses-sends): always stereo, a fader like a track's, its

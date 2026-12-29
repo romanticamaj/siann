@@ -58,7 +58,7 @@
     "m5b-ui-editor-channel": "report",
     "m6a-ui-automation": "report",
     "m6a-ui-tools": "report",
-    "m6c-ui-master-channel": "pending"
+    "m6c-ui-master-channel": "report"
   },
   "rules": [
     {"match":["*ghost*","proposal-pill","inspector-agent-changes"],"feature":"m5b-ui-ghosts","gate":"m5b-ui-ghosts"},

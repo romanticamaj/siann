@@ -47,7 +47,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { EditorTab } from './editor/EditorTab';
 import type { EditorTestHooks } from './editor/SampleEditorCanvas';
-import { editChannel } from './mixer/channel-edit';
+import { channelSubject as subjectWhen, editChannel, editMaster, masterLit, type ChannelSubject } from './mixer/channel-edit';
 import { ChannelZone } from './mixer/ChannelZone';
 import { effectiveLayout, type InspectorSection } from './shell/layout';
 
@@ -612,18 +612,35 @@ export function App({
   const viewport = useViewport();
   const shellState = useSyncExternalStore(layout.subscribe, layout.getSnapshot);
   const channelVisible = effectiveLayout(shellState, viewport).zones.channel.visible;
+  // The zone's subject (m6c-ui-master-channel; UI redesign 3.4): the primary
+  // selected track, or the master by its e; a new track selection gives it back to the track.
+  const [channelSubject, setChannelSubject] = useState<ChannelSubject>('track');
+  const subjectRef = useRef(channelSubject);
+  subjectRef.current = channelSubject;
+  useEffect(() => setChannelSubject('track'), [tracks]);
+  // Hidden any way (a key, the zone button, a small window): back to the track.
+  useEffect(() => setChannelSubject((subject) => subjectWhen({ subject, channelVisible })), [channelVisible]);
   const onEditChannel = useCallback(
     (trackId: string) => {
       const size = { width: window.innerWidth, height: window.innerHeight };
       const visible = effectiveLayout(layout.getSnapshot(), size).zones.channel.visible;
-      const action = editChannel({ trackId, selectedTrackId: selectedRef.current, channelVisible: visible });
+      const action = editChannel({ trackId, selectedTrackId: selectedRef.current, channelVisible: visible, subject: subjectRef.current });
       if (!action) return;
       const select = action.select;
       if (select) setTracks((current) => (current.primary === select && current.ids.length === 1 ? current : selectTrack(current, select, 'replace', client.model.getSnapshot()?.trackOrder ?? [])));
+      setChannelSubject(action.subject);
       layout.dispatch({ type: action.zone, zone: 'channel', viewport: size });
     },
     [client, layout],
   );
+  const onEditMaster = useCallback(() => {
+    const size = { width: window.innerWidth, height: window.innerHeight };
+    const visible = effectiveLayout(layout.getSnapshot(), size).zones.channel.visible;
+    const action = editMaster({ subject: subjectRef.current, channelVisible: visible });
+    setChannelSubject(action.subject);
+    layout.dispatch({ type: action.zone, zone: 'channel', viewport: size });
+  }, [layout]);
+  const trackChannelVisible = channelVisible && channelSubject === 'track';
   // A double-click on a clip's body: the clip, now primary, in the Editor tab.
   const openEditor = useCallback(
     (id: string) => {
@@ -663,8 +680,8 @@ export function App({
           transport={transport}
           loopClick={loopClick}
           history={history}
-          left={<Inspector client={client} gestures={gestures} trackId={tracks.primary} plans={plans} notepad={notepad} sections={inspectorSections} onSection={onSection} onAddTrack={addTrack} channelVisible={channelVisible} onEditChannel={onEditChannel} />}
-          channel={<ChannelZone client={client} gestures={gestures} realtime={realtime} store={meterStore} trackId={tracks.primary} onMeterHooks={onChannelMeterHooks} />}
+          left={<Inspector client={client} gestures={gestures} trackId={tracks.primary} plans={plans} notepad={notepad} sections={inspectorSections} onSection={onSection} onAddTrack={addTrack} channelVisible={trackChannelVisible} onEditChannel={onEditChannel} />}
+          channel={<ChannelZone client={client} gestures={gestures} realtime={realtime} store={meterStore} trackId={tracks.primary} subject={channelSubject} onMeterHooks={onChannelMeterHooks} />}
           lowerEditor={<EditorTab key={epoch} client={client} peaks={peaks} clipId={clipId} layout={layout} commands={commands} platform={platform} realtime={realtime} onHooks={onEditorHooks} />}
           selectedClip={selectedClip}
           project={
@@ -698,7 +715,7 @@ export function App({
           }
           lower={
             <Counted id="mixer">
-              <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} selectedTrackIds={tracks.ids} onSelectTrack={onSelectTrack} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
+              <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} selectedTrackIds={tracks.ids} onSelectTrack={onSelectTrack} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={trackChannelVisible ? tracks.primary : null} onEditChannel={onEditChannel} masterEditLit={masterLit({ subject: channelSubject, channelVisible })} onEditMaster={onEditMaster} />
             </Counted>
           }
           right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} applied={applied} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}

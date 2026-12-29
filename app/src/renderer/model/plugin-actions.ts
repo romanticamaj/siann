@@ -41,9 +41,17 @@ export interface RegistryEntry {
   readonly approved: boolean;
 }
 
-// Where an insert goes: a track's chain, or a bus's (m5b-ui-sends-buses;
-// plugin.instantiate takes exactly one of trackId or busId).
-export type InsertOwner = { readonly trackId: string } | { readonly busId: string };
+// Where an insert goes: a track's chain, a bus's (m5b-ui-sends-buses), or the
+// master's (m6c-ui-master-channel; plugin.instantiate takes exactly one of
+// trackId, busId or master: true).
+export type InsertOwner = { readonly trackId: string } | { readonly busId: string } | { readonly master: true };
+
+// The entity whose inserts hold the owner's chain.
+export function ownerRef(owner: InsertOwner): string {
+  if ('trackId' in owner) return `track:${owner.trackId}`;
+  if ('busId' in owner) return `bus:${owner.busId}`;
+  return 'master:master';
+}
 
 // What the engine refused: its code and message.
 export interface PluginFailure {
@@ -139,16 +147,16 @@ export class PluginActions {
     return entryOf(result) ?? { ...entry, approved: true };
   }
 
-  // The slot ids of a track's or a bus's chain, in signal order.
+  // The slot ids of a track's, a bus's or the master's chain, in signal
+  // order (none while master:master is absent).
   chain(owner: InsertOwner): readonly string[] {
-    const ref = 'trackId' in owner ? `track:${owner.trackId}` : `bus:${owner.busId}`;
-    const entity = this.#options.client.model.select(ref) as { inserts?: readonly string[] } | undefined;
+    const entity = this.#options.client.model.select(ownerRef(owner)) as { inserts?: readonly string[] } | undefined;
     return entity?.inserts ?? [];
   }
 
   // The slot's entity, or undefined.
-  slot(slotId: string): { readonly name?: string; readonly trackId?: string; readonly busId?: string } | undefined {
-    return this.#options.client.model.select(`plugin_slot:${slotId}`) as { name?: string; trackId?: string; busId?: string } | undefined;
+  slot(slotId: string): { readonly name?: string; readonly trackId?: string; readonly busId?: string; readonly master?: true } | undefined {
+    return this.#options.client.model.select(`plugin_slot:${slotId}`) as { name?: string; trackId?: string; busId?: string; master?: true } | undefined;
   }
 
   // Inserts the install at the end of the track's (or the bus's) chain: one
@@ -179,7 +187,7 @@ export class PluginActions {
   // slot's id; a refusal throws its code.
   async replace(slotId: string, entry: RegistryEntry): Promise<string> {
     const slot = this.slot(slotId);
-    const owner: InsertOwner | null = slot?.trackId ? { trackId: slot.trackId } : slot?.busId ? { busId: slot.busId } : null;
+    const owner: InsertOwner | null = slot?.trackId ? { trackId: slot.trackId } : slot?.busId ? { busId: slot.busId } : slot?.master === true ? { master: true } : null;
     if (owner === null) throw new PluginActionError('not_found', `no plugin slot ${slotId}`);
     if (entry.uid === null) throw new PluginActionError('invalid_params', `${entry.path} has no uid yet`);
     const index = Math.max(0, this.chain(owner).indexOf(slotId));

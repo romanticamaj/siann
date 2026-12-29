@@ -225,11 +225,15 @@ test('strips in track order, a master strip, values in dB and L/C/R', async () =
     for (const box of await channels.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width))) expect(box).toBe(width);
   }
   await expect(master.getByTestId('peak-value-master')).toBeVisible();
-  // m5b-ui-inserts-master: the master's one control is its fader (its M, rack and e are M6c's).
+  // m5b-ui-inserts-master: the master's one slider is its fader.
   await expect(master.locator('[role="slider"]')).toHaveCount(1);
   await expect(master.getByTestId('fader-master')).toHaveAttribute('aria-valuetext', '0.0 dB');
-  // Its two buttons are R and W (m6a-ui-automation).
-  expect(await master.locator('button[aria-pressed]').evaluateAll((els) => els.map((el) => el.getAttribute('data-part-of') ?? el.parentElement!.getAttribute('data-part-of')))).toEqual(['automation', 'automation']);
+  // Its pressable buttons are M and e (m6c-ui-master-channel), then R and W (m6a-ui-automation).
+  expect(await master.locator('button[aria-pressed]').evaluateAll((els) => els.map((el) => el.getAttribute('data-part-of') ?? el.parentElement!.getAttribute('data-part-of')))).toEqual(['mute', 'edit', 'automation', 'automation']);
+  await expect(master.getByTestId('strip-master-mute')).toHaveAttribute('aria-pressed', 'false');
+  await expect(master.getByTestId('strip-master-edit')).toHaveAttribute('aria-pressed', 'false');
+  // Its Inserts rack: two empty slots while the master has no insert (m6c-ui-master-channel).
+  await expect(master.locator('.ins[data-part-of="inserts"] .slot.empty')).toHaveCount(2);
 
   await client.call('command.execute', {
     commands: [
@@ -290,7 +294,9 @@ test('the lower zone carries the mockup\'s ids of every landed part and none of 
   });
   const landed = ids.filter((id) => gateOf(id) === 'report');
   const pending = ids.filter((id) => gateOf(id) === 'pending');
-  expect(pending).toEqual(expect.arrayContaining(['strip-master-inserts', 'strip-master-edit']));
+  // m6c-ui-master-channel landed the master's M, rack, e and its buttons row.
+  expect(landed).toEqual(expect.arrayContaining(['strip-master-mute', 'strip-master-inserts', 'strip-master-edit', 'strip-master-buttons']));
+  expect(pending.filter((id) => id.startsWith('strip-master'))).toEqual([]);
   // m5b-ui-editor-channel landed the Editor tab and the strips' e.
   expect(landed).toEqual(expect.arrayContaining(['tab-editor', 'strip-1-edit', 'strip-2-edit']));
   // m5b-ui-inserts-master landed the racks, the master fader and its cap, and the rack switches.
