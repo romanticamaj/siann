@@ -34,6 +34,9 @@ TEST_CASE("the LAN listener takes the certificate and names its origins", "[lan]
     CHECK(f.lanTransport.tls()->certificatePem.find("BEGIN CERTIFICATE") != std::string::npos);
     CHECK(f.lanTransport.tls()->maxConnections == 32);
     CHECK(f.lanTransport.tls()->maxMessageBytes == 4u * 1024 * 1024);
+    CHECK(f.lanTransport.tls()->maxHeadBytes == 8u * 1024);
+    CHECK(f.lanTransport.tls()->maxBodyBytes == 1024);
+    CHECK(f.lanTransport.tls()->bodyPath == "/v0/pair");
     const auto ready = f.server.lanReady();
     REQUIRE(ready.has_value());
     CHECK(ready->port == 40443);

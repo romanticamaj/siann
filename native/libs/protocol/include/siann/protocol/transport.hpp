@@ -64,6 +64,14 @@ struct TlsListenOptions {
     std::string privateKeyPem;
     std::size_t maxConnections = 32;
     std::uint64_t maxMessageBytes = 4ull * 1024 * 1024;
+    // A request's line and headers together. Over it: 431, and the rest is not read.
+    std::size_t maxHeadBytes = 8 * 1024;
+    // The Content-Length of any request. Over it: 413 from the head alone; the
+    // body is not read.
+    std::size_t maxBodyBytes = 1024;
+    // The one request whose body is read: POST of this path. Any other
+    // request's body stays unread and the connection closes after the answer.
+    std::string bodyPath = "/v0/pair";
 };
 
 class Transport {

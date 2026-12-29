@@ -1509,6 +1509,15 @@ struct ProtocolServer::Impl {
         return detail::serveStatic(lan->options.uiDir, request);
     }
 
+    // The LAN listener's certificate and limits: the pairing body is the one
+    // body it reads, and no request may declare a longer one.
+    TlsListenOptions lanListenOptions() const {
+        TlsListenOptions out{lan->certificate.certificatePem, lan->certificate.privateKeyPem};
+        out.maxBodyBytes = detail::kPairBodyLimit;
+        out.bodyPath = "/v0/pair";
+        return out;
+    }
+
     // POST /v0/pair (protocol-lan-v0.md, Pairing). A transport thread.
     HttpResponse lanPair(const HttpRequest& request) {
         std::chrono::seconds retryAfter{0};
@@ -4745,8 +4754,7 @@ void ProtocolServer::start() {
         std::uint16_t bound = 0;
         try {
             bound = lan->options.transport
-                        ->listenTls(lan->options.host, lan->options.port,
-                                    TlsListenOptions{lan->certificate.certificatePem, lan->certificate.privateKeyPem})
+                        ->listenTls(lan->options.host, lan->options.port, impl_->lanListenOptions())
                         .port;
         } catch (const std::exception& e) {
             impl_->loopback.stop();
