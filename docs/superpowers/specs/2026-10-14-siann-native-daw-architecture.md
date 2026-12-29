@@ -7580,6 +7580,25 @@ thread, play, locate and stop run clean" (one of 637, M2's paced-device test),
 which passed on every later run. The latter is a flake to watch as an M2
 follow-up.
 
+M5c exit check (2026-12-30), on `main` at 9104b4f. All 22 features are merged
+(#200, #201, #210, #212, #213, #215, #217, #218, #220, #221, #223, #232, #235,
+#237). The evidence is CI on `main`: pull request runs cover Windows and Linux,
+and the daily scheduled CI run adds macOS. The scheduled runs of 2026-12-25,
+2026-12-27 (52181999754) and 2026-12-29 (52429900128) are red on "Electron shell
+(macos-latest)" and on nothing else. The milestone is `exit_pending`.
+
+| M5c exit criterion | Status | Evidence |
+|---|---|---|
+| With an interface connected, a recording needs at most three actions in a new project, and nothing has to be set again after a restart (`m5c-exit-recording`) | Not met: macOS red; the hands-on run needs the maintainer | `record-path.spec.ts` "a: from a first start with an interface, T, Enter, R and Record record; after a restart nothing has to be set again" and cases b to i pass on Windows and Linux (scheduled run 52429900128, 449 passed and 3 skipped on each). On macOS, case a fails in runs 52181999754 and the one of 2026-12-25 (`expect(received).toBeNull()`, received `"none"`). The same runs also fail `studio-setup.spec.ts` (the kept input after a restart; rate and buffer; the Windows case), and `i18n-fit.spec.ts`, which checks that the record path's cards fit. In run 52429900128 the macOS job stopped earlier, in seven app unit tests: the info line's hint, the toolbar's tooltips, the snap hint, the plugin picker's panel, a list's footer and the start view's form. The info line's test expects `Ctrl` where macOS shows `⌘`. No macOS e2e ran in that run. Owed by the maintainer: gate `interface-hands-on` (the studio interface on ASIO: choose it, record, unplug it, restart SIANN; which output pair the speakers are on), and gate `macos-microphone` on a Mac. |
+| A song is exported to a WAV file from the app (`m5c-exit-export`) | Met (main a033e35, CI 52429900128) | `export.spec.ts` "(a) to (c) the whole project, then between the locators: the WAV is as long as its range, the file is shown, no revision is made" and cases d to h (an existing name, a refused name, a failed render, Rename Project, input-method keys) pass on Windows and Linux in run 52429900128 and on all three systems in run 52181999754, where macOS passed them too. |
+| Every design in the table of UI redesign 11.1 is in the app in the three locales, except take lanes (`m5c-exit-designs`) | CI part met; the reading needs the maintainer | `cubase-walkthrough.spec.ts` B to G passes in en, zh-Hant and zh-Hans on Windows and Linux (run 52429900128) and on macOS (run 52181999754). The nightly tour in the three locales, with the fidelity report, is green (Nightly quality 52474612797, main f186288). Owed by the maintainer: gate `wave-screenshots` (the tour per locale beside the accepted mockups) and gate `zh-terms-m5c` (預備拍, 預捲, 插入錄音, 定位點, 匯流排, 分次軌, AI 助手). |
+
+Before the milestone can be `done`, three things are needed. First, fix the
+macOS failures above: the app unit tests that assume Windows, and the record
+path, Studio Setup and fit e2e cases, each of which checks a restart or the
+record path's cards. Second, a scheduled CI run (or `gh workflow run ci.yml`)
+must go green on macOS. Third, the maintainer must answer the four human gates.
+
 | M6a exit criterion | Status | Evidence |
 |---|---|---|
 | Automation passes are recorded as single revisions; precision is documented per format (`m6a-exit`) | Met (main a6df29d, 2026-12-20) | One `automation.write_pass` revision per pass, in `write_pass_test.cpp` of the playback library: Touch ("A Touch pass on a track pan commits one write_pass under the derived id and gesture.end commits nothing"), Write ("A Write pass on a bus gain captures from arming to transport stop, gesture or not"), Latch ("A Latch pass on a send level holds its last value until transport stop"), Trim ("A Trim pass with Touch writes the old lane plus the gesture's difference"); over a cycle each pass is its own revision ("A locate and a cycle wrap end the pass; each cycle pass is its own revision"). Over the real engine process: "a Touch pass over the protocol commits one write_pass, journaled once, undone and replayed". Precision: built-in targets by m6a-lanes' render and playback tests; CLAP, "clap host: a parameter event's value is heard from its own sample"; VST3, "plugin host: a parameter event reaches a VST3 at its block's first sample" and "a VST3 lane rendered by render.start lands block-accurately"; AU (macOS), "plugin host: a parameter event reaches an AU at its block's first sample". The table users and agents read is in `docs/schemas/protocol-plugins-v0.md`, "Automation precision", held to the engine's constant by `test/precision-docs.test.js`. |

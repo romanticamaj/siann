@@ -12,8 +12,23 @@
     "Proposal audition (A/B)",
     "UI redesign: 11. UX review: the approved redesign (M5c)"
   ],
-  "status": "in_progress",
-  "done": [],
+  "status": "exit_pending",
+  "done": [
+    "m5c-engine-device-info: the engine reports what a device can do, and when the list changes (#200)",
+    "m5c-ui-device-choice, m5c-ui-add-track, m5c-ui-export: Studio Setup's first phase, mono and stereo tracks, Export Audio Mixdown and the File menu (#201)",
+    "m5c-engine-device-config, m5c-engine-audition-ticked: rate, buffer and control panel; audition of the ticked steps (#210)",
+    "m5c-engine-io: input levels without arming, the test tone, the main output pair (#212)",
+    "m5c-ui-status-first-run: the status bar and the first start (#213)",
+    "m5c-ui-transport: recording options and typed values in the transport (#215)",
+    "m5c-ui-setup-complete, m5c-ui-record-path: Studio Setup finished and the record path (#217)",
+    "m5c-ui-io-names, m5c-ui-sends: input and output names, pairs and levels; sends at the slot (#218)",
+    "m5c-ui-mixconsole, m5c-ui-start-projects: MixConsole strips and the start view (#220)",
+    "m5c-ui-plans: the Plans tab (#221)",
+    "m5c-ui-toolbar-ruler: toolbar, grid, zoom, ruler and markers (#223)",
+    "m5c-ui-media-meter, m5c-ui-inserts, m5c-ui-clips-automation: Media and Meter tabs, the plugin picker, event display menus and automation lanes (#232)",
+    "m5c-ui-channel-inspector: the Channel zone and the Inspector (#235)",
+    "m5c-ui-feedback-window: messages, the disconnect banner, About and the shared question (#237)"
+  ],
   "prerequisites": [
     "M6a: merged (its automation lanes and tools are redesigned here).",
     "M6b runs beside it: the two milestones share no feature, and m6b-ui-take-lanes does not wait for M5c. One workflow run at a time, because this PC runs one check-all at a time."
