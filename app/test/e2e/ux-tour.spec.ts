@@ -2207,6 +2207,9 @@ test('Take lanes tour (m6b-ui-take-lanes)', async () => {
 
     await page.getByTestId('track-takes-trk_take').click();
     await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);
+    // The loop recording's message is at the project zone's lower edge (m5c-ui-feedback-window),
+    // over the last track's row once its lanes are closed: closed before the click on the title.
+    while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
     const titledRects = async () => (await rects()).filter((r) => r.trackId === 'trk_take' && r.takeMenu === true);
     await expect.poll(async () => (await titledRects()).length).toBeGreaterThan(0);
     const titled = (await titledRects()).at(-1)!;
@@ -2765,12 +2768,14 @@ test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
     await page.getByTestId('start-filter').fill('zzz');
     await shoot(page, 'Start view: a filter with no match', 'The filter narrows the list by name; with nothing left, one quiet row says so, and the count line counts the rows shown (0 projects), as the mockup\'s does.', { number: next(), ...feature });
     await page.getByTestId('start-filter').fill('');
-    // The missing row's menu.
-    await page.getByTestId('start-recent-1').click();
-    await page.keyboard.press('Enter');
+    // The missing row's menu, from its "⋯" button (Enter on the row asks where the project went:
+    // m5c-ui-feedback-window, the Messages tour's last state).
+    await page.getByTestId('start-recent-1').hover();
+    await page.getByTestId('start-more-1').click();
     await expect(page.getByTestId('start-row-menu')).toBeVisible();
-    await shoot(page, 'Start view: a missing project\'s menu', 'Enter on a project whose folder is gone opens its menu at the row, which holds Remove from list alone: the record loses the entry, the disk is not touched. A live row\'s menu has Open, Show in folder and Remove from list.', { number: next(), ...feature });
+    await shoot(page, 'Start view: a missing project\'s menu', 'The "⋯" button of a project whose folder is gone opens its menu at the row, which holds Remove from list alone: the record loses the entry, the disk is not touched. A live row\'s menu has Open, Show in folder and Remove from list. Enter on the missing row asks where the project went (the Messages tour).', { number: next(), ...feature });
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('start-row-menu')).toHaveCount(0);
     // The project open: the top bar's name with its menu.
     await page.getByTestId('start-recent-2').click();
     await page.keyboard.press('Enter');
