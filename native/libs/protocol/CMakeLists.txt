@@ -77,6 +77,7 @@ if(SIANN_BUILD_TESTS)
     tests/lan_clients_test.cpp
     tests/lan_durability_test.cpp
     tests/lan_admission_test.cpp
+    tests/lan_descriptor_test.cpp
     tests/tls_admission_test.cpp
     tests/lan_scopes_test.cpp
     tests/lan_methods_test.cpp

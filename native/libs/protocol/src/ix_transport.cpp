@@ -36,6 +36,7 @@
 #include <ixwebsocket/IXWebSocketServer.h>
 
 #include "lan_admission.hpp"
+#include "lan_descriptor.hpp"
 #include "tls.hpp"
 
 namespace siann::protocol {
@@ -641,16 +642,8 @@ struct IxTransport::Impl {
         // anything is read from it.
         void accepted(ix::socket_t client, const sockaddr_storage& peer) {
             const SteadyTime at = now();
-            // Until an ix::Socket owns the descriptor, this closes it.
-            struct Descriptor {
-                ix::socket_t fd;
-                bool owned = true;
-                ~Descriptor() {
-                    if (owned) {
-                        ix::Socket::closeSocket(fd);
-                    }
-                }
-            } descriptor{client};
+            // Until it is handed to an ix::Socket, this closes the descriptor, once.
+            detail::AcceptedDescriptor descriptor(client, [](ix::socket_t fd) { ix::Socket::closeSocket(fd); });
 
             char text[INET_ADDRSTRLEN] = {};
             const auto* peer4 = reinterpret_cast<const sockaddr_in*>(&peer);
@@ -662,20 +655,29 @@ struct IxTransport::Impl {
             const detail::LanAdmission::Admitted admitted = admission.admit(address);
             if (admitted.verdict != detail::LanAdmission::Verdict::admitted) {
                 // Closed at once, with nothing read and no handshake.
-                ix::Socket::closeSocket(client);
-                descriptor.owned = false;
+                descriptor.closeNow();
                 observe(refusalEvent(admitted.verdict));
                 return;
             }
             // From here the place is given back by `place`, on every path. It is
             // declared before the socket, so the socket closes first.
             std::shared_ptr<Place> place = std::make_shared<Place>(*this, admitted.slot);
+            // The descriptor is the ix::Socket's from the call on, not from its
+            // success: createSocket constructs the socket around the descriptor,
+            // and when the socket's init fails it destroys the socket, which
+            // closes the descriptor, and returns null. Closing it here too would
+            // close a number the next accept may already have been given. The two
+            // null returns that leave the descriptor open cannot happen here: a
+            // TLS key-log file (socketOptions never names one) and a build of
+            // IXWebSocket without TLS (this one is built with Mbed TLS, ADR-0020).
+            // Should the allocation of the socket itself throw, the descriptor is
+            // left open: a leak in a process out of memory, never a double close.
             std::string error;
-            std::unique_ptr<ix::Socket> socket = ix::createSocket(true, static_cast<int>(client), error, socketOptions);
+            std::unique_ptr<ix::Socket> socket =
+                ix::createSocket(true, static_cast<int>(descriptor.handedOver()), error, socketOptions);
             if (!socket) {
                 return;
             }
-            descriptor.owned = false;
             ix::SocketConnect::configure(client);  // non-blocking, no SIGPIPE
             auto state = std::make_shared<PeerState>(address, static_cast<int>(ntohs(peer4->sin_port)));
             auto done = std::make_shared<std::atomic<bool>>(false);
