@@ -82,6 +82,9 @@ import { InsertsContext, type InsertsHost } from './mixer/inserts-context';
 import { Mixer } from './mixer/Mixer';
 import { PluginPicker } from './mixer/PluginPicker';
 import { announceArrivals } from './plans/arrivals';
+import { pushRefusal } from './i18n/errors';
+import { runAction } from './plans/actions';
+import { AppliedAnnouncer } from './plans/applied';
 import { AuditionBanner } from './plans/AuditionBanner';
 import { GhostContext, ReviewContext, useReviewGhosts } from './plans/ghost-context';
 import { HeardContext, HeardTakeContext } from './plans/heard-context';
@@ -253,8 +256,25 @@ export function App({
   const phase = useSyncExternalStore(connection.subscribe, () => connection.getSnapshot().phase);
   const reconnects = useSyncExternalStore(connection.subscribe, () => connection.getSnapshot().reconnect?.count ?? 0);
   useEffect(
-    () => announceArrivals(plans, toasts, () => localeStore().getSnapshot(), () => capabilitySelector(client.getState().capabilities)),
-    [plans, toasts, client],
+    () => announceArrivals(plans, toasts, () => localeStore().getSnapshot(), () => capabilitySelector(client.getState().capabilities), (hash) => review.show(hash)),
+    [plans, toasts, client, review],
+  );
+  // An applied plan's done message, whose Undo is the plan card's (plan.rollback).
+  const applied = useMemo(
+    () =>
+      new AppliedAnnouncer({
+        plans,
+        offer: undoOffer,
+        toasts,
+        rollback: (plan) => {
+          void runAction(client, { kind: 'undo', plan }).then((outcome) => {
+            if (!outcome.ok) pushRefusal(toasts, outcome.code, outcome.engineMessage, localeStore().getSnapshot());
+          });
+        },
+        locale: () => localeStore().getSnapshot(),
+        can: () => capabilitySelector(client.getState().capabilities),
+      }),
+    [plans, undoOffer, toasts, client],
   );
   // The monitoring tracks' track meters stay live while stopped (m5b-ui-recording).
   const recordRef = useRef(record);
@@ -633,7 +653,7 @@ export function App({
           store={layout}
           commands={commands}
           platform={platform}
-          banner={<AuditionBanner client={client} plans={plans} />}
+          banner={<AuditionBanner client={client} plans={plans} applied={applied} />}
           phase={phase}
           toasts={toasts}
           realtime={realtime}
@@ -678,7 +698,7 @@ export function App({
               <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} selectedTrackIds={tracks.ids} onSelectTrack={onSelectTrack} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
             </Counted>
           }
-          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}
+          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} applied={applied} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}
           rightMedia={<MediaTab key={epoch} client={client} media={mediaHost} commands={commands} />}
           rightMeter={<MeterPanel client={client} realtime={realtime} store={meterStore} settings={meterSettings} />}
           startView={startView ? <StartView project={project} audio={startAudio} /> : null}

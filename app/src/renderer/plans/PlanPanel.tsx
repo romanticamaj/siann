@@ -46,6 +46,7 @@ import { Hold } from '../shell/Hold';
 import { CapabilitiesContext, useCapabilities } from '../shell/Capable';
 import type { CommandContext, CommandRegistry } from '../keys/commands';
 import { actionAllowed, actionSet, landed, planAction, primaryAction, runAction, ticksLocked, type ActionEntry, type Audition } from './actions';
+import type { AppliedHost } from './applied';
 import { AgentRow } from './AgentRow';
 import { cardOf, redoChanges, staleReasons as reasonsOf, type RedoChange } from './card';
 import { ConnectBlock } from './ConnectBlock';
@@ -350,6 +351,8 @@ export interface PlanPanelProps {
   // The key commands: Ctrl+Return in the right zone runs the card's primary
   // (plans.primary, m5b-ui-audition); none when absent.
   readonly commands?: CommandRegistry;
+  // An applied plan's done message with Undo (plans/applied.ts).
+  readonly applied?: AppliedHost | null;
   // The agents the engine lists (m5b-ui-plan-metadata).
   readonly agents?: AgentStore;
   // The requests to the agent (m5b-ui-composer).
@@ -363,7 +366,7 @@ export interface PlanPanelProps {
 const NO_AGENTS = { subscribe: () => () => undefined, getSnapshot: () => null };
 const NO_REQUESTS = { subscribe: () => () => undefined, getSnapshot: () => null };
 
-export function PlanPanel({ client, plans, review, reconnects = 0, agents, commands, requests, selection: requestSelection, copyConnection = undefined }: PlanPanelProps) {
+export function PlanPanel({ client, plans, review, reconnects = 0, agents, commands, requests, selection: requestSelection, copyConnection = undefined, applied = null }: PlanPanelProps) {
   const snapshot = usePlanSnapshot(plans);
   const source = agents ?? NO_AGENTS;
   const subscribe = useMemo(() => (listener: () => void) => source.subscribe(listener), [source]);
@@ -488,6 +491,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
     setBusy(true);
     void runAction(client, action).then((outcome) => {
       setBusy(false);
+      applied?.report(action, outcome);
       // A partial apply goes on with its sub-plan: follow it.
       if (outcome.plan !== undefined) {
         // Followed, not chosen: the refusal of the chain stays shown.

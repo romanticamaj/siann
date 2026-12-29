@@ -1528,6 +1528,11 @@ export const en = {
   'toast.detailsInAbout': 'The version number is in About, under Diagnostics.',
   'toast.close': 'Close message',
   'toast.undo': 'Undo',
+  'toast.view': 'View',
+  'toast.planApplied': ({ count, title }: { count: number; title: string }): string =>
+    plural('en', count, { one: `Applied ${count} change of “${title}”`, other: `Applied ${count} changes of “${title}”` }),
+  'toast.planAppliedSteps': ({ count }: { count: number }): string =>
+    plural('en', count, { one: `Applied the plan's ${count} change`, other: `Applied the plan's ${count} changes` }),
   'toast.fold': ({ count }: { count: number }): string =>
     plural('en', count, { one: `${count} more error: open Recent messages`, other: `${count} more errors: open Recent messages` }),
   'messages.title': 'Recent messages',

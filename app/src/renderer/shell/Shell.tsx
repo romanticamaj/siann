@@ -665,9 +665,11 @@ export function Shell({
       if (mixer) dispatch((viewport) => ({ type: 'openTab', zone: 'lower', tab: 'mixconsole', viewport }));
       if (toPlans) dispatch((viewport) => ({ type: 'openTab', zone: 'right', tab: 'plans', viewport }));
     });
+    const offShow = review.onShow(() => dispatch((viewport) => ({ type: 'openTab', zone: 'right', tab: 'plans', viewport })));
     return () => {
       offToggle();
       offReveal();
+      offShow();
     };
   }, [commands, dispatch, review]);
 

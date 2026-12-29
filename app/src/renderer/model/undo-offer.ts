@@ -33,8 +33,9 @@ export class UndoOffer {
     options.guard.subscribe(() => this.#check());
   }
 
-  // Raises the done message for the action that made `revision`.
-  offer(revision: string, line: (locale: Locale) => string, detail?: ToastDetail): number {
+  // Raises the done message for the action that made `revision`. Undo is
+  // edit.undo, or `undo` when given (an applied plan's is plan.rollback).
+  offer(revision: string, line: (locale: Locale) => string, detail?: ToastDetail, undo?: () => void): number {
     this.#drop();
     const toasts = this.#options.toasts;
     const live = this.#live(revision);
@@ -48,7 +49,7 @@ export class UndoOffer {
               run: () => {
                 if (this.#current?.id === id && this.#live(revision)) {
                   this.#current = null;
-                  this.#options.undo();
+                  (undo ?? this.#options.undo)();
                 }
               },
             },
