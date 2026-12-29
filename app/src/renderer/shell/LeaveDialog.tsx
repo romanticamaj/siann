@@ -20,7 +20,7 @@ export function LeaveDialog({ question }: { readonly question: LeaveQuestion }) 
       title={words.title}
       body={words.body}
       buttons={[
-        { label: words.stop, kind: 'plain', run: () => question.answer('stop') },
+        { label: words.stop, kind: 'plain', unsafe: true, run: () => question.answer('stop') },
         { label: words.keep, kind: 'primary', safe: true, run: () => question.answer('keep') },
       ]}
     />

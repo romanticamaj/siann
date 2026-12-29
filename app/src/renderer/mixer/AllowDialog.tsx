@@ -14,6 +14,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
 
 import { useT } from '../i18n/t';
+import { askKeyDown, type DialogKey } from '../shell/dialog-keys';
 
 export interface AllowDialogProps {
   // The install's name and its file's whole path.
@@ -23,6 +24,14 @@ export interface AllowDialogProps {
   readonly confirmLabel: string;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
+}
+
+// Allowing a plugin cannot be taken back by session.undo (UI redesign 11.1,
+// "What is asked"): Cancel is the safe answer, for Enter on the dialog and for
+// Escape; Enter on Allow (data-unsafe) does nothing, Space or a click presses
+// it.
+export function allowKeyDown(event: DialogKey, cancel: () => void): void {
+  askKeyDown(event, cancel);
 }
 
 export function AllowDialog({ name, path, confirmLabel, onConfirm, onCancel }: AllowDialogProps) {
@@ -35,13 +44,7 @@ export function AllowDialog({ name, path, confirmLabel, onConfirm, onCancel }: A
     if (dialog && !dialog.open) dialog.showModal();
     cancel.current?.focus();
   }, []);
-  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
-    event.stopPropagation();
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onCancel();
-    }
-  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => allowKeyDown(event, onCancel);
   return (
     <dialog
       ref={ref}
@@ -67,7 +70,7 @@ export function AllowDialog({ name, path, confirmLabel, onConfirm, onCancel }: A
         <button type="button" ref={cancel} className="btn quiet" data-testid="allow-cancel" onClick={onCancel}>
           {t('confirm.cancel')}
         </button>
-        <button type="button" className="btn primary" data-testid="allow-ok" onClick={onConfirm}>
+        <button type="button" className="btn primary" data-testid="allow-ok" data-unsafe="true" onClick={onConfirm}>
           {confirmLabel}
         </button>
       </div>

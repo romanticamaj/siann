@@ -49,7 +49,7 @@ import { bufferControl, rateControl, roundTripOf, type FixedBy, type SettingCont
 import type { EngineDevice, EngineStatusSource } from '../model/engine-status';
 import { khz, noticeParts, panelAction, reasonLine, setupBanner, setupFields, setupPhase, shownSelection, stepValue, studioSetupAvailable, type SetupPhase, type ShownBanner, type StudioSetupController } from '../model/studio-setup';
 import { useCapabilities } from './Capable';
-import { AskDialog } from './AskDialog';
+import { AskDialog, type AskButton } from './AskDialog';
 import { Icon } from './icons';
 import { useRecordHost, useRecordValue } from './record-context';
 import { IoPorts } from './StudioSetupPorts';
@@ -67,6 +67,17 @@ export interface StudioSetupProps {
   readonly onMicrophoneSettings?: () => void;
   // macOS, in the Electron app: opens Audio MIDI Setup (m5c-ui-setup-complete).
   readonly onAudioMidiSetup?: () => void;
+}
+
+// The question before a device change while recording (UI redesign 11.1,
+// "What is asked"): the change stops the recording, which session.undo cannot
+// take back, so Enter never presses it (data-unsafe); Keep recording is the
+// safe answer.
+export function setupConfirmButtons(t: T, controller: Pick<StudioSetupController, 'confirm' | 'cancel'>): AskButton[] {
+  return [
+    { label: t('setup.confirm.ok'), kind: 'plain', unsafe: true, run: () => void controller.confirm() },
+    { label: t('leave.keep'), kind: 'primary', safe: true, run: () => controller.cancel() },
+  ];
 }
 
 export function StudioSetup(props: StudioSetupProps) {
@@ -577,10 +588,7 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
             testId="setup-confirm"
             title={t('setup.confirm.title')}
             body={t('setup.confirm.recording')}
-            buttons={[
-              { label: t('setup.confirm.ok'), kind: 'plain', run: () => void controller.confirm() },
-              { label: t('leave.keep'), kind: 'primary', safe: true, run: () => controller.cancel() },
-            ]}
+            buttons={setupConfirmButtons(t, controller)}
           />
         </div>
       ) : null}
