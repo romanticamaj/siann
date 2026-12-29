@@ -31,7 +31,7 @@ import * as path from 'node:path';
 import { en } from '../../src/renderer/i18n/en';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT, type AudioChoice } from './support/launch';
-import { launchApp, seedBundle } from './support/seed';
+import { launchApp, openSection, seedBundle } from './support/seed';
 
 interface Request {
   readonly method: string;
@@ -181,6 +181,7 @@ test('b. a rename, a link and the main output on 3/4 are kept across a restart; 
   await closeSetup();
   await engine!.call('command.execute', { commands: [{ op: 'track.set_input', trackId: 'trk_mono', input: { port: 0, channels: 1 } }] });
   await selectTrack('trk_mono');
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-input-name')).toHaveText('Vox mic L');
 });
 
@@ -191,6 +192,7 @@ test('c. levels are asked for while Studio Setup, a menu or the input card shows
   await engine!.call('record.arm', { trackId: 'trk_mono', armed: true });
   await selectTrack('trk_mono');
   // The Inspector's level row reads the armed track's own meter: nothing asked.
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-input-level').locator('.lvl')).not.toHaveClass(/idle/);
   expect(await meters()).toEqual([]);
 
@@ -253,6 +255,7 @@ test('d. the menu\'s keys and width order; a choice is one track.set_input', asy
   await expect(page.getByTestId('add-track-panel')).toBeHidden();
   // A seeded track is stereo: in the Inspector stereo first; Down, Enter takes mono 1.
   await selectTrack('trk_st');
+  await openSection(page, 'routing');
   await page.getByTestId('inspector-input').click();
   await expect(options.locator('.pn')).toHaveText(['1/2', '1', '2', '']);
   await page.keyboard.press('ArrowDown');
@@ -266,6 +269,7 @@ test('e. with no input open In opens Studio Setup and the track keeps its input'
   await launch({ output: 'fake', input: null });
   await engine!.call('command.execute', { commands: [{ op: 'track.set_input', trackId: 'trk_mono', input: { port: 1, channels: 1 } }] });
   await selectTrack('trk_mono');
+  await openSection(page, 'routing');
   const pick = page.getByTestId('inspector-input');
   await expect(pick).toHaveClass(/unset/);
   await expect(page.locator('[data-part="inspector-routing"] .mini').first()).toContainText('Input 2');
@@ -303,6 +307,7 @@ test('g. the levels move with no React commit per frame, in Studio Setup and in 
   expect(await commits()).toBeLessThanOrEqual(before + 2);
   await closeSetup();
   await selectTrack('trk_mono');
+  await openSection(page, 'routing');
   await page.getByTestId('inspector-input').click();
   await expect(page.locator('.input-menu')).toBeVisible();
   await expect.poll(meters).toEqual([true, false, true]);
@@ -320,6 +325,7 @@ test('h. the Inspector\'s level row lines up with In\'s picker and clears its fi
   await inputOpen();
   await engine!.call('command.execute', { commands: [{ op: 'track.set_input', trackId: 'trk_mono', input: { port: 0, channels: 1 } }] });
   await selectTrack('trk_mono');
+  await openSection(page, 'routing');
   const level = () => page.getByTestId('inspector-input-level');
   const lined = async () => {
     const pick = (await page.getByTestId('inspector-input').boundingBox())!;
@@ -375,6 +381,7 @@ test('i. every level\'s gradient spans its own bar (Studio Setup, the main outpu
   await engine!.call('command.execute', { commands: [{ op: 'track.set_input', trackId: 'trk_mono', input: { port: 0, channels: 1 } }] });
   await engine!.call('record.arm', { trackId: 'trk_mono', armed: true });
   await selectTrack('trk_mono');
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-input-level').locator('.lvl')).not.toHaveClass(/idle/);
   check(await spans(page.getByTestId('inspector-input-level')), 1);
   await page.getByTestId('inspector-input').click();

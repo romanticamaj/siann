@@ -180,6 +180,8 @@ export interface ReadWriteProps {
   readonly writeId: string;
   // The parts' names: a header's or a strip's, the Inspector's, or none (the master).
   readonly parts: 'of' | 'inspector' | 'none';
+  // An unlisted button is left out, not an empty box.
+  readonly leaveOut?: boolean;
 }
 
 const PARTS = {
@@ -188,14 +190,17 @@ const PARTS = {
   none: { read: {}, write: {} },
 } as const;
 
-// The two buttons side by side, each or its empty box.
-export function ReadWrite({ channel, name, readId, writeId, parts }: ReadWriteProps) {
+// The two buttons side by side, each or its empty box; with `leaveOut`
+// (the Inspector and the Channel zone, m5c-ui-channel-inspector, 11.2) an
+// unlisted one is left out and takes no space.
+export function ReadWrite({ channel, name, readId, writeId, parts, leaveOut = false }: ReadWriteProps) {
   const host = useAutomationHost();
   const gates = automationGates(useCapabilities());
+  const none = leaveOut ? null : <Hold className="msr-box" />;
   return (
     <>
-      {host && gates.read ? <ReadButton host={host} channel={channel} name={name} testId={readId} {...PARTS[parts].read} /> : <Hold className="msr-box" />}
-      {host && gates.write ? <WriteButton host={host} channel={channel} name={name} testId={writeId} {...PARTS[parts].write} /> : <Hold className="msr-box" />}
+      {host && gates.read ? <ReadButton host={host} channel={channel} name={name} testId={readId} {...PARTS[parts].read} /> : none}
+      {host && gates.write ? <WriteButton host={host} channel={channel} name={name} testId={writeId} {...PARTS[parts].write} /> : none}
     </>
   );
 }

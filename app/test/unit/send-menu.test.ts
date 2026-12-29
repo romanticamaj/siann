@@ -14,7 +14,7 @@ import * as path from 'node:path';
 
 import { formatModifier, keyOf } from '../../src/renderer/keys/chord-label';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
-import { addSendItems, runSendMenuItem, sendMenuItems } from '../../src/renderer/mixer/send-menu';
+import { addSendItems, runSendMenuItem, sendMenuItems, sendValueText } from '../../src/renderer/mixer/send-menu';
 import type { TimelineCommand } from '../../src/renderer/timeline/commands';
 import { bus, busSnapshot, send } from './support/buses';
 import { track } from './support/timeline';
@@ -107,4 +107,15 @@ test('0 dB is one gesture on the send\'s level, not a command; on, pre, post and
     // Already post: nothing to send.
     [{ op: 'send.remove', sendId: 'snd_1' }],
   ]);
+});
+
+// UI redesign 11.1 (b): the Channel zone writes a send's value whole, "Pre -12.0 dB"
+// (channel-a: "前 −12.0 dB", "−6.0 dB"); the strip's narrow slot keeps sends-a's short form.
+test('the whole value: one decimal at every level and the unit; the short form has neither', () => {
+  assert.equal(sendValueText(-12000, true), '-12.0 dB');
+  assert.equal(sendValueText(-6000, true), '-6.0 dB');
+  assert.equal(sendValueText(3500, true), '+3.5 dB');
+  assert.equal(sendValueText(0, true), '0.0 dB');
+  assert.equal(sendValueText(-12000), '-12');
+  assert.equal(sendValueText(-6000), '-6.0');
 });

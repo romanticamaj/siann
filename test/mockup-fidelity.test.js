@@ -1197,9 +1197,9 @@ test('shell.css names tokens only and holds nothing pinned for unported zones', 
   // and no var() names a custom property tokens.css does not declare, except the ones the app sets on an element.
   const declared = new Set([...read('app', 'renderer', 'tokens.css').matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
   const set = new Set([...shell.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
-  // --channel-zone-w: the Channel zone's width, which Shell sets on .app (m5b-ui-editor-channel).
+  // --channel-zone-w is a token since m5c-ui-channel-inspector (Shell still sets the live width on .app).
   // --send-fill: a send slot's level (m5b-ui-sends-buses), set inline from the fader's taper.
-  const local = ['--c', '--zoom-at', '--drawer-width', '--channel-zone-w', '--send-fill'];
+  const local = ['--c', '--zoom-at', '--drawer-width', '--send-fill'];
   for (const m of shell.matchAll(/var\((--[\w-]+)/g)) assert.ok(declared.has(m[1]) || set.has(m[1]) || local.includes(m[1]), `shell.css names ${m[1]}, which tokens.css does not declare`);
   // The header says what is left, and nothing is "not ported yet".
   assert.doesNotMatch(read('app', 'renderer', 'shell.css'), /not ported yet|until their alignment/);
@@ -1669,4 +1669,47 @@ test('m5c-ui-toolbar-ruler: .zoomer and .tooltip are shared rules of base.css on
   assert.doesNotMatch(shell, /\.hscroll u\b/, 'the zoom slider left the scroll bar');
   // shell.css restyles neither shared rule.
   assert.deepEqual(cssRules(shell).map((rule) => rule.selector).filter((s) => /^\.(zoomer|tooltip)(?![\w-])/.test(s)), []);
+});
+
+// m5c-ui-channel-inspector (UI redesign 11.1 "The Channel zone and the
+// Inspector" (j), (k); 11.2): the Inspector's boxes are gone, and with them
+// the rule that kept the Inspector slot's buttons until this feature; the
+// zone's and the Inspector's new rules are shell.css's, under their roots.
+test('m5c-ui-channel-inspector: no .inspector-hold rule, no slot-button rule kept for it, the new rules under .channel-zone and .leftzone', () => {
+  const raw = read('app', 'renderer', 'shell.css');
+  const shell = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(shell, /\.inspector-hold/);
+  assert.doesNotMatch(raw, /keeps its buttons until m5c-ui-channel-inspector/);
+  assert.doesNotMatch(shell, /\.islot-btn\b/, 'the Inspector slot has no buttons of its own');
+  const selectors = cssRules(shell).map((rule) => rule.selector);
+  for (const name of ['cz', 'zh', 'cz-secs', 'cz-gap']) {
+    const own = selectors.filter((s) => new RegExp(`\\.${name}(?![\\w-])`).test(s));
+    assert.ok(own.length > 0, `.${name} is styled`);
+    for (const s of own) assert.match(s, /\.channel-zone\b/, `${s} sits under .channel-zone`);
+  }
+  for (const name of ['sum', 'plus', 'i-empty']) {
+    const own = selectors.filter((s) => new RegExp(`\\.${name}(?![\\w-])`).test(s));
+    assert.ok(own.length > 0, `.${name} is styled`);
+    for (const s of own) assert.match(s, /\.leftzone\b/, `${s} sits under .leftzone`);
+  }
+  // No shared rule restyled: ui/*.css keep their selectors for these names out.
+  const ui = ['base.css', 'layout.css', 'left-zone.css', 'lower-zone.css', 'project-zone.css', 'right-zone.css']
+    .filter((name) => fs.existsSync(path.join(ROOT, 'app', 'renderer', 'ui', name)))
+    .map((name) => read('app', 'renderer', 'ui', name)).join('\n');
+  assert.doesNotMatch(ui, /\.(cz|zh|i-empty|sec-sum|plus)\b[^-]/);
+  // inspector-a's class names (11.1 (k)): the summary is span.sum, the chevron svg.ch, with no
+  // name of the app's own in their place.
+  assert.doesNotMatch(shell, /\.sec-sum\b/, 'the summary is .sum, inspector-a\'s name');
+  assert.ok(selectors.some((s) => /\.leftzone\b.*\.sec-h\b.*svg\.ch\b/.test(s)), 'the chevron is svg.ch under .leftzone .sec-h');
+  // right-zone.css has an unscoped .sum (the Plans tab's summary chips). The head's .sum is only
+  // ever styled as a child of .leftzone's .sec-h, and that rule sets back every property the
+  // shared rule gives it, so the chips' layout never reaches a section head.
+  const sharedSum = /(?:^|\})\s*\.sum\s*\{([^}]*)\}/.exec(ui.replace(/\/\*[\s\S]*?\*\//g, ''));
+  assert.ok(sharedSum, 'the shared .sum rule is still there to collide with');
+  const mine = selectors.filter((s) => /\.sum(?![\w-])/.test(s));
+  for (const s of mine) assert.match(s, /^\.leftzone \.sec-h>\.sum(?![\w-])/, `${s} is the head's child`);
+  const own = /\.leftzone \.sec-h > \.sum\s*\{([^}]*)\}/.exec(shell);
+  assert.ok(own, 'one rule for the head\'s summary');
+  const props = (block) => block.split(';').map((d) => d.split(':')[0].trim()).filter(Boolean);
+  for (const prop of props(sharedSum[1])) assert.ok(props(own[1]).includes(prop), `.leftzone .sec-h > .sum sets ${prop}, which the shared .sum sets`);
 });

@@ -79,6 +79,7 @@ import { formatPosition } from '../timeline/transport-time';
 import { useCapabilities } from './Capable';
 import { Icon } from './icons';
 import { InputPicker } from './InputMenu';
+import { useNaming } from './io-context';
 import { Level } from './Level';
 import { Overlay } from './Overlay';
 import { LongPress } from './long-press';
@@ -314,6 +315,18 @@ export function MonitorLatencyRow({ host, track }: { host: RecordHost; track: Tr
   const frames = useRecordValue<number | null>(host, (c) => c.status.getSnapshot()?.monitorRoundTripFrames ?? null, null);
   const rate = useRecordValue<number>(host, (c) => c.snapshot()?.root?.sampleRate ?? c.status.getSnapshot()?.device?.sampleRate ?? 0, 0);
   return <MonitorLatencyView text={monitorLatency(frames, rate, isMonitoring(monitorOf(track), armed), t)} onAdjust={host.onStudioSetup} />;
+}
+
+// What the In row names (the Inspector's Routing summary, m5c-ui-channel-
+// inspector): the track's input as the picker writes it, "Not set" while no
+// input is open, "No input" for none.
+export function useInputName(host: RecordHost, track: TrackEntity): string {
+  const t = useT();
+  const open = useRecordValue<number | null>(host, (c) => c.openChannels(), null);
+  const naming = useNaming(open);
+  if (open === null) return t('io.unset');
+  const current = portOfKey(portKey(track.input));
+  return current ? portName(current, naming, t) : t('input.none');
 }
 
 export function InputRow({ host, track }: { host: RecordHost; track: TrackEntity }) {

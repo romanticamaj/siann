@@ -92,6 +92,10 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'drag.beats': { count: 7 },
   'drag.sixteenths': { count: 7 },
   'automationRows.points': { count: 7 },
+  // m5c-ui-channel-inspector: the pending count, and the empty state's counts and length.
+  'inspector.summary.pending': { count: 7 },
+  'inspector.empty.counts': { tracks: 7, buses: 5 },
+  'inspector.empty.lengthValue': { bars: 7, time: '0:32' },
 };
 
 // Simplified / Traditional pairs (spec 6.3 and the glossary of 6.5).
@@ -874,4 +878,46 @@ test('the picker and the slots say Allow, never Approve, in every catalog (m5c-u
     assert.equal(zhHant[key as Key], text, key);
     assert.ok(key in en && key in zhHans, key);
   }
+});
+
+// m5c-ui-channel-inspector (UI redesign 11.1 "The Channel zone and the
+// Inspector"): the summaries, the hints, the empty state and the Channel
+// zone's empty slots, inspector-a's and channel-a's words in zh-TW.
+test('the Inspector\'s summaries and empty state and the Channel zone\'s slots are in every catalog, the mockups\' words in zh-TW (m5c-ui-channel-inspector)', () => {
+  const keys = [
+    'inspector.summary.none', 'inspector.summary.pending', 'inspector.inserts.hint', 'inspector.sends.hint',
+    'inspector.empty.title', 'inspector.empty.sentence', 'inspector.empty.project', 'inspector.empty.tracks', 'inspector.empty.length',
+    'inspector.empty.tempo', 'inspector.empty.rate', 'inspector.empty.counts', 'inspector.empty.lengthValue', 'inspector.empty.addTrack',
+    'inspector.empty.muteSolo', 'inspector.empty.recordEnable', 'inspector.empty.keyCommands', 'inspector.empty.helpMenu',
+    'channel.addInsert', 'channel.addSend',
+  ] as const;
+  for (const key of keys) {
+    assert.ok(['string', 'function'].includes(typeof (en as Record<string, unknown>)[key]), key);
+    for (const [name, catalog] of [['zh-Hant', zhHant], ['zh-Hans', zhHans]] as const) {
+      assert.ok(['string', 'function'].includes(typeof (catalog as Record<string, unknown>)[key]), `${name} ${key}`);
+      assert.notEqual(rendered(catalog, key), rendered(en, key), `${name} ${key} is translated`);
+    }
+  }
+  const zh = (key: Key) => rendered(zhHant, key);
+  // inspector-a's words (arrange/mockup.html, #inspA, #inspB, #inspEmpty).
+  assert.equal(zh('inspector.summary.none'), '沒有');
+  assert.equal(zhHant['inspector.summary.pending']({ count: 1 }), '1 個待審核');
+  assert.equal(zh('inspector.inserts.hint'), '還沒有插入效果。');
+  assert.equal(zh('inspector.sends.hint'), '還沒有傳送。');
+  assert.equal(zh('inspector.empty.title'), '沒有選取音軌');
+  assert.equal(zh('inspector.empty.sentence'), '點一條音軌，這裡會顯示它的音量、路由、效果與記事。');
+  assert.deepEqual(['project', 'tracks', 'length', 'tempo', 'rate'].map((k) => zh(`inspector.empty.${k}` as Key)), ['專案', '音軌', '長度', '速度', '取樣率']);
+  assert.equal(zhHant['inspector.empty.counts']({ tracks: 7, buses: 1 }), '7 條 · 1 個匯流排');
+  assert.equal(zhHant['inspector.empty.lengthValue']({ bars: 16, time: '0:32' }), '16 小節 · 0:32');
+  assert.equal(zh('inspector.empty.addTrack'), '新增音軌');
+  assert.deepEqual(['muteSolo', 'recordEnable', 'keyCommands', 'helpMenu'].map((k) => zh(`inspector.empty.${k}` as Key)), ['靜音 / 獨奏', '錄音待命', '按鍵指令一覽', '說明選單']);
+  // channel-a's empty slots.
+  assert.equal(zh('channel.addInsert'), '＋ 插入效果');
+  assert.equal(zh('channel.addSend'), '＋ 傳送');
+  // English plurals: a count never says "1 tracks".
+  assert.equal(en['inspector.empty.counts']({ tracks: 1, buses: 1 }), '1 track · 1 bus');
+  assert.equal(en['inspector.empty.counts']({ tracks: 7, buses: 0 }), '7 tracks · 0 buses');
+  assert.equal(en['inspector.empty.lengthValue']({ bars: 1, time: '0:02' }), '1 bar · 0:02');
+  // The foot's Track tab is gone with the foot (6A).
+  assert.ok(!('tab.track' in en), 'tab.track is gone');
 });

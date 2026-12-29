@@ -3,14 +3,13 @@
 // from the mockup's own script (support/mockup.ts), the catalogs and the
 // spec, not from the code under test:
 //
-// - closed (the default), the section is what sec('Notepad','') writes:
-//   div.sec.shut[data-part=inspector-notepad] > div.sec-h > (svg, the title,
-//   an empty span), with no .sec-b; the head is a toggle (role=button,
-//   tabindex 0, aria-expanded), attributes added to the mockup's markup only;
+// - closed (the default), the section is inspector-a's sec('Notepad', first
+//   line): div.sec.shut[data-part=inspector-notepad] > button.sec-h > (svg,
+//   the title, span.sum: the note's first line), with no .sec-b; the head is
+//   the toggle (m5c-ui-channel-inspector; a button, aria-expanded);
 // - open, it is div.sec with .sec-b holding the text area (the track's notes);
-// - an engine without the command track.set_notes has no part, and the
-//   section's empty box stays (.inspector-hold.notepad.shut), sized by its
-//   shell.css calc();
+// - an engine without the command track.set_notes has no part, and nothing
+//   takes its place (11.2);
 // - under the edit guard the text area is read-only with the guard's reason;
 // - the refusal line and the "changed elsewhere" line come from the catalogs.
 
@@ -34,7 +33,7 @@ import { HeardContext } from '../../src/renderer/plans/heard-context';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { Inspector } from '../../src/renderer/shell/Inspector';
 import { createNotepadStore, type NotepadStore } from '../../src/renderer/shell/notepad';
-import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, text, type Element } from './support/mockup';
+import { byAttr, byClass, elements, find, findAll, loadMockup, parse, sig, text, type Element } from './support/mockup';
 import { snapshotOf, track } from './support/timeline';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
@@ -69,7 +68,7 @@ function render(options: Options = {}): Element {
   const node: ReactNode = (
     <CapabilitiesContext.Provider value={options.caps ?? FULL}>
       <HeardContext.Provider value={options.heard ?? null}>
-        <Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" notepad={store} notepadOpen={options.open ?? false} onNotepadToggle={() => undefined} />
+        <Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" notepad={store} sections={{ notepad: options.open ?? false }} onSection={() => undefined} />
       </HeardContext.Provider>
     </CapabilitiesContext.Provider>
   );
@@ -84,32 +83,27 @@ function render(options: Options = {}): Element {
 
 const mockupSection = (lang = 'en') => find(parse(loadMockup(lang).leftzone), byAttr('data-part', 'inspector-notepad'));
 const section = (root: Element) => find(root, byAttr('data-part', 'inspector-notepad'));
-const ADDED = ['role', 'tabindex', 'aria-expanded'];
 // HTML attribute names are case-insensitive (React writes readOnly).
 const readOnly = (el: Element) => Object.keys(el.attrs).some((name) => name.toLowerCase() === 'readonly');
 
-test('closed, the section is the mockup\'s sec(\'Notepad\',\'\'): .sec.shut > .sec-h > (svg, the title, a span), no .sec-b', () => {
+test('closed, the section is inspector-a\'s sec(\'Notepad\', first line): .sec.shut > button.sec-h > (svg, the title, span.sum), no .sec-b', () => {
   for (const [locale, lang] of [['en', 'en'], ['zh-Hant', 'zh-TW']] as const) {
-    const app = section(render({ locale }));
+    const app = section(render({ locale, notes: 'Double the chorus\r\nbreath at bar 9' }));
     const mockup = mockupSection(lang);
     assert.equal(sig(app), sig(mockup));
     assert.equal(sig(app), 'div.sec.shut');
-    assert.deepEqual(elements(app).map(sig), ['div.sec-h']);
-    assert.deepEqual(elements(app).map(sig), elements(mockup).map(sig));
+    assert.deepEqual(elements(app).map(sig), ['button.sec-h']);
     const [head] = elements(app);
     const [mHead] = elements(mockup);
-    assert.deepEqual(elements(head!).map((el) => el.tag), ['svg', 'span']);
-    assert.deepEqual(elements(head!).map(sig), elements(mHead!).map(sig));
-    assert.equal(text(head!), text(mHead!), locale);
-    assert.equal(text(elements(head!)[1]!), '', 'the span is empty');
-    // The head is a toggle: only role, tabindex and aria-expanded are added.
-    assert.equal(head!.attrs.role, 'button');
-    assert.equal(head!.attrs.tabindex, '0');
+    assert.deepEqual(elements(head!).map(sig), ['svg.ch.i.s', 'span.sum']);
+    assert.equal(text(head!), `${text(mHead!)}Double the chorus`, locale);
+    assert.equal(head!.attrs.type, 'button');
     assert.equal(head!.attrs['aria-expanded'], 'false');
-    assert.deepEqual(Object.keys(head!.attrs).filter((name) => !(name in mHead!.attrs)).sort(), [...ADDED].sort());
+    assert.equal(head!.attrs['data-testid'], 'inspector-notepad-toggle');
     assert.equal(findAll(app, byClass('sec-b')).length, 0);
     assert.equal(findAll(app, (el) => el.tag === 'textarea').length, 0);
   }
+  assert.equal(text(find(section(render({})), byClass('sum'))), '', 'no note: an empty summary');
 });
 
 test('open, the section is .sec (no shut) with .sec-b holding the text area with the track\'s notes, LF for CR LF', () => {
@@ -127,16 +121,12 @@ test('open, the section is .sec (no shut) with .sec-b holding the text area with
   assert.deepEqual(elements(body!).map((el) => el.tag), ['textarea']);
 });
 
-test('without the command track.set_notes the section is not in the DOM and its empty box stays, shut', () => {
+test('without the command track.set_notes the section is not in the DOM and nothing takes its place (11.2)', () => {
   const app = render({ caps: WITHOUT_NOTES, open: true });
   assert.equal(findAll(app, byAttr('data-part', 'inspector-notepad')).length, 0);
   assert.equal(findAll(app, (el) => el.tag === 'textarea').length, 0);
-  const box = findAll(app, byClass('notepad'));
-  assert.equal(box.length, 1);
-  assert.deepEqual(classes(box[0]!).sort(), ['inspector-hold', 'notepad', 'shut']);
-  assert.deepEqual(box[0]!.children, []);
-  assert.equal(box[0]!.attrs['aria-hidden'], 'true');
-  for (const name of ['role', 'tabindex', 'data-part', 'data-testid']) assert.ok(!(name in box[0]!.attrs), name);
+  assert.equal(findAll(app, byClass('notepad')).length, 0);
+  assert.equal(findAll(app, byClass('inspector-hold')).length, 0);
 });
 
 test('while a proposal is heard the text area is read-only with the guard\'s reason as its title', () => {
@@ -155,7 +145,7 @@ function renderStore(client: SessionClient, store: NotepadStore, locale: Locale)
     return parse(
       renderToStaticMarkup(
         <CapabilitiesContext.Provider value={FULL}>
-          <Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" notepad={store} notepadOpen onNotepadToggle={() => undefined} />
+          <Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" notepad={store} sections={{ notepad: true }} onSection={() => undefined} />
         </CapabilitiesContext.Provider>,
       ),
     );
@@ -208,9 +198,9 @@ test('the refusal line and the "changed elsewhere" line render from the catalogs
   }
 });
 
-test('shell.css keeps the empty box at the closed section\'s height and gives the text area its height from existing tokens', () => {
+test('shell.css has no box for the section and gives the text area its height from existing tokens', () => {
   const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
-  assert.match(css, /\.inspector-hold\.notepad\b[^{]*\{ height: calc\(var\(--section-head-h\) \+ var\(--hairline\)\); \}/);
+  assert.doesNotMatch(css, /\.inspector-hold/);
   assert.match(css, /\.notepad-text \{[^}]*height: calc\(6 \* var\(--control-h\)\);[^}]*\}/);
   assert.match(css, /\.notepad-text \{[^}]*resize: none;[^}]*\}/);
   assert.match(css, /\.notepad-text \{[^}]*overflow-y: auto;[^}]*\}/);

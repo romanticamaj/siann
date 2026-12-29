@@ -88,13 +88,15 @@ function useOutput(client: SessionClient, owner: OutputOwner): SelectorState {
   return { value: busId, current, choices, choose, refusal: refused ? refusalLine(refused.code, refused.message, locale) : null, guard };
 }
 
-// The invisible button over a slot or a .pick that opens the output menu.
-function MenuButton({ className, testId, owner, ownerName, output, disabled, title }: { className: string; testId: string; owner: OutputOwner; ownerName: string; output: SelectorState; disabled: boolean; title?: string }) {
+// The invisible button over a slot or a .pick that opens the output menu; with
+// children, the visible button itself (the Channel zone's .slot.route), the
+// menu opening at it.
+function MenuButton({ className, testId, owner, ownerName, output, disabled, title, children }: { className: string; testId: string; owner: OutputOwner; ownerName: string; output: SelectorState; disabled: boolean; title?: string; children?: ReactNode }) {
   const t = useT();
   const button = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<PopupPosition | null>(null);
   const menuId = `output-menu-${testId}`;
-  const anchor = () => button.current?.parentElement ?? button.current;
+  const anchor = () => (children !== undefined ? button.current : (button.current?.parentElement ?? button.current));
   return (
     <>
       <button
@@ -112,7 +114,9 @@ function MenuButton({ className, testId, owner, ownerName, output, disabled, tit
           const el = anchor();
           setAt((open) => (open !== null || !el ? null : below(el)));
         }}
-      />
+      >
+        {children}
+      </button>
       {at !== null ? (
         <OutputMenu
           id={menuId}
@@ -142,23 +146,59 @@ export function RoutingRack({ client, owner, name, prefix = '', input = null }: 
   const t = useT();
   const output = useOutput(client, owner);
   const holds = useInputSlotListed() && owner.kind === 'bus';
-  const refusal =
-    output.refusal !== null ? (
-      <div className="rack-refusal" role="alert" data-testid={`${prefix}output-refusal-${owner.id}`} title={output.refusal}>
-        {output.refusal}
-      </div>
-    ) : null;
+  const refusal = output.refusal !== null ? <Refusal prefix={prefix} owner={owner} text={output.refusal} /> : null;
   return (
     <div className="ins" data-rack="routing" role="group" aria-label={t('routing.rack', { owner: name })}>
       {holds ? (refusal ?? <InputSlotHold />) : input}
-      <div className="slot" title={output.guard ?? output.current}>
-        <em>{t('io.slotOut')}</em>
-        <span className="slot-name">{output.current}</span>
-        <MenuButton className="slot-open" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} />
-      </div>
+      <OutSlot output={output} owner={owner} name={name} prefix={prefix} />
       {holds ? null : refusal}
     </div>
   );
+}
+
+function Refusal({ prefix, owner, text }: { prefix: string; owner: OutputOwner; text: string }) {
+  return (
+    <div className="rack-refusal" role="alert" data-testid={`${prefix}output-refusal-${owner.id}`} title={text}>
+      {text}
+    </div>
+  );
+}
+
+function OutSlot({ output, owner, name, prefix }: { output: SelectorState; owner: OutputOwner; name: string; prefix: string }) {
+  const t = useT();
+  return (
+    <div className="slot" title={output.guard ?? output.current}>
+      <em>{t('io.slotOut')}</em>
+      <span className="slot-name">{output.current}</span>
+      <MenuButton className="slot-open" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} />
+    </div>
+  );
+}
+
+// The Channel zone's output row (m5c-ui-channel-inspector, channel-a's
+// Routing): `div.kv` with the label Out, then `button.slot.route` with the
+// name in .n (the chevron is its ::after), opening the output menu at the
+// slot; the refusal line follows the row.
+export function OutputRoute({ client, owner, name, prefix = '' }: { client: SessionClient; owner: OutputOwner; name: string; prefix?: string }) {
+  const t = useT();
+  const output = useOutput(client, owner);
+  return (
+    <>
+      <div className="kv">
+        {t('routing.out')}
+        <MenuButton className="slot route" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} title={output.guard ?? output.current}>
+          <span className="n">{output.current}</span>
+        </MenuButton>
+      </div>
+      {output.refusal !== null ? <Refusal prefix={prefix} owner={owner} text={output.refusal} /> : null}
+    </>
+  );
+}
+
+// The name of what a track or bus outputs to: the master's or a bus's (the
+// Inspector's Routing summary, m5c-ui-channel-inspector).
+export function useOutputName(client: SessionClient, owner: OutputOwner): string {
+  return useOutput(client, owner).current;
 }
 
 // The Inspector's Out row: sec('Routing')'s second .irow, for the selected track.
