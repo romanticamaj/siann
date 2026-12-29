@@ -2332,6 +2332,21 @@ test('the pending takes dialog fits in every locale at either window size', asyn
       if (!inside) failures.push(`${locale} ${size.width}x${size.height}: the pending takes dialog leaves the window`);
     }
   }
+  // The question Discard asks (m5c-ui-feedback-window, fix round 2), in every locale at both sizes.
+  await page.locator('[data-testid^="pending-take-discard-"]').first().click();
+  const ask = page.locator('dialog[open][data-testid="discard-take"]');
+  await expect(ask).toBeVisible();
+  const ASK = 'dialog[open][data-testid="discard-take"] h3, dialog[open][data-testid="discard-take"] .ft .btn';
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await resize(size);
+      for (const entry of [...(await overflowing(ASK)), ...(await wrapped('dialog[open][data-testid="discard-take"] .ft .btn'))]) failures.push(`${locale} ${size.width}x${size.height} (discard question): ${entry}`);
+    }
+  }
+  await ask.getByTestId('discard-take-0').click();
+  await expect(ask).toHaveCount(0);
   expect(failures).toEqual([]);
 });
 
@@ -3351,8 +3366,39 @@ test('Recent messages, About, the disconnect banner, the close question while re
   await page.getByTestId('messages-button').click();
   await expect(page.getByTestId('message-list')).toBeVisible();
   await check('Recent messages', '.message-list, .message-list .mh', '.message-list .mh, .message-list .mi > small');
-  await page.getByTestId('messages-button').click();
+  // Escape closes it, whatever has the focus (fix round 2: the focus stays on the Messages button).
+  await page.getByTestId('messages-button').focus();
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('message-list')).toHaveCount(0);
+
+  // The messages clear the event display's zoom control (fix round 2): no
+  // message's box meets the zoomer's, in any locale at either size.
+  await page.evaluate(({ removed, undo }) => {
+    type Options = { kind?: string; action?: { label(locale: string): string; run(): void } };
+    const toasts = (window as unknown as { __siannToasts: { push(m: string, reword?: undefined, options?: Options): number } }).__siannToasts;
+    toasts.push(removed, undefined, { kind: 'error', action: { label: () => undo, run: () => undefined } });
+  }, { removed: translator('en')('removed.tracks', { count: 2 }), undo: translator('en')('toast.undo') });
+  await expect(page.locator('.zone-project .zoomer')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      await layOut(size);
+      const met = await page.evaluate(() => {
+        const zoomer = document.querySelector('.zone-project .zoomer')!.getBoundingClientRect();
+        const toasts = [...document.querySelectorAll<HTMLElement>('.toasts .toast')].filter((el) => el.getClientRects().length > 0);
+        if (toasts.length === 0) return ['no message shown'];
+        return toasts.flatMap((el) => {
+          const r = el.getBoundingClientRect();
+          const meets = r.left < zoomer.right && r.right > zoomer.left && r.top < zoomer.bottom && r.bottom > zoomer.top;
+          return meets ? [`the message "${(el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.left)},${Math.round(r.top)}..${Math.round(r.right)},${Math.round(r.bottom)} meets the zoomer ${Math.round(zoomer.left)},${Math.round(zoomer.top)}..${Math.round(zoomer.right)},${Math.round(zoomer.bottom)}`] : [];
+        });
+      });
+      for (const entry of met) failures.push(`the messages and the zoomer ${next} ${size.width}x${size.height}: ${entry}`);
+    }
+  }
+  await locale('en');
+  await layOut(SIZES[0]!);
+  while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
 
   // About: the engine, its version and whole commit, the licence, the source, the language select.
   await page.getByTestId('about').click();
@@ -3366,7 +3412,7 @@ test('Recent messages, About, the disconnect banner, the close question while re
   process.kill(pid!);
   await expect(page.getByTestId('connection-banner')).toBeVisible();
   await expect(page.getByTestId('connection-banner-seconds')).toBeVisible();
-  await check('the disconnect banner', '.connection-banner, .connection-banner .btn, [data-testid=connection-banner-title]', '.connection-banner .btn, [data-testid=connection-banner-title]');
+  await check('the disconnect banner', '.shell-banner > .banner, .shell-banner > .banner .btn, [data-testid=connection-banner-title]', '.shell-banner > .banner .btn, [data-testid=connection-banner-title]');
   await page.getByTestId('connection-retry').click();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: 60_000 });
   await expect(page.getByTestId('connection-banner')).toHaveCount(0);
@@ -3410,6 +3456,26 @@ test('Recent messages, About, the disconnect banner, the close question while re
   const missing = page.locator('dialog[open][data-testid="missing-project"]');
   await expect(missing).toBeVisible();
   await check('the missing project', 'dialog[open].dlg.ask h3, dialog[open].dlg.ask .ft .btn', 'dialog[open].dlg.ask .ft .btn');
+  // As the arrange mockup's dialogs draw it (fix round 2): one row, Remove
+  // from list at its start, Cancel beside Locate folder… at its end; no
+  // button drawn as the start view's card. (The pseudo-locale's long words may
+  // wrap the row, which the fit check above allows.)
+  for (const next of ['en', 'zh-Hant', 'zh-Hans']) {
+    await locale(next);
+    const row = await missing.evaluate((dialog) => {
+      const [remove, cancel, locate] = [0, 1, 2].map((i) => dialog.querySelector<HTMLElement>(`[data-testid="missing-project-${i}"]`)!.getBoundingClientRect());
+      const ft = dialog.querySelector<HTMLElement>('.ft')!.getBoundingClientRect();
+      const gap = parseFloat(getComputedStyle(dialog.querySelector('.ft')!).columnGap) || 0;
+      const out: string[] = [];
+      if (Math.abs(remove!.top - cancel!.top) > 1 || Math.abs(cancel!.top - locate!.top) > 1) out.push(`not one row: ${Math.round(remove!.top)}, ${Math.round(cancel!.top)}, ${Math.round(locate!.top)}`);
+      if (remove!.width > ft.width / 2) out.push(`Remove from list is ${Math.round(remove!.width)} px wide`);
+      if (cancel!.left - remove!.right < gap + 8) out.push('Cancel sits by Remove from list');
+      if (locate!.left - cancel!.right > gap + 1) out.push(`Cancel is ${Math.round(locate!.left - cancel!.right)} px from Locate folder…`);
+      return out;
+    });
+    for (const entry of row) failures.push(`the missing project ${next}: ${entry}`);
+  }
+  await locale('en');
   await missing.getByTestId('missing-project-1').click();
   await expect(missing).toHaveCount(0);
   expect(failures).toEqual([]);

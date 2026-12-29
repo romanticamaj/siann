@@ -436,6 +436,11 @@ test('Ctrl+K asks for a count and repeats the selection; dragging the repeat han
   const dialog = page.getByTestId('repeat-dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('repeat-count')).toBeFocused();
+  // The arrange mockup's dialog (m5c-ui-feedback-window, fix round 2): the
+  // title names the clip by its title strip's words, and the row has its label.
+  const title = (await hook<Array<Rect & { title: string }>>('clips')).find((r) => r.clipId === 'clp_r')!.title;
+  await expect(dialog.locator('h3')).toHaveText(`Repeat “${title}”`);
+  await expect(dialog.locator('.frow > span').first()).toHaveText('Number of copies');
   // Cancel sends nothing.
   const before = await head();
   await page.getByTestId('repeat-cancel').click();

@@ -454,8 +454,12 @@ test('tokens.css declares the app-only tokens of the toasts, dialogs, drawer and
     assert.ok(!(name in before), `--${name} is new`);
     assert.equal(colour(value(name)) ?? value(name), want, `--${name}`);
     assert.ok(!new RegExp(`--${name}(?![\\w-])`).test(shared), `--${name} is app-only: no shared rule and not the mockup name it`);
-    // The shadow colour is named by the shadow tokens' rules; the rest by shell.css.
-    if (name !== 'black-a450') assert.ok(shell.includes(`var(--${name})`), `shell.css uses --${name}`);
+    // The shadow colour is named by the shadow tokens' rules; the rest by
+    // shell.css. The toast's shadow tokens were the old toast's: since
+    // m5c-ui-feedback-window (fix round 2) the shared .toast draws the mix-ai
+    // mockup's shadow and shell.css no longer restates it, so they are unused
+    // until the maintainer removes them (tokens.css is the maintainer's).
+    if (!['black-a450', 'toast-shadow-y', 'toast-shadow-blur'].includes(name)) assert.ok(shell.includes(`var(--${name})`), `shell.css uses --${name}`);
   }
   assert.ok(/box-shadow:[^;]*var\(--black-a450\)/.test(shell), 'the toast\'s and the drawer\'s shadows are black at 45 %');
   // --focus-ring is not added again (applied early in m5-ui-tokens-spacing, 10.7, 4a).
@@ -696,7 +700,58 @@ test('.toast is the one rule m5c-ui-feedback-window adds to the shared styleshee
   const shell = noComments(read('app', 'renderer', 'shell.css'));
   for (const gone of ['.confirm-dialog', '.toast-text', '.toast-close', '.toast-action']) assert.ok(!shell.includes(gone), `shell.css has no ${gone}`);
   // The rest lives in shell.css under the feature's roots.
-  for (const root of ['.toasts', '.message-list', '.connection-banner', '.repeat-dialog']) assert.ok(shell.includes(root), `shell.css styles ${root}`);
+  for (const root of ['.toasts', '.message-list', '.shell-banner > .banner', '.repeat-dialog']) assert.ok(shell.includes(root), `shell.css styles ${root}`);
+});
+
+// m5c-ui-feedback-window, fix round 2. The message's shadow is the shared
+// rule's: base.css's .toast draws the mix-ai mockup's (`.toast{...box-shadow:
+// 0 6px 18px ...}`) beside the kind's bar, and no shell.css rule restates it
+// (agent rules, UI fidelity: no second rule for what the shared rules draw).
+test('the shared .toast draws the mockup\'s 0 6px 18px shadow and no shell.css rule restates a message\'s shadow', () => {
+  const base = noComments(read('app', 'renderer', 'ui', 'base.css'));
+  const rule = /(^|\n)\.toast\s*\{([^}]*)\}/.exec(base);
+  assert.ok(rule, 'base.css has a .toast rule');
+  assert.match(rule[2], /box-shadow:inset var\(--space-3q\) 0 0 var\(--k\),0 var\(--space-1h\) calc\(var\(--space\) \* 4\.5\) var\(--black-a550\)/);
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const restated = [...shell.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /\.toast(?![\w-])/.test(m[1]) && /(^|;)\s*(box-shadow|--k)\s*:/.test(m[2])).map((m) => m[1].trim());
+  assert.deepEqual(restated, [], 'shell.css restates the message\'s shadow or colour');
+});
+
+// The messages clear the event display's zoom control (base.css .zoomer: at
+// the zone's lower right, --scrollbar-h + --space-1h up, --control-h high):
+// their column's bottom padding is that, plus a gap.
+test('the messages sit above the event display\'s zoom control', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const rule = /\.center > \.toasts\s*\{([^}]*)\}/.exec(shell);
+  assert.ok(rule, 'shell.css places the messages');
+  assert.match(rule[1], /padding:\s*0 var\(--space-3\) calc\(var\(--scrollbar-h\) \+ var\(--space-1h\) \+ var\(--control-h\) \+ var\(--space-2\)\);/);
+});
+
+// The disconnect banner is the mix-ai mockup's div.banner (feedback-a); the
+// banner of a dialog (Studio Setup, audio-setup's .banner) keeps its rules
+// inside a dialog, so neither draws the other.
+test('the disconnect banner is the mockup\'s .banner and the dialog banner\'s rules stay inside a dialog', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  assert.ok(!shell.includes('.connection-banner'), 'no app-only .connection-banner');
+  const loose = [];
+  for (const m of shell.matchAll(/([^{}]+)\{/g)) {
+    for (const selector of m[1].split(',').map((s) => s.trim())) {
+      if (!/(^|[\s>])\.banner(?![\w-])/.test(selector)) continue;
+      if (!selector.startsWith('dialog .banner') && !selector.startsWith('.shell-banner > .banner')) loose.push(selector);
+    }
+  }
+  assert.deepEqual(loose, [], 'a .banner rule outside a dialog and the banner row');
+});
+
+// The Repeat dialog's row is the shared .frow as the arrange mockup draws it
+// (a label, then the stepper and the hint): shell.css does not redefine its
+// grid. A second quiet button of a question (the missing project's Cancel)
+// stays beside the primary: the shared .dlg.ask .btn.quiet pushes the first
+// one to the start of the row, as the mockup's margin-right:auto does.
+test('the Repeat dialog keeps the shared .frow grid; a question\'s second quiet button stays beside the primary', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  assert.ok(!/\.repeat-dialog \.frow\s*\{/.test(shell), 'no .repeat-dialog .frow grid of its own');
+  assert.match(shell, /\.dlg\.ask \.ft > \.btn\.quiet \+ \.btn\.quiet\s*\{\s*margin-right:\s*0;\s*\}/);
 });
 
 test('a Chinese name on a canvas is drawn at --fs-cjk-min or more', () => {

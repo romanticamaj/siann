@@ -27,8 +27,17 @@ test('the question names the project and its last folder; Remove from list, Canc
   assert.ok(html.includes('It was last at <b class="mono">F:\\backup\\siann</b>. The disk may not be connected, or the folder was moved.'), html);
   assert.match(
     html,
-    /<div class="ft"><button type="button" class="btn quiet start" data-testid="missing-project-0">Remove from list<\/button><button type="button" class="btn quiet" data-testid="missing-project-1">Cancel<\/button><button type="button" class="btn primary" data-testid="missing-project-2" data-default="true">Locate folder…<\/button><\/div>/,
+    /<div class="ft"><button type="button" class="btn quiet" style="margin-right:auto" data-testid="missing-project-0">Remove from list<\/button><button type="button" class="btn quiet" data-testid="missing-project-1">Cancel<\/button><button type="button" class="btn primary" data-testid="missing-project-2" data-default="true">Locate folder…<\/button><\/div>/,
   );
+});
+
+// Fix round 2: Remove from list carries the mockup's own margin-right:auto,
+// not a class "start" (which the start view's .start-view .start would draw as
+// its two-column card).
+test('no button of the question carries the class start', () => {
+  installLocaleStore(fixedLocale('en'));
+  const html = renderToStaticMarkup(<MissingProjectView row={ROW} onRemove={() => undefined} onCancel={() => undefined} onLocate={() => undefined} />);
+  assert.ok(!/class="[^"]*\bstart\b/.test(html), html);
 });
 
 test('the question in Chinese', () => {

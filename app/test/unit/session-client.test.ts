@@ -1087,3 +1087,24 @@ test('(26) unansweredAtLoss counts command.execute and gesture.end unanswered wh
   await settle();
   assert.equal(r.client.unansweredAtLoss(), 2);
 });
+
+// Fix round 2 (UI redesign 11.1; acceptance 1: "nothing is lost" only for
+// what the engine confirmed): every request that commits a revision counts,
+// not only command.execute and gesture.end: Apply (plan.apply), a merged
+// proposal, an applied plan's Undo (plan.rollback), Undo and Redo, the
+// locators, a recovered take's Keep, and the transport.stop or
+// transport.record that commits a take. Reads and transport moves do not.
+test('(27) unansweredAtLoss counts every request that commits a revision, and no read', async () => {
+  const committing = ['plan.apply', 'proposal.merge', 'plan.rollback', 'session.undo', 'session.redo', 'session.set_locators', 'record.recover_take', 'transport.stop', 'transport.record'];
+  for (const method of committing) {
+    const r = rig();
+    const socket = await synced(r);
+    socket.handler = null;
+    void r.client.request(method, {}).catch(() => undefined);
+    void r.client.request('engine.status', {}).catch(() => undefined);
+    void r.client.request('transport.locate', { position: '0' }).catch(() => undefined);
+    socket.serverClose();
+    await settle();
+    assert.equal(r.client.unansweredAtLoss(), 1, method);
+  }
+});

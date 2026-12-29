@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { translator } from '../../src/renderer/i18n/t';
-import { lossSentence, NOTHING_IN_FLIGHT, LossWatch, type LossWitness } from '../../src/renderer/model/loss-report';
+import { liveWitness, lossSentence, NOTHING_IN_FLIGHT, LossWatch, type LossWitness } from '../../src/renderer/model/loss-report';
 
 const LOCALES = ['en', 'zh-Hant', 'zh-Hans'] as const;
 
@@ -71,4 +71,20 @@ test('the watch freezes what was in flight at the moment the connection was lost
   assert.equal(watch.atLoss()!.commands, 1);
   watch.back();
   assert.equal(watch.atLoss(), null);
+});
+
+// Fix round 2: the witness the window builds counts a running import as an
+// unfinished job, beside a queued or running export.
+test('liveWitness: an export queued or running and each file still importing are unfinished jobs', () => {
+  const idle = { unanswered: 0, gestureActive: false, gestureOpenAtLoss: false, recording: false, exportState: null, importing: 0 };
+  assert.deepEqual(liveWitness(idle), NOTHING_IN_FLIGHT);
+  assert.equal(liveWitness({ ...idle, importing: 2 }).jobs, 2);
+  assert.equal(liveWitness({ ...idle, exportState: 'running', importing: 1 }).jobs, 2);
+  assert.equal(liveWitness({ ...idle, exportState: 'queued' }).jobs, 1);
+  assert.equal(liveWitness({ ...idle, exportState: 'done' }).jobs, 0);
+  assert.equal(liveWitness({ ...idle, unanswered: 3 }).commands, 3);
+  assert.equal(liveWitness({ ...idle, gestureOpenAtLoss: true }).gesture, true);
+  assert.equal(liveWitness({ ...idle, recording: true }).recording, true);
+  const t = translator('en');
+  assert.equal(lossSentence(liveWitness({ ...idle, importing: 1 }), t), t('banner.lost.job'));
 });

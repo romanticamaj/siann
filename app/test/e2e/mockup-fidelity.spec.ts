@@ -1027,7 +1027,7 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
       await page.mouse.move(VIEW.width - 2, 1);
       await painted(page);
       fs.writeFileSync(path.join(dir, 'repeat-dialog.app.png'), await page.screenshot());
-      notes.push(`The repeat dialog (Ctrl+K on the selected clip) is ${locale}/repeat-dialog.app.png, the app's alone: the mockup has no such dialog.`);
+      notes.push(`The repeat dialog (Ctrl+K on the selected clip) is ${locale}/repeat-dialog.app.png, the app's alone: this mockup has no such dialog; the reference is the arrange review's dialogs (docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/dialogs.png), compared by eye.`);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('repeat-dialog')).toBeHidden();
 

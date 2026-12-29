@@ -16,6 +16,7 @@ import { askKeyDown } from '../../src/renderer/shell/dialog-keys';
 import { LeaveDialog } from '../../src/renderer/shell/LeaveDialog';
 import { setupConfirmButtons } from '../../src/renderer/shell/StudioSetup';
 import { AllowDialog, allowKeyDown } from '../../src/renderer/mixer/AllowDialog';
+import { DiscardTakeView } from '../../src/renderer/shell/Recording';
 
 function fixedLocale(locale: Locale): LocaleStore {
   return { subscribe: () => () => undefined, getSnapshot: () => locale, setLocale: () => undefined } as unknown as LocaleStore;
@@ -91,4 +92,27 @@ test('askKeyDown: Enter on a data-unsafe button is held back, on a safe button l
   askKeyDown(plain.event, () => safe++);
   assert.equal(plain.prevented(), false);
   assert.equal(translator('zh-Hant')('leave.keep').length > 0, true);
+});
+
+// Fix round 2 (UI redesign 11.1, "What is asked": discarding a pending take):
+// a pending take's Discard asks first, in the shared question. The body says
+// its audio goes to the trash and Undo cannot bring it back; Cancel is the
+// default and Escape's answer; Discard take is data-unsafe, so Enter never
+// presses it, whatever has the focus.
+test('discarding a pending take is asked: the consequence, Cancel the default, Discard take data-unsafe', () => {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    installLocaleStore(fixedLocale(locale));
+    const t = translator(locale);
+    const html = renderToStaticMarkup(<DiscardTakeView track="Keys" onDiscard={() => undefined} onCancel={() => undefined} />);
+    assert.match(html, /^<dialog class="dlg ask" data-testid="discard-take" role="alertdialog"/);
+    assert.ok(html.includes(`<h3 id="discard-take-title">${t('pending.ask.title', { track: 'Keys' })}</h3>`), html);
+    assert.ok(html.includes(`<p id="discard-take-body">${t('pending.ask.body')}</p>`), html);
+    assert.ok(button(html, 'discard-take-0').includes('data-default="true"'), locale);
+    assert.ok(!button(html, 'discard-take-0').includes('data-unsafe'), locale);
+    assert.ok(button(html, 'discard-take-1').includes('data-unsafe="true"'), locale);
+    assert.ok(button(html, 'discard-take-1').includes('class="btn danger"'), locale);
+  }
+  assert.equal(translator('en')('pending.ask.title', { track: 'Keys' }), 'Discard the take on “Keys”?');
+  assert.match(translator('en')('pending.ask.body'), /trash/);
+  assert.match(translator('en')('pending.ask.body'), /Undo cannot bring it back/);
 });

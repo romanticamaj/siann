@@ -430,7 +430,23 @@ test('after the engine dies while recording, the pending takes are listed with K
   await expect(dialog.getByTestId(`pending-take-${discard.takeId}`)).toContainText('Keys');
   await dialog.getByTestId(`pending-take-keep-${keep.takeId}`).click();
   await expect.poll(async () => (await clips()).map((c) => c.id)).toEqual([`clp_${keep.takeId}`]);
+  // Discard asks first (m5c-ui-feedback-window, fix round 2; UI redesign
+  // 11.1, "What is asked"): Cancel is the default, Enter on Discard take does
+  // nothing, Escape is Cancel; Discard take, pressed, discards.
   await dialog.getByTestId(`pending-take-discard-${discard.takeId}`).click();
+  const ask = page.locator('dialog[open][data-testid="discard-take"]');
+  await expect(ask).toBeVisible();
+  await expect(ask.locator('h3')).toHaveText('Discard the take on “Keys”?');
+  await expect(ask.getByTestId('discard-take-0')).toBeFocused();
+  await ask.getByTestId('discard-take-1').focus();
+  await page.keyboard.press('Enter');
+  await expect(ask).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  expect((await sent()).filter((r) => r.method === 'record.recover_take')).toHaveLength(1);
+  await dialog.getByTestId(`pending-take-discard-${discard.takeId}`).click();
+  await expect(ask).toBeVisible();
+  await ask.getByTestId('discard-take-1').click();
   await expect(dialog).toHaveCount(0);
   const recovers = (await sent()).filter((r) => r.method === 'record.recover_take').map((r) => r.params);
   expect(recovers).toEqual([
