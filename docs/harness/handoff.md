@@ -4,6 +4,22 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ---
 
+## 2026-12-30: M5c exit check, exit_pending (main `9104b4f3`)
+
+- **M5c:** all 22 features are merged. `.claude/milestones/M5c.json` is `exit_pending`. The evidence table is in the architecture spec, under "M5c exit check".
+- **Export:** met.
+- **Recording:** not met. The daily scheduled CI has been red on "Electron shell (macos-latest)" since at least 2026-12-25:
+  - `record-path.spec.ts` case a fails, and so do three `studio-setup.spec.ts` cases and one `i18n-fit.spec.ts` case;
+  - since 2026-12-29, seven app unit tests fail before the e2e run starts, for example `Ctrl` where macOS shows `⌘`.
+  Pull request CI does not run macOS, so nobody saw these failures. Fix them and dispatch `ci.yml` on main.
+- **Waiting for the maintainer:**
+  - gate `interface-hands-on`
+  - gate `macos-microphone`
+  - gate `wave-screenshots` (the tour per locale beside the mockups)
+  - gate `zh-terms-m5c`
+
+---
+
 ## 2026-12-20: M6a done; M6b is next (main `a6df29dd`)
 
 - **M6a:** all six features merged (#183, #184, #186, #188, #192, #193). The maintainer approved #193 for merging. The exit criterion is met; the evidence table is in the architecture spec, and `.claude/milestones/M6a.json` is `done`.
