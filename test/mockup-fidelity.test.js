@@ -405,6 +405,63 @@ test('the fidelity run writes the lower zone with a strip\'s fader held, in ever
   assert.match(read('docs', 'harness', 'test-matrix.md'), /\| m5-ui-port-mixer-strip \|[^\n]*lower-zone\.fader-held\.app\.png/);
 });
 
+// m6c-ui-master-channel (the finding of its review: incomplete fidelity
+// material): the mockup's master holds a loaded "Limiter" slot and a "+"
+// (mockup.html, strip-master-inserts), so the fidelity session loads the test
+// plugin on the master under that name and says so in the report; the tracks'
+// count leaves the master out.
+test('the fidelity session loads the mockup\'s Limiter on the master, and its note says what the slot is', () => {
+  const mockup = read('docs', 'superpowers', 'specs', '2026-11-13-siann-ui-redesign', 'mockup.html');
+  const drawn = /<div class="ins" \$\{dp\('strip-master-inserts'\)\}>((?:<div class="slot[^"]*">[^<]*<\/div>)+)<\/div>/.exec(mockup);
+  assert.ok(drawn, 'the mockup draws the master\'s rack');
+  const slots = [...drawn[1].matchAll(/<div class="(slot[^"]*)">([^<]*)<\/div>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(slots, [['slot', 'Limiter'], ['slot empty', '+']]);
+  const session = read('app', 'test', 'e2e', 'support', 'fidelity-session.ts');
+  const limiter = /export const MASTER_LIMITER = \{ slotId: '([a-z_]+)', name: '([^']+)' \} as const;/.exec(session);
+  assert.ok(limiter, 'MASTER_LIMITER');
+  assert.equal(limiter[2], slots[0][1], 'the staged slot has the mockup\'s name');
+  const stage = session.slice(session.indexOf('async function stageInserts'), session.indexOf('export async function stageSession'));
+  // One plugin.insert on the master at its first slot, the name the mockup's, and the slot running before the run goes on.
+  assert.match(stage, /op: 'plugin\.insert', master: true, index: 0, slotId: MASTER_LIMITER\.slotId, descriptor: \{[^}]*name: MASTER_LIMITER\.name[^}]*path: install\.path \}/);
+  assert.match(stage, /features\?\.masterInserts/);
+  assert.match(stage, /\.slotId === MASTER_LIMITER\.slotId\)\?\.state \?\? null\)\s*\.toBe\('running'\)/);
+  // What the window shows: one loaded slot reading the name, then one "+"; the tracks' count is the tracks' alone.
+  assert.match(stage, /\.strip:not\(\.master\) \.ins \.slot:not\(\.empty\)/);
+  assert.match(stage, /rack\.locator\('\.slot:not\(\.empty\) \.n'\)\)\.toHaveText\(MASTER_LIMITER\.name\)/);
+  assert.match(stage, /rack\.locator\('\.slot\.empty'\)\)\.toHaveCount\(1\)/);
+  // The report says it: the test plugin under the mockup's name, and the two cases without it.
+  assert.match(stage, /notes\.push\(`The master's first slot holds siann_test_plugin[^`]*\$\{MASTER_LIMITER\.name\}[^`]*not a limiter/);
+  assert.match(stage, /notes\.push\('SIANN_TEST_PLUGIN_CLAP is not set/);
+  assert.match(stage, /notes\.push\('The engine does not list features\.masterInserts/);
+});
+
+// The states of the master the mockup does not draw (M lit, e lit, the
+// Channel zone on the master) are the app's alone, written per locale with a
+// note each, as m6a-ui-automation's W lit is; the test matrix names them.
+test('the fidelity run writes the master\'s M lit, its e lit and the Channel zone on the master, in every locale', () => {
+  const spec = read('app', 'test', 'e2e', 'mockup-fidelity.spec.ts');
+  const states = spec.slice(spec.indexOf('async function masterChannelStates'), spec.indexOf('// ---------------------------------------------------------------- the gate'));
+  assert.ok(states.length > 0, 'masterChannelStates');
+  const files = ['lower-zone.master-mute.app.png', 'lower-zone.master-edit.app.png', 'channel-master.app.png', 'channel-zone.master.app.png'];
+  for (const file of files) {
+    assert.ok(states.includes(`path.join(dir, '${file}')`), `${file} is written`);
+    assert.ok(new RegExp(`notes\\.push\\(\`[^\`]*\\$\\{locale\\}/${file.replace(/\./g, '\\.')}[^\`]*the app's alone`).test(states), `${file} has its note`);
+  }
+  // Each shot is taken in its state: M pressed and lit, then taken back; e pressed, the zone on the master, then hidden.
+  const [muteAt, undoAt, editAt, zoneAt, hiddenAt] = ["toHaveAttribute('aria-pressed', 'true')", "engine.call('session.undo')", 'await edit.click()', "getByTestId('channel-mixer-strip-master')).toBeVisible()", 'expect(channel).toBeHidden()'].map((text) => states.indexOf(text));
+  const at = (file) => states.indexOf(`path.join(dir, '${file}')`);
+  assert.ok(muteAt > 0 && muteAt < at(files[0]) && at(files[0]) < undoAt, 'M lit is shot between the press and the undo');
+  assert.ok(undoAt < editAt && editAt < zoneAt && zoneAt < at(files[1]) && at(files[3]) < hiddenAt, 'e lit and the zone are shot while the zone shows the master');
+  // It runs in the gate's test, which runs once per locale of the manifest (en and zh-TW).
+  const gate = spec.slice(spec.indexOf('test(`the app matches the mockup (${locale})`'));
+  assert.match(gate, /await masterChannelStates\(page, dir, locale, notes, mockupParts\.parts\);/);
+  assert.deepEqual(Object.keys(MANIFEST.locales), ['en', 'zh-TW']);
+  const row = read('docs', 'harness', 'test-matrix.md').split('\n').find((line) => line.startsWith('| m6c-ui-master-channel '));
+  assert.ok(row, 'the m6c-ui-master-channel row');
+  for (const file of files) assert.ok(row.includes(file), `the test matrix names ${file}`);
+  assert.match(row, /"Limiter"/);
+});
+
 // m5b-ui-edit-more: the states it adds that the mockup does not show (the
 // repeat dialog, the snap type menu, the info line with a value's text field
 // open) are written by the fidelity run as the app's alone, in en and zh-TW,
