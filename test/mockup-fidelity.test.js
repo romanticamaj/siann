@@ -421,9 +421,55 @@ test('the fidelity run writes the repeat dialog, the snap type menu and an info-
     const at = spec.indexOf(`'${file}.app.png'`);
     assert.ok(at > 0, `the run writes ${file}.app.png`);
     assert.match(spec.slice(Math.max(0, at - 1200), at), driven, `${file}: the state is driven before the screenshot`);
-    assert.match(spec, new RegExp(`notes\\.push\\(\`[^\`]*\\$\\{locale\\}/${file.replace(/\./g, '\\.')}\\.app\\.png, the app's alone`), `${file}: a note in the report`);
+    // The repeat dialog is set beside the arrange review's dialogs since m5c-ui-feedback-window (below); the other two are the app's alone.
+    assert.match(spec, new RegExp(`notes\\.push\\(\`[^\`]*\\$\\{locale\\}/${file.replace(/\./g, '\\.')}\\.app\\.png${file === 'repeat-dialog' ? '; ' : ", the app's alone"}`), `${file}: a note in the report`);
     assert.match(matrix, new RegExp(`\\| m5b-ui-edit-more \\|[^\\n]*${file.replace(/\./g, '\\.')}\\.app\\.png`), `${file}: named in the matrix row`);
   }
+});
+
+// m5c-ui-feedback-window: each of its states is the whole window set beside
+// the accepted UX-review shot that draws it, `<state>.side-by-side.png`, as
+// inserts-a, the Channel zone and the start view are: the messages, the
+// disconnect banner and Remove Bus's message against mix-ai feedback-a, About
+// against mix-ai dialogs, Repeat, the close question while recording and the
+// missing project against arrange dialogs. No note says the mockups draw no
+// such message, and the matrix's row names the files.
+test('the fidelity run sets m5c-ui-feedback-window\'s states beside the accepted review shots, and its matrix row names them', () => {
+  const spec = read('app', 'test', 'e2e', 'mockup-fidelity.spec.ts');
+  const shots = path.join(ROOT, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review');
+  // The states feedbackStates and startProjectStates pair through their `pair` helper.
+  const paired = {
+    'feedback-messages': ['mix-ai', 'feedback-a.png', /data-kind="error"[\s\S]*data-kind="assistant"[\s\S]*data-kind="done"[\s\S]*data-kind="notice"[\s\S]*toHaveCount\(4\)/],
+    'feedback-banner': ['mix-ai', 'feedback-a.png', /process\.kill\(pid\)[\s\S]*getByTestId\('connection-banner-seconds'\)\)\.toBeVisible\(\)/],
+    about: ['mix-ai', 'dialogs.png', /getByTestId\('about-panel'\)\)\.toBeVisible\(\)/],
+    'close-question': ['arrange', 'dialogs.png', /getMenuItemById\('project\.close'\)!\.click\(\)[\s\S]*data-testid="leave-dialog"/],
+  };
+  const body = spec.slice(spec.indexOf('async function feedbackStates('), spec.indexOf('\n}\n', spec.indexOf('async function feedbackStates(')));
+  assert.ok(body.length > 0, 'feedbackStates is there');
+  assert.match(body, /fs\.writeFileSync\(path\.join\(dir, `\$\{file\}\.side-by-side\.png`\), encodePng\(sideBySide\(decodePng\(fs\.readFileSync\(path\.join\(UX_REVIEW, review, 'shots', mockup\)\)\), whole\)\)\)/);
+  for (const [file, [review, mockup, driven]] of Object.entries(paired)) {
+    const at = body.indexOf(`await pair('${file}', '${review}', '${mockup}'`);
+    assert.ok(at > 0, `${file} is set beside ${review}/shots/${mockup}`);
+    assert.match(body.slice(0, at), driven, `${file}: the state is driven before the screenshot`);
+    assert.ok(fs.existsSync(path.join(shots, review, 'shots', mockup)), `${review}/shots/${mockup} is in the repository`);
+  }
+  // The gate's test runs them after the project menu's shot: the close question's Stop and close leaves the session.
+  assert.match(spec, /await startProjectStates\(page, dir, locale, notes, \(\) => feedbackStates\(page, dir, locale, notes\)\);/);
+  assert.match(body, /getByTestId\('leave-dialog-stop'\)\.click\(\);\s*$/);
+  // The missing project, on the start view, beside the arrange dialogs.
+  const start = spec.slice(spec.indexOf('async function startProjectStates('), spec.indexOf('function writeCutWav('));
+  assert.match(start, /data-testid="missing-project"[\s\S]*await pair\('missing-project', 'dialogs\.png'\);/);
+  // Repeat and Remove Bus's message, composed where their states already are.
+  assert.match(spec, /path\.join\(dir, 'repeat-dialog\.side-by-side\.png'\), encodePng\(sideBySide\(decodePng\(fs\.readFileSync\(path\.join\(UX_REVIEW, 'arrange', 'shots', 'dialogs\.png'\)\)\)/);
+  assert.match(spec, /path\.join\(dir, 'bus-remove-message\.side-by-side\.png'\), encodePng\(sideBySide\(decodePng\(fs\.readFileSync\(path\.join\(UX_REVIEW, 'mix-ai', 'shots', 'feedback-a\.png'\)\)\)/);
+  // feedback-a and the arrange dialogs draw a done message with Undo: no note says otherwise.
+  assert.doesNotMatch(spec, /the mockup draws no such message/);
+  assert.match(spec, /bus-remove-message\.side-by-side\.png sets it beside docs\/superpowers\/specs\/2026-12-20-siann-ux-review\/mix-ai\/shots\/feedback-a\.png/);
+  const row = read('docs', 'harness', 'test-matrix.md').split('\n').find((line) => line.startsWith('| m5c-ui-feedback-window '));
+  assert.ok(row, 'the matrix has the feature\'s row');
+  for (const file of [...Object.keys(paired), 'missing-project', 'repeat-dialog', 'bus-remove-message']) assert.ok(row.includes(`\`${file}\``), `${file}: named in the matrix row`);
+  for (const shot of ['mix-ai `feedback-a.png`', 'mix-ai `dialogs.png`', 'arrange `dialogs.png`']) assert.ok(row.includes(shot), `${shot}: named in the matrix row`);
+  assert.match(row, /<state>\.side-by-side\.png/);
 });
 
 // ---- m5-ui-port-arrange-canvas: the event display ported from draw(); its gate stays report

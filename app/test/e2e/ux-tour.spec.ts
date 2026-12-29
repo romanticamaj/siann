@@ -3490,7 +3490,10 @@ test('Messages, disconnection and About tour (m5c-ui-feedback-window)', async ()
     while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
     await page.getByTestId('about').click();
     await expect(page.getByTestId('about-panel')).toBeVisible();
-    await shoot(page, 'About SIANN: version, licence and diagnostics', 'About shows the audio engine, its version and whole commit, the licence and the source link, the language, and the diagnostics with the last exit and its last lines; the status bar keeps the source link and About.', { number: next(), ...feature });
+    await shoot(page, 'About SIANN: version, licence and source', 'About, as the mix-ai dialogs mockup draws it: the app\'s version, the audio engine with its version and the first 7 characters of its commit, the licence, the source as an underlined link and the language. Only the figures are in the monospaced face. The diagnostics are closed until asked for; the status bar keeps the source link and About. Reference: mix-ai/shots/dialogs.png.', { number: next(), ...feature });
+    await page.locator('.about-panel .about-diag > summary').click();
+    await expect(page.getByTestId('about-copy')).toBeVisible();
+    await shoot(page, 'About SIANN: the diagnostics opened', 'The diagnostics opened: the session, the head revision, what the window holds, the engine\'s whole commit, and the last exit with its last lines (the engine was killed for the banner). Copy diagnostics puts these rows on the clipboard as text, without the engine\'s token or MCP key. Reference: mix-ai/shots/dialogs.png.', { number: next(), ...feature });
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('about-panel')).toBeHidden();
 
@@ -3538,8 +3541,10 @@ test('Messages, disconnection and About tour (m5c-ui-feedback-window)', async ()
     await closeProject();
     const leave = page.locator('dialog[open][data-testid="leave-dialog"]');
     await expect(leave).toBeVisible();
+    // A few recorded seconds, as the body says them.
+    await expect.poll(async () => Number(((await leave.locator('.bd p b.mono').textContent()) ?? '0:00').split(':')[1]), { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
     await page.mouse.move(WIDE.width - 2, 1);
-    await shoot(page, 'Closing while recording: the question', 'Project > Close while Vox Lead records: what cannot be undone is asked, in the shared question. The title asks, the body says the recording stops first and what was recorded stays in the project; Keep recording is the default and has the focus, Stop and close cannot be undone, so Enter never presses it; Esc keeps recording. Reference: arrange/shots/dialogs.png.', { number: next(), ...feature });
+    await shoot(page, 'Closing while recording: the question', 'Project > Close while Vox Lead records: what cannot be undone is asked, in the shared question, as the arrange mockup draws it. The title asks; the body names the track and how long it has recorded, then says closing stops the recording first and what was recorded stays in the project; Keep recording, the primary button, comes first, is the default and has the focus; Stop and close cannot be undone, so Enter never presses it; Esc keeps recording. Reference: arrange/shots/dialogs.png.', { number: next(), ...feature });
     await leave.getByTestId('leave-dialog-stop').click();
     await expect(page.getByTestId('start-view')).toBeVisible({ timeout: 30_000 });
 
