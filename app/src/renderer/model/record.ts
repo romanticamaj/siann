@@ -37,7 +37,8 @@
 //   / Ctrl+Shift+R (window); each declines when it would send nothing.
 // Framework-free.
 
-import { refusalLine } from '../i18n/errors';
+import type { ToastOptions } from '../shell/toast-store';
+import { pushRefusal } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { T } from '../i18n/t';
 import type { CommandRegistry } from '../keys/commands';
@@ -404,7 +405,7 @@ export function isMonitoring(mode: MonitorMode, armed: boolean): boolean {
 }
 
 export interface RecordToasts {
-  push(text: string, reword?: (locale: Locale) => string): number;
+  push(text: string, reword?: (locale: Locale) => string, options?: ToastOptions): number;
 }
 
 // An input that waits for the first record enable or monitor (macOS's first
@@ -439,6 +440,8 @@ export class RecordController {
   readonly #options: RecordControllerOptions;
   readonly #decided = new Set<string>();
   readonly #pendingListeners = new Set<() => void>();
+  // Accepted Keeps whose job has not ended.
+  #recovering = 0;
   readonly #blockedListeners = new Set<(card: CardCase, anchor: CardAnchor) => void>();
   // The deferred input is being opened: another click waits for it.
   #openingInput = false;
@@ -667,6 +670,13 @@ export class RecordController {
     };
   }
 
+  // The accepted Keeps whose job has not ended: jobs in flight for the
+  // disconnect banner's witness (model/loss-report.ts). A Keep not answered
+  // yet is the client's to count (session-client.ts, COMMITTING).
+  get recovering(): number {
+    return this.#recovering;
+  }
+
   // Keep (accept) or Discard a pending take; resolves true when the engine took
   // it, which for Keep is the end of the job it answers with. Keep commits the take onto main, so the edit guard holds it.
   async recoverTake(takeId: string, accept: boolean): Promise<boolean> {
@@ -675,7 +685,14 @@ export class RecordController {
     let ok = await this.#request('record.recover_take', { takeId, accept }, (result) => {
       jobId = (result as { jobId?: unknown } | null)?.jobId;
     });
-    if (ok && typeof jobId === 'string') ok = await this.#jobDone(jobId);
+    if (ok && typeof jobId === 'string') {
+      this.#recovering += 1;
+      try {
+        ok = await this.#jobDone(jobId);
+      } finally {
+        this.#recovering -= 1;
+      }
+    }
     if (ok) {
       this.#decided.add(takeId);
       for (const listener of [...this.#pendingListeners]) listener();
@@ -725,7 +742,7 @@ export class RecordController {
     const code = (error as { code?: unknown }).code;
     const message = error instanceof Error ? error.message : String(error);
     const known = typeof code === 'string' ? code : null;
-    this.#options.toasts.push(refusalLine(known, message, this.#options.locale()), (locale) => refusalLine(known, message, locale));
+    pushRefusal(this.#options.toasts, known, message, this.#options.locale());
   }
 }
 

@@ -59,6 +59,10 @@ class FakeClient implements GestureClient {
     for (const call of this.calls.splice(0)) call.reject(new ProtocolError('disconnected', 'the connection closed'));
     for (const listener of [...this.#listeners]) listener();
   }
+  reconnect(): void {
+    this.#status = 'connected';
+    for (const listener of [...this.#listeners]) listener();
+  }
   methods(): string[] {
     return this.calls.map((c) => c.method);
   }
@@ -509,4 +513,27 @@ test('a bus pan gesture sends its target', async () => {
   const controller = new GestureController({ client, schedule: new FakeScheduler().schedule });
   controller.begin('bus:b1', 'pan');
   assert.deepEqual(client.calls[0]!.params, { target: { ref: 'bus:b1', param: 'pan' } });
+});
+
+// The disconnect banner's witness (m5c-ui-feedback-window; UI redesign 11.1):
+// the controller abandons its gesture on a disconnect before any later
+// subscriber of the client (the connection phase, the loss watch) reads it,
+// so the gesture open at the loss is remembered until the client is connected
+// again.
+test('a gesture open when the connection is lost is remembered after it is abandoned, until connected again', async () => {
+  const { client, controller, began } = await rig();
+  assert.equal(controller.openAtLoss, false);
+  await began();
+  let seen: { active: boolean; openAtLoss: boolean } | null = null;
+  client.subscribe(() => {
+    if (client.getState().status !== 'connected') seen = { active: controller.active, openAtLoss: controller.openAtLoss };
+  });
+  client.disconnect();
+  await settle();
+  assert.deepEqual(seen, { active: false, openAtLoss: true });
+  client.reconnect();
+  assert.equal(controller.openAtLoss, false);
+  // Lost with nothing open: nothing is remembered.
+  client.disconnect();
+  assert.equal(controller.openAtLoss, false);
 });

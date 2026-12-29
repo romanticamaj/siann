@@ -12,9 +12,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { formatMilliDb, formatPan } from '../../src/renderer/format';
-import { errorText, KNOWN_ERROR_CODES, refusalLine } from '../../src/renderer/i18n/errors';
+import { errorText, KNOWN_ERROR_CODES, pushRefusal, refusalLine, refusalMessage } from '../../src/renderer/i18n/errors';
 import { LOCALES, type Locale } from '../../src/renderer/i18n/locale';
-import { planArrivedMessage, reconnectedMessage } from '../../src/renderer/i18n/messages';
+import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { plural, relativeTime, translator } from '../../src/renderer/i18n/t';
 import { describePlan, describeStep, type StepNames } from '../../src/renderer/plans/describe';
 import { isolateName as n } from '../../src/renderer/plans/isolate';
@@ -465,15 +465,12 @@ test('the refusal line is "<code>: <text>" in every locale', () => {
   assert.equal(refusalLine('plan_stale', engine, 'zh-Hant'), `plan_stale: ${translator('zh-Hant')('error.plan_stale')}`);
 });
 
-test('toast messages per locale: a plan arrived, reconnected at a revision', () => {
+test('toast messages per locale: a plan arrived (the reconnect message names no revision: i18n-wording.test.ts)', () => {
   assert.equal(planArrivedMessage('en', { steps: 1 }), 'A plan with 1 step arrived');
   assert.equal(planArrivedMessage('en', { steps: 5 }), 'A plan with 5 steps arrived');
-  assert.equal(reconnectedMessage('en', { revision: 'r12' }), 'Reconnected at r12');
   for (const locale of ['zh-Hant', 'zh-Hans'] as const) {
     const arrived = planArrivedMessage(locale, { steps: 5 });
     assert.ok(arrived.includes('5') && /\p{Script=Han}/u.test(arrived), `${locale}: ${arrived}`);
-    const back = reconnectedMessage(locale, { revision: 'r12' });
-    assert.ok(back.includes('r12') && /\p{Script=Han}/u.test(back), `${locale}: ${back}`);
   }
   assert.ok(planArrivedMessage('zh-Hant', { steps: 5 }).includes('計畫'));
   assert.ok(planArrivedMessage('zh-Hans', { steps: 5 }).includes('计划'));
@@ -507,4 +504,33 @@ test('relativeTime goes through Intl.RelativeTimeFormat with an injected now', (
     assert.ok(/\p{Script=Han}/u.test(expected), expected);
   }
   assert.notEqual(relativeTime(now - 5 * 60_000, now, 'zh-Hant'), relativeTime(now - 5 * 60_000, now, 'en'));
+});
+
+// A refusal as a message (m5c-ui-feedback-window; UI redesign 11.1, "Kinds
+// and order"; the mix-ai report, section 8, "錯誤訊息以代碼開頭"): what
+// happened first, the code small in the detail line, never at the start.
+test('a refusal message leads with what happened and puts the code in the small line', () => {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const known = refusalMessage('no_device', 'no audio device is running', locale);
+    assert.equal(known.text, errorText('no_device', 'no audio device is running', locale), locale);
+    assert.ok(!known.text.includes('no_device'), locale);
+    assert.deepEqual(known.options, { kind: 'error', detail: 'no_device' }, locale);
+    assert.equal(known.reword('zh-Hant'), errorText('no_device', 'no audio device is running', 'zh-Hant'));
+    const unknown = refusalMessage('brand_new_code', 'boom', locale);
+    assert.equal(unknown.text, 'boom');
+    assert.deepEqual(unknown.options, { kind: 'error', detail: 'brand_new_code' });
+    const bare = refusalMessage(null, 'socket closed', locale);
+    assert.equal(bare.text, 'socket closed');
+    assert.deepEqual(bare.options, { kind: 'error' });
+    // Nothing left to undo or redo is said, as a notice that leaves.
+    for (const code of ['nothing_to_undo', 'nothing_to_redo']) {
+      const quiet = refusalMessage(code, '', locale);
+      assert.deepEqual(quiet.options, { kind: 'notice' }, code);
+      assert.equal(quiet.text, errorText(code, '', locale));
+    }
+  }
+  const pushed: unknown[] = [];
+  pushRefusal({ push: (...args: unknown[]) => pushed.push(args) }, 'no_device', 'gone', 'en');
+  assert.equal((pushed[0] as unknown[])[0], 'gone');
+  assert.deepEqual((pushed[0] as unknown[])[2], { kind: 'error', detail: 'no_device' });
 });

@@ -235,14 +235,30 @@ export class PlanStore {
     };
   }
 
-  // Replaces every plan with a plan.list answer.
-  fromList(result: unknown): void {
+  // Replaces every plan with a plan.list answer. With `later` (a list after
+  // the first of a connection: the one session.changed asks for), a plan the
+  // store did not hold is learnt now, as plan.changed would have taught it:
+  // its firstSeen is recorded and it raises an arrival. That list can answer
+  // with a plan before its plan.changed is read.
+  fromList(result: unknown, later = false): void {
     const list = (result as { plans?: unknown } | null)?.plans;
     if (!Array.isArray(list)) return;
     const plans = list.map(planEntry).filter((p): p is PlanEntry => p !== null);
     const held = new Set(plans.map((p) => p.hash));
     const current = this.#snapshot;
-    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, current.firstSeen, current.preview, current.heardTake));
+    let firstSeen = current.firstSeen;
+    if (later) {
+      const learnt = plans.filter((p) => !current.byHash.has(p.hash) && !current.needsStatus.includes(p.hash));
+      if (learnt.length > 0) {
+        const seen = new Map(firstSeen);
+        for (const plan of learnt) {
+          if (!seen.has(plan.hash)) seen.set(plan.hash, this.#now());
+          this.#announce.add(plan.hash);
+        }
+        firstSeen = seen;
+      }
+    }
+    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, firstSeen, current.preview, current.heardTake));
     for (const plan of plans) this.#arrived(plan);
   }
 
@@ -323,12 +339,17 @@ export class PlanStore {
     // Answers that arrive after a newer request started are dropped.
     let listGeneration = 0;
     let inspectGeneration = 0;
+    // Whether a list of this connection was applied: until one is, an answer
+    // is the connection's first, whose plans were not seen arriving.
+    let listed = false;
 
     const list = () => {
       const generation = ++listGeneration;
       client.request('plan.list', {}).then(
         (result) => {
-          if (!detached && generation === listGeneration) this.fromList(result);
+          if (detached || generation !== listGeneration) return;
+          this.fromList(result, listed);
+          listed = true;
         },
         () => undefined,
       );
@@ -368,6 +389,7 @@ export class PlanStore {
       }
       if (becameConnected || synced) {
         lastSync = state.syncCount;
+        listed = false;
         list();
         inspect();
       }

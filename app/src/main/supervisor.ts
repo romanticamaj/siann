@@ -100,6 +100,18 @@ export interface EngineGaveUp {
   stderr: string[];
 }
 
+// Where the engine is between launches (m5c-ui-feedback-window; the window's
+// disconnect banner counts down from it): launching at a spawn, running at the
+// ready line, restarting after an exit with the delay to the next launch and
+// the attempt it will be, gave-up once the restarts ran out. A restart and a
+// give-up carry the exit and the launch's last stderr lines (About's
+// diagnostics show them).
+export type EngineState =
+  | { readonly kind: 'launching' }
+  | { readonly kind: 'running' }
+  | { readonly kind: 'restarting'; readonly inMs: number; readonly attempt: number; readonly code: number | null; readonly signal: string | null; readonly stderr: readonly string[] }
+  | { readonly kind: 'gave-up'; readonly code: number | null; readonly signal: string | null; readonly stderr: readonly string[] };
+
 const HEX64 = /^[0-9a-f]{64}$/;
 const SESSION_ID = /^ses_[0-9a-f]+$/;
 
@@ -152,6 +164,7 @@ export class EngineSupervisor extends EventEmitter {
   private cancelKill: (() => void) | null = null;
   private stopWaiters: Array<() => void> = [];
   private firstReady: number | null = null;
+  private engineState: EngineState | null = null;
 
   constructor(options: SupervisorOptions) {
     super();
@@ -174,6 +187,31 @@ export class EngineSupervisor extends EventEmitter {
   // The running engine's pid once it is ready.
   pid(): number | null {
     return this.current()?.pid ?? null;
+  }
+
+  // Where the engine is; null before start().
+  state(): EngineState | null {
+    return this.engineState;
+  }
+
+  // Retry (the banner's button): during a restart delay the timer is
+  // cancelled and the engine launches now, the count kept; after a give-up
+  // the count starts again. Nothing while an engine launches or runs, before
+  // start() or after stop().
+  retryNow(): void {
+    if (!this.started || this.stopping) return;
+    if (this.cancelRestart !== null) {
+      this.cancel('restart');
+      this.spawnEngine();
+    } else if (this.engineState?.kind === 'gave-up') {
+      this.failures = 0;
+      this.spawnEngine();
+    }
+  }
+
+  private setState(state: EngineState): void {
+    this.engineState = state;
+    this.emit('state', state);
   }
 
   start(): void {
@@ -255,6 +293,7 @@ export class EngineSupervisor extends EventEmitter {
 
   private spawnEngine(): void {
     this.cancelRestart = null;
+    this.setState({ kind: 'launching' });
     let child: EngineChild;
     try {
       const { args } = this.options;
@@ -357,6 +396,7 @@ export class EngineSupervisor extends EventEmitter {
       this.cancelReset = null;
       this.failures = 0;
     }, this.backoff.resetAfterMs);
+    this.setState({ kind: 'running' });
     this.emit('ready', ready);
   }
 
@@ -389,11 +429,13 @@ export class EngineSupervisor extends EventEmitter {
     this.failures += 1;
     if (this.failures > this.backoff.maxRestarts) {
       this.emit('exit', { code, signal, restartInMs: null } satisfies EngineExit);
+      this.setState({ kind: 'gave-up', code, signal, stderr: [...launch.stderr] });
       this.emit('gave-up', { code, signal, stderr: [...launch.stderr] } satisfies EngineGaveUp);
       return;
     }
     const delay = Math.min(this.backoff.initialMs * 2 ** (this.failures - 1), this.backoff.maxMs);
     this.emit('exit', { code, signal, restartInMs: delay } satisfies EngineExit);
     this.cancelRestart = this.options.schedule(() => this.spawnEngine(), delay);
+    this.setState({ kind: 'restarting', inMs: delay, attempt: this.failures, code, signal, stderr: [...launch.stderr] });
   }
 }

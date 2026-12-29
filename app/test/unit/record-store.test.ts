@@ -31,7 +31,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { refusalLine } from '../../src/renderer/i18n/errors';
+import { refusalText } from '../../src/renderer/i18n/errors';
 import { translator } from '../../src/renderer/i18n/t';
 import { CommandRegistry } from '../../src/renderer/keys/commands';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
@@ -244,6 +244,7 @@ const DEVICE = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyF
 function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; caps?: Capabilities; answer?: (method: string, params: Record<string, unknown>) => unknown; pending?: unknown; blocked?: () => boolean; engineStatus?: unknown; deferred?: (setStatus: (next: EngineStatus | null) => void) => DeferredInput } = {}) {
   const sent: Sent[] = [];
   const toasts: string[] = [];
+  const toastDetails: Array<string | undefined> = [];
   const early: string[] = [];
   const continued: ContinuedGap[] = [];
   const tracks = options.tracks ?? [{ ...track('trk_1'), input: { port: 0, channels: 1 } }, track('trk_2')];
@@ -294,7 +295,12 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
     store,
     status: { getSnapshot: () => status, subscribe: () => () => undefined },
     capabilities: () => capabilitySelector(client.getState().capabilities),
-    toasts: { push: (text: string) => toasts.push(text) },
+    toasts: {
+      push: (text: string, _reword?: unknown, options?: { detail?: unknown }) => {
+        toastDetails.push(typeof options?.detail === 'string' ? options.detail : undefined);
+        return toasts.push(text);
+      },
+    },
     locale: () => 'en',
     schedule: scheduler.schedule,
     ...(options.blocked ? { blocked: options.blocked } : {}),
@@ -303,6 +309,7 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
   return {
     sent,
     toasts,
+    toastDetails,
     early,
     continued,
     scheduler,
@@ -471,12 +478,14 @@ test('Record sends transport.record on and off, and is blocked with the reason: 
   assert.equal(noDevice.controller.recordBlock(), 'noDevice');
 });
 
-test('a refused arm or Record is one toast with the engine\'s code', async () => {
+test('a refused arm or Record is one toast: what happened, then the engine\'s code small', async () => {
   const r = rig({ answer: () => new ProtocolError('no_input', 'no input is open') });
   r.store.apply({ recording: false, armed: ['trk_1'], takes: [] });
   r.controller.toggleRecord();
   await settle();
-  assert.deepEqual(r.toasts, [refusalLine('no_input', 'no input is open', 'en')]);
+  assert.deepEqual(r.toasts, [refusalText('no_input', 'no input is open', 'en')]);
+  assert.ok(!r.toasts[0]!.startsWith('no_input'), 'the text never leads with the code');
+  assert.deepEqual(r.toastDetails, ['no_input']);
 });
 
 test('the input and the monitor are one command.execute each, from the document', async () => {
@@ -555,6 +564,41 @@ test('Keep follows the job: the take stays listed while job.status says queued o
   assert.equal(r.toasts.length, 0);
 });
 
+// The disconnect banner's witness (m5c-ui-feedback-window; UI redesign 11.1):
+// an accepted Keep is a job (Protocol engine v0, "record.recover_take": "An
+// accept is a job, as media.import is"), in flight from the reply that names
+// it until job.status says it ended. Unanswered it is not one yet (the
+// client counts it, COMMITTING), and a Discard never is.
+test('recovering counts an accepted Keep as a job in flight until its job ends, done or failed', async () => {
+  for (const end of ['done', 'failed']) {
+    const states = ['running', end];
+    let reply: (() => void) | null = null;
+    const r = rig({
+      pending: PENDING,
+      answer: (method, params) => {
+        if (method === 'record.recover_take' && params.accept === false) return { takeId: params.takeId, trashed: true };
+        if (method === 'record.recover_take') return new Promise((resolve) => (reply = () => resolve({ jobId: 'job_4', kind: 'record.recover_take', state: 'queued' })));
+        return { jobId: 'job_4', kind: 'record.recover_take', state: states.shift(), error: { code: 'io_error', message: 'x' } };
+      },
+    });
+    assert.equal(r.controller.recovering, 0);
+    void r.controller.recoverTake('take_a1', true);
+    await settle();
+    assert.equal(r.controller.recovering, 0, 'unanswered: not a job yet');
+    reply!();
+    await settle();
+    assert.equal(r.controller.recovering, 1, 'accepted: a job in flight');
+    assert.equal(await r.controller.recoverTake('take_b2', false), true);
+    assert.equal(r.controller.recovering, 1, 'a Discard is answered at once and is no job');
+    r.scheduler.fire(100);
+    await settle();
+    assert.equal(r.controller.recovering, 1, 'still running');
+    r.scheduler.fire(100);
+    await settle();
+    assert.equal(r.controller.recovering, 0, `ended ${end}`);
+  }
+});
+
 test('a Keep whose job fails keeps the take listed and says why once; so does a job.status that is refused', async () => {
   const reply = { jobId: 'job_4', kind: 'record.recover_take', state: 'queued' };
   const failed = rig({
@@ -565,7 +609,7 @@ test('a Keep whose job fails keeps the take listed and says why once; so does a 
   await settle();
   failed.scheduler.fire(100);
   assert.equal(await keep, false);
-  assert.deepEqual(failed.toasts, [refusalLine('invalid_state', 'not now', 'en')]);
+  assert.deepEqual(failed.toasts, [refusalText('invalid_state', 'not now', 'en')]);
   assert.deepEqual(failed.controller.pendingTakes().map((p) => p.takeId), ['take_a1']);
 
   const refused = rig({ pending: PENDING, answer: (method) => (method === 'record.recover_take' ? reply : new ProtocolError('not_found', 'no such job')) });
@@ -918,7 +962,7 @@ test('a refused input sends no arm and raises one toast; under the edit guard no
   assert.equal(r.controller.chooseInputAndArm('trk_3', { port: 1, channels: 1 }), true);
   await settle();
   assert.deepEqual(r.sent.map((s) => s.method), ['command.execute']);
-  assert.deepEqual(r.toasts, [refusalLine('stale_revision', 'stale', 'en')]);
+  assert.deepEqual(r.toasts, [refusalText('stale_revision', 'stale', 'en')]);
   const guarded = rig({ tracks: [monoTrack('trk_3')], blocked: () => true, answer: ARM_OR_SET });
   guarded.store.apply({ recording: false, armed: [], takes: [] });
   assert.equal(guarded.controller.chooseInputAndArm('trk_3', { port: 1, channels: 1 }), false);

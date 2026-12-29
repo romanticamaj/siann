@@ -16,7 +16,7 @@
 //                name over its folder and when it was opened (the full date
 //                in the tooltip), a missing one "Folder not found"; the
 //                first live row selected; Up and Down, Enter to open (the
-//                menu on a missing row), a double click, the "⋯" button or
+//                missing project's question on a missing row), a double click, the "⋯" button or
 //                a right-click for the row menu (Open, Show in File Manager,
 //                Remove from list); Open Other Project… and the count.
 //   div.audio-row  the first-run audio row of m5c-ui-status-first-run.
@@ -48,6 +48,7 @@ import type { ProjectController, RecentProject } from '../model/project';
 import { countLine, enterAction, filterRecent, firstSelectable, moveSelection, rowMenu, type RowAction } from '../model/recent-list';
 import { khz, studioSetupAvailable } from '../model/studio-setup';
 import { DEFAULT_MILLI_BPM } from '../timeline/musical-time';
+import { AskDialog, AskDialogView, type AskButton } from './AskDialog';
 import { useCapabilities } from './Capable';
 import { Icon } from './icons';
 import { Overlay } from './Overlay';
@@ -456,6 +457,52 @@ export interface StartViewProps {
   readonly now?: () => Date;
 }
 
+const FOLDER = '\u0000';
+
+function missingButtons(t: ReturnType<typeof useT>, on: { onRemove: () => void; onCancel: () => void; onLocate: () => void }): AskButton[] {
+  return [
+    { label: t('missing.remove'), kind: 'quiet', start: true, run: on.onRemove },
+    { label: t('missing.cancel'), kind: 'quiet', escape: true, run: on.onCancel },
+    { label: t('missing.locate'), kind: 'primary', run: on.onLocate },
+  ];
+}
+
+function missingBody(t: ReturnType<typeof useT>, folder: string) {
+  const [before, after] = t('missing.body', { folder: FOLDER }).split(FOLDER);
+  return (
+    <>
+      {before}
+      <b className="mono">{folder}</b>
+      {after}
+    </>
+  );
+}
+
+export interface MissingProjectProps {
+  readonly row: RecentProject;
+  readonly onRemove: () => void;
+  readonly onCancel: () => void;
+  readonly onLocate: () => void;
+}
+
+// The missing recent project (m5c-ui-feedback-window; UI redesign 11.1; the
+// arrange report's section 12): where it last was and why it may be gone,
+// then Remove from list, Cancel and Locate folder… as the primary button.
+// With `open` it is the modal question; without, its markup.
+export function MissingProjectView({ row, open, ...on }: MissingProjectProps & { readonly open?: boolean }) {
+  const t = useT();
+  const props = { testId: 'missing-project', variant: 'missingProject' as const, title: t('missing.title', { name: row.name }), body: missingBody(t, row.folder), buttons: missingButtons(t, on) };
+  return open === undefined ? <AskDialogView {...props} /> : <AskDialog open={open} {...props} />;
+}
+
+function MissingProject({ row, ...on }: Omit<MissingProjectProps, 'row'> & { readonly row: RecentProject | null }) {
+  const shown = useRef<RecentProject | null>(row);
+  if (row) shown.current = row;
+  const last = shown.current;
+  if (!last) return null;
+  return <MissingProjectView row={last} open={row !== null} {...on} />;
+}
+
 export function StartView({ project, audio, now = () => new Date() }: StartViewProps) {
   const t = useT();
   const locale = useLocale();
@@ -477,6 +524,7 @@ export function StartView({ project, audio, now = () => new Date() }: StartViewP
   const rows = filterRecent(view.recent, filter);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ readonly path: string; readonly anchor: HTMLElement } | null>(null);
+  const [missing, setMissing] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement | null>(null);
   const filterField = useRef<HTMLInputElement | null>(null);
   const list = useRef<HTMLUListElement | null>(null);
@@ -519,10 +567,7 @@ export function StartView({ project, audio, now = () => new Date() }: StartViewP
     const row = rows[index];
     if (!row || view.busy) return;
     if (enterAction(row) === 'open') void project.openPath(row.path);
-    else {
-      const anchor = list.current?.querySelectorAll<HTMLElement>('li[role="option"]')[index];
-      if (anchor) setMenu({ path: row.path, anchor });
-    }
+    else setMissing(row.path);
   };
   const onListKey = (event: KeyboardEvent<HTMLUListElement>) => {
     if (rows.length === 0) return;
@@ -559,6 +604,8 @@ export function StartView({ project, audio, now = () => new Date() }: StartViewP
     focusRow(index);
   };
   const menuRow = menu ? view.recent.find((row) => row.path === menu.path) ?? null : null;
+  const missingRow = missing ? view.recent.find((row) => row.path === missing) ?? null : null;
+  const focusList = () => requestAnimationFrame(() => (list.current?.querySelector<HTMLLIElement>('li[role="option"][tabindex="0"]') ?? filterField.current)?.focus());
   const closeMenu = () => {
     const at = menu ? rows.findIndex((row) => row.path === menu.path) : -1;
     setMenu(null);
@@ -629,6 +676,22 @@ export function StartView({ project, audio, now = () => new Date() }: StartViewP
           {view.error}
         </p>
       ) : null}
+      <MissingProject
+        row={missingRow}
+        onRemove={() => {
+          if (missingRow) void project.forget(missingRow.path);
+          setMissing(null);
+          focusList();
+        }}
+        onCancel={() => {
+          setMissing(null);
+          focusList();
+        }}
+        onLocate={() => {
+          setMissing(null);
+          if (missingRow) void project.locate(missingRow.path);
+        }}
+      />
       {menu && menuRow ? (
         <RecentMenuAt
           anchor={menu.anchor}

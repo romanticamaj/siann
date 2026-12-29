@@ -421,7 +421,8 @@ test('Agent changes is sec(): its head with the pending count, open, a .hist row
     assert.equal(head!.attrs['aria-expanded'], 'true');
     assert.deepEqual(elements(head!).map(sig), ['svg.ch.i.s', 'span.sum']);
     // The old mockup's title, then inspector-a's summary.
-    assert.equal(text(head!), `${text(mHead!)}${sum}`, locale);
+    // The wording table (11.1) says AI assistant where the mockup's zh-TW says 代理.
+    assert.equal(text(head!), `${locale === 'en' ? text(mHead!) : 'AI 助手的變更'}${sum}`, locale);
     const rows = elements(body!);
     assert.ok(rows.every((row) => sig(row) === 'div.hist'));
     // The applied plan of the mockup's history changed Keys' pan at r31.

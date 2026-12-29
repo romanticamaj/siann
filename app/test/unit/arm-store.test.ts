@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { refusalLine } from '../../src/renderer/i18n/errors';
+import { refusalText } from '../../src/renderer/i18n/errors';
 import { ArmStore, parseArmState, passRefusalLine, type PassEnded } from '../../src/renderer/model/arm-store';
 import { SessionClient } from '../../src/renderer/model/session-client';
 import { FakeScheduler, FakeSocket, settle, until, type Message } from './support/fakes';
@@ -130,7 +130,7 @@ test('a pass that committed nothing is reported, with an error or without one; a
   await settle();
   assert.equal(t.refused.length, 1);
   assert.deepEqual(t.refused[0]!.target, GAIN.target);
-  assert.equal(passRefusalLine(t.refused[0]!, 'en'), refusalLine('too_many_points', 'more than 65536 points', 'en'));
+  assert.equal(passRefusalLine(t.refused[0]!, 'en'), refusalText('too_many_points', 'more than 65536 points', 'en'));
   // Without an error the toast still says that nothing was written.
   t.socket().deliver(event(3, 'automation.pass_ended', { ...pass, committed: null }));
   await settle();

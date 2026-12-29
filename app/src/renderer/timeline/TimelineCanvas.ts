@@ -153,6 +153,8 @@
 import { nudgeCursorTarget, windTarget } from './wind';
 import { formatDb } from '../format';
 import type { Ghost } from '../plans/ghosts';
+import { hanFont } from '../i18n/han-font';
+import { revisionOf } from '../model/undo-offer';
 import { TOKENS } from '../tokens';
 import { translator, type T } from '../i18n/t';
 import { formatModifier } from '../keys/chord-label';
@@ -463,6 +465,10 @@ export interface TimelineCanvasOptions {
   // A glue the Glue tool or edit.glue refuses, and why (m5b-ui-edit-more):
   // the chrome words it as a toast; nothing is sent.
   readonly onRefuse?: (reason: GlueRefusal | 'selection') => void;
+  // Clips removed by Delete, Ctrl+X or the Erase tool, once the engine has
+  // answered with the revision that removed them (m5c-ui-feedback-window; UI
+  // redesign 11.1): the chrome raises the one done message with Undo.
+  readonly onClipsRemoved?: (removed: { readonly count: number; readonly revision: string }) => void;
   // Where Ctrl+C and Ctrl+X put the clips (the window's clipboard when absent).
   readonly clipboard?: Clipboard;
   // Whether the fade handles are drawn and hit (m5b-ui-fades: the engine lists
@@ -1181,27 +1187,46 @@ export class TimelineCanvas {
   // Delete and Backspace: the selected marker's marker.remove (m5b-ui-markers;
   // a marker, automation points and clips are never selected together), else
   // the selected points' automation.set_points (m6a-ui-automation), else
-  // clip.remove of every selected clip, in one list.
-  async deleteSelected(): Promise<void> {
+  // clip.remove of every selected clip, in one list. Resolves the clips'
+  // removal (how many, and the revision that removed them) for its done
+  // message (m5c-ui-feedback-window), else null.
+  async deleteSelected(): Promise<{ readonly count: number; readonly revision: string } | null> {
     const snapshot = this.#options.model.getSnapshot();
     const marker = this.#selectedMarker;
     if (snapshot && marker !== null && this.#markersOn()) {
       await this.#send(() => removeMarkerCommand(snapshot, marker));
-      return;
+      return null;
     }
     const points = this.#selectedPoints;
     const row = points ? this.#laneRow(points.key) : null;
     if (snapshot && points && row) {
       this.#selectPoints(null);
       await this.#send(() => laneCommand(snapshot, row.target, removePoints(rowPoints(row), points.positions), null));
-      return;
+      return null;
     }
     const ids = this.#state.selectedClipIds;
-    if (!snapshot || ids.length === 0) return;
-    await this.#send(() => {
+    if (!snapshot || ids.length === 0) return null;
+    return this.#removeClips(() => {
       const commands = ids.filter((id) => snapshot.entities[`clip:${id}`]).map((clipId) => ({ op: 'clip.remove', clipId }));
       return commands.length > 0 ? { expectedRevision: snapshot.revision, commands } : null;
     });
+  }
+
+  // Sends a command that removes clips (Delete, Ctrl+X, the Erase tool) and
+  // reports the removal once: how many clip.remove it held and the revision
+  // the engine answered with. Null when nothing was sent or it was refused.
+  async #removeClips(build: () => TimelineCommand | null): Promise<{ readonly count: number; readonly revision: string } | null> {
+    let count = 0;
+    const result = await this.#send(() => {
+      const command = build();
+      count = command ? command.commands.filter((c) => (c as { op?: unknown }).op === 'clip.remove').length : 0;
+      return command;
+    });
+    const revision = revisionOf(result);
+    if (revision === null || count === 0) return null;
+    const removed = { count, revision };
+    this.#options.onClipsRemoved?.(removed);
+    return removed;
   }
 
   // Insert (m5b-ui-markers): a position marker at the project cursor, as it
@@ -1473,7 +1498,7 @@ export class TimelineCanvas {
     const snapshot = this.#options.model.getSnapshot();
     const ids = this.#state.selectedClipIds;
     if (!snapshot || !this.copy()) return false;
-    await this.#send(() => cutCommand(snapshot, ids));
+    await this.#removeClips(() => cutCommand(snapshot, ids));
     return true;
   }
 
@@ -2203,7 +2228,7 @@ export class TimelineCanvas {
       // The Erase tool: a click removes the clip.
       if (!hit || !this.#allows('clip.remove')) return;
       const clipId = hit.rect.clipId;
-      void this.#send(() => gestureCommand(snapshot, { kind: 'delete', clipId }));
+      void this.#removeClips(() => gestureCommand(snapshot, { kind: 'delete', clipId }));
       return;
     }
     const selection = this.#state.selectedClipIds;
@@ -2840,10 +2865,15 @@ export class TimelineCanvas {
     ctx.beginPath();
     ctx.rect(0, ruler, view.width, top - ruler);
     ctx.clip();
-    ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;
+    // A label's font: --fs-micro, or --fs-cjk-min for a Chinese one (11.1).
+    const labelFont = (text: string) => hanFont(TOKENS['fw-strong'], text, TOKENS['fs-micro'], palette.font);
+    ctx.font = labelFont('');
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    const measure = (text: string) => ctx.measureText(text).width;
+    const measure = (text: string) => {
+      ctx.font = labelFont(text);
+      return ctx.measureText(text).width;
+    };
     const shapes = markerShapes(this.#markersFor(snapshot), clipsEnd(snapshot), view, measure);
     this.#markerShapes = shapes;
     const ghosts = this.#ghosts.filter((g) => g.kind === 'marker-add' || g.kind === 'marker-move' || g.kind === 'marker-rename' || g.kind === 'marker-remove');
@@ -2863,6 +2893,7 @@ export class TimelineCanvas {
       for (const bar of bars) ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
       ctx.fillStyle = shape.id === this.#selectedMarker ? palette.select : mix(colour, palette.select, MARKER_LABEL_MIX);
       const room = shape.kind === 'cycle' ? Math.max(0, shape.x1 - shape.label.x) : undefined;
+      ctx.font = labelFont(shape.label.text);
       if (room === undefined) ctx.fillText(shape.label.text, shape.label.x, shape.label.y);
       else if (room > 0) ctx.fillText(shape.label.text, shape.label.x, shape.label.y, room);
       const box = shape.kind === 'position' ? { ...shape.bar, width: shape.label.x + shape.label.width - shape.bar.x } : shape.tint;
@@ -2921,10 +2952,10 @@ export class TimelineCanvas {
       // The step's disc right of the bar, then the label after it.
       if (g.step > 0) this.#drawStepDisc(ctx, { x: x0 + GHOST_DISC_X, y: box.y, width: 0, height: 0 }, g.step, palette);
       ctx.fillStyle = palette.ai;
-      ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const label = labelBox(x0, markerLabel(g.number, name), measure);
+      ctx.font = hanFont(TOKENS['fw-strong'], label.text, TOKENS['fs-micro'], palette.font);
       ctx.fillText(label.text, x0 + GHOST_LABEL_X, label.y);
       if (g.kind === 'marker-remove') {
         ctx.fillRect(box.x, box.y + box.height / 2, box.width, GHOST_OUTLINE_W);
@@ -3180,22 +3211,23 @@ export class TimelineCanvas {
   // refused is shown and the gesture discarded (never retried at a newer
   // revision). A command naming an op engine.capabilities does not list is
   // not sent.
-  async #send(build: (clipId: () => string) => TimelineCommand | null, placesClips = false): Promise<void> {
+  // Resolves the engine's answer, or null when nothing was sent or it was refused.
+  async #send(build: (clipId: () => string) => TimelineCommand | null, placesClips = false): Promise<unknown> {
     for (let attempt = 1; ; attempt += 1) {
       const command = build(newClipId);
-      if (!command) return;
-      if (!command.commands.every((c) => this.#allows(String((c as { op?: unknown }).op)))) return;
+      if (!command) return null;
+      if (!command.commands.every((c) => this.#allows(String((c as { op?: unknown }).op)))) return null;
       try {
-        await this.#options.execute(command.commands, command.expectedRevision);
+        const result = await this.#options.execute(command.commands, command.expectedRevision);
         this.#update({ error: null });
-        return;
+        return result;
       } catch (error) {
         const code = (error as { code?: unknown }).code;
         if (placesClips && code === 'already_exists' && attempt < PLACE_ATTEMPTS) continue;
         const refusal: TimelineRefusal =
           typeof code === 'string' ? { code, message: (error as Error).message } : { code: null, message: String(error) };
         this.#update({ error: refusal });
-        return;
+        return null;
       }
     }
   }
@@ -3727,7 +3759,7 @@ export class TimelineCanvas {
       const fade = rect[side];
       if (fade && titled) this.#drawFade(ctx, box, side, fadePx(fade.length, this.#view.framesPerPixel), fade.curve, palette);
     }
-    ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;
+    ctx.font = hanFont(TOKENS['fw-strong'], title, TOKENS['fs-micro'], palette.font);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = tones.titleText;
@@ -4038,7 +4070,7 @@ export class TimelineCanvas {
     const tones: ClipPalette = { body: palette.aiBody, title: palette.aiTitle, titleText: palette.aiTitleText, waveOuter: palette.aiWaveOuter, waveOuterAlpha: 1, waveInner: palette.aiWaveInner, outline: palette.ai, outlineWidth: GHOST_OUTLINE_W };
     this.#drawWaveform(ctx, snapshot, shape.rect, box, tones, 1);
     if (shape.step > 0) this.#drawStepDisc(ctx, box, shape.step, palette);
-    ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;
+    ctx.font = hanFont(TOKENS['fw-strong'], shape.title, TOKENS['fs-micro'], palette.font);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = palette.aiTitleText;

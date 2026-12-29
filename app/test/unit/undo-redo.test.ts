@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { refusalLine } from '../../src/renderer/i18n/errors';
+import { refusalText } from '../../src/renderer/i18n/errors';
 import { CommandRegistry, type CommandId } from '../../src/renderer/keys/commands';
 import { SessionClient } from '../../src/renderer/model/session-client';
 import { bindTransportCommands, TransportController } from '../../src/renderer/model/transport';
@@ -86,9 +86,15 @@ test('a refusal shows one toast worded by i18n/errors.ts', async () => {
     await settle();
     const shown = toasts.getSnapshot();
     assert.equal(shown.length, 1, code);
-    assert.equal(shown[0]!.text, refusalLine(code, message, 'en'));
+    assert.equal(shown[0]!.text, refusalText(code, message, 'en'));
     // A language switch re-words it.
-    assert.equal(shown[0]!.reword?.('zh-Hant'), refusalLine(code, message, 'zh-Hant'));
+    assert.equal(shown[0]!.reword?.('zh-Hant'), refusalText(code, message, 'zh-Hant'));
+    // Nothing left is a notice that leaves, with no code; any other refusal
+    // is an error with its code small, after the words (UI redesign 11.1).
+    const nothingLeft = code.startsWith('nothing_to_');
+    assert.equal(shown[0]!.kind, nothingLeft ? 'notice' : 'error', code);
+    assert.equal(shown[0]!.detail, nothingLeft ? undefined : code, code);
+    assert.ok(!shown[0]!.text.startsWith(code), code);
   }
 });
 
@@ -124,7 +130,7 @@ test('no device: the transport keys decline and send nothing; no_device from the
   const refused = await setup({ 'transport.play': { ok: false, code: 'no_device', message: 'no audio device is running' } });
   await run(refused.commands, 'transport.start');
   await until(() => refused.toasts.getSnapshot().length === 1, 'the no_device toast');
-  assert.equal(refused.toasts.getSnapshot()[0]!.text, refusalLine('no_device', 'no audio device is running', 'en'));
+  assert.equal(refused.toasts.getSnapshot()[0]!.text, refusalText('no_device', 'no audio device is running', 'en'));
 });
 
 test('an engine without session.undo gets neither undo nor redo, and the key keeps its default', async () => {

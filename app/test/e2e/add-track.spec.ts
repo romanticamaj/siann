@@ -265,10 +265,11 @@ test('the menu by right-click: rename, add below, duplicate, show automation and
   await expect(menu()).toBeHidden();
   expect(await revision()).toBe(before);
 
-  // Remove asks first, as Shift+Delete does.
+  // Remove is not asked, as Shift+Delete is not (m5c-ui-feedback-window): its message offers Undo.
   await open('trk_b');
   await page.getByTestId('track-menu-remove').click();
-  await page.getByTestId('confirm-ok').click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="toast"][data-kind="done"]').getByTestId('toast-action')).toBeVisible();
   await expect.poll(async () => (await tracks()).map((t) => t.name)).toEqual(['Lead', 'Audio 1']);
 });
 

@@ -80,6 +80,8 @@ import {
 } from 'electron';
 import { keepAudioIo, keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
 import { copyConnectionHandler } from './agent-connection';
+import { copyDiagnosticsHandler } from './diagnostics-copy';
+import { sourceLinkAllowed } from './source-link';
 import { audioMidiSetupHandler } from './audio-midi-setup';
 import { microphoneHandlers } from './microphone';
 import { execFile, spawn } from 'node:child_process';
@@ -96,7 +98,9 @@ import { IPC_RECORDING, PowerSaveHandler } from './power-save';
 import { ProjectAccess } from './project-access';
 import { addRecent, bundleExists, defaultFolder, forgetRecent, isBundlePath, launchSession, recentState, scratchBundle, writeRecord, type ProjectsFs, type RecentRecord } from './projects';
 import { rendererRequestPath } from './serve';
-import { DEFAULT_BACKOFF, EngineSupervisor, type Backoff, type EngineGaveUp, type EngineReady } from './supervisor';
+import { DEFAULT_BACKOFF, EngineSupervisor, type Backoff, type EngineReady, type EngineState } from './supervisor';
+import { WindowCloseGuard } from './close-guard';
+import { engineIpcHandlers } from './engine-ipc';
 
 // native/libs/protocol/include/siann/protocol/protocol_server.hpp, kAppOrigin.
 const APP_SCHEME = 'siann';
@@ -105,6 +109,14 @@ const APP_URL = `${APP_SCHEME}://${APP_HOST}/index.html`;
 
 const IPC_CURRENT = 'siann:engine:current';
 const IPC_CHANGED = 'siann:engine:changed';
+// The restart state and Retry (m5c-ui-feedback-window): the disconnect banner's countdown.
+const IPC_ENGINE_STATE = 'siann:engine:state';
+const IPC_ENGINE_STATE_CHANGED = 'siann:engine:state-changed';
+const IPC_ENGINE_RETRY = 'siann:engine:retry';
+// The close question while recording (m5c-ui-feedback-window; architecture spec, "The close question").
+const IPC_WINDOW_CLOSE_ASKED = 'siann:window:close-asked';
+const IPC_WINDOW_CLOSE_ANSWER = 'siann:window:close-answer';
+const IPC_WINDOW_CLOSE_SHOWN = 'siann:window:close-shown';
 const IPC_PROJECT_STATE = 'siann:project:state';
 const IPC_PROJECT_CHOOSE_FOLDER = 'siann:project:choose-folder';
 const IPC_PROJECT_NEW_TARGET = 'siann:project:new-target';
@@ -130,6 +142,7 @@ const IPC_MENU_SET = 'siann:menu:set';
 const IPC_MENU_COMMAND = 'siann:menu:command';
 const IPC_MENU_TEXT_FOCUS = 'siann:menu:text-focus';
 const IPC_AGENT_COPY_CONNECTION = 'siann:agent:copy-connection';
+const IPC_DIAGNOSTICS_COPY = 'siann:diagnostics:copy';
 // Under SIANN_SHELL_TEST=1 only: when the first ready line was read (epoch ms),
 // the start of the perf scenario's cold start (UI redesign spec 5.6).
 const IPC_TEST_READY_AT = 'siann:test:engine-ready-at';
@@ -343,13 +356,38 @@ ipcMain.on(IPC_RECORDING, (event, value: unknown) => {
   powerSave.recording(value);
 });
 supervisor.on('protocol-error', notifyRenderer);
-supervisor.on('gave-up', (info: EngineGaveUp) => {
-  notifyRenderer();
-  const detail = [`exit code: ${info.code ?? info.signal ?? 'unknown'}`, '', ...info.stderr].join('\n');
-  void dialog.showMessageBox({ type: 'error', title: 'SIANN', message: 'The SIANN engine keeps stopping.', detail });
+// A give-up is the disconnect banner's (m5c-ui-feedback-window; UI redesign
+// 11.1): no message box; the exit code and stderr are About's.
+supervisor.on('gave-up', notifyRenderer);
+supervisor.on('state', (state: EngineState) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC_ENGINE_STATE_CHANGED, state);
+});
+
+// Closing the window while it records asks the renderer first (close-guard.ts).
+const closeGuard = new WindowCloseGuard({
+  schedule: (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+  recording: () => powerSave.held(),
+  ask: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC_WINDOW_CLOSE_ASKED);
+  },
+  close: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+  },
 });
 
 ipcMain.handle(IPC_CURRENT, () => endpointOf(supervisor.current()));
+const engineIpc = engineIpcHandlers({ fromApp: (event) => fromApp(event as IpcMainEvent), supervisor });
+ipcMain.handle(IPC_ENGINE_STATE, (event) => engineIpc.state(event));
+ipcMain.on(IPC_ENGINE_RETRY, (event) => engineIpc.retry(event));
+ipcMain.on(IPC_WINDOW_CLOSE_SHOWN, (event) => {
+  if (fromApp(event)) closeGuard.shown();
+});
+ipcMain.on(IPC_WINDOW_CLOSE_ANSWER, (event, close: unknown) => {
+  if (fromApp(event) && typeof close === 'boolean') closeGuard.answer(close);
+});
 if (underTest) ipcMain.handle(IPC_TEST_READY_AT, () => supervisor.firstReadyAt());
 
 // Only the window's own page, served from siann://app, reaches the project and menu handlers.
@@ -368,6 +406,15 @@ ipcMain.handle(IPC_PROJECT_STATE, (event) => (fromApp(event) ? projectState() : 
 ipcMain.handle(
   IPC_AGENT_COPY_CONNECTION,
   copyConnectionHandler({
+    fromApp: (event) => fromApp(event as IpcMainInvokeEvent),
+    current: () => supervisor.current(),
+    writeText: (text) => clipboard.writeText(text),
+  }),
+);
+// About's Copy diagnostics (m5c-ui-feedback-window): the text the panel shows, without the engine's token or MCP key; a boolean back.
+ipcMain.handle(
+  IPC_DIAGNOSTICS_COPY,
+  copyDiagnosticsHandler({
     fromApp: (event) => fromApp(event as IpcMainInvokeEvent),
     current: () => supervisor.current(),
     writeText: (text) => clipboard.writeText(text),
@@ -581,7 +628,14 @@ function createWindow(): void {
         : [],
     },
   });
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // No window.open opens a window. The source link alone (the running engine's
+  // about.source.url, or a path under it) is handed to the browser
+  // (m5c-ui-feedback-window; source-link.ts); every other address is denied.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (sourceLinkAllowed(url, supervisor.current()?.about)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.on('close', (event) => closeGuard.onClose(event));
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (!devtools && isDevtoolsOrReloadKey(input)) event.preventDefault();
   });
@@ -598,6 +652,12 @@ function createWindow(): void {
 let quitting = false;
 app.on('before-quit', (event) => {
   if (quitting) return;
+  // While a recording runs the window asks first (close-guard.ts); its close quits.
+  if (mainWindow && !mainWindow.isDestroyed() && powerSave.held()) {
+    event.preventDefault();
+    mainWindow.close();
+    return;
+  }
   // Stop the engine first; stop() is bounded even if the engine never exits.
   event.preventDefault();
   quitting = true;

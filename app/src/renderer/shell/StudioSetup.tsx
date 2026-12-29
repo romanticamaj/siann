@@ -15,7 +15,8 @@
 // engine features and are absent. A choice takes effect at once
 // (model/studio-setup.ts); while a device opens the controls are disabled and
 // the focus waits on the dialog, then returns to the control that was used.
-// Choosing while recording asks first (ConfirmDialog). Done, the close button
+// Choosing while recording asks first (AskDialog: Keep recording is the
+// default). Done, the close button
 // and Escape only close. The dialog's own keydown handler keeps every key from
 // the shell's dispatcher. Absent on an engine that does not list
 // engine.devices and engine.select_device (spec 3.0).
@@ -48,7 +49,7 @@ import { bufferControl, rateControl, roundTripOf, type FixedBy, type SettingCont
 import type { EngineDevice, EngineStatusSource } from '../model/engine-status';
 import { khz, noticeParts, panelAction, reasonLine, setupBanner, setupFields, setupPhase, shownSelection, stepValue, studioSetupAvailable, type SetupPhase, type ShownBanner, type StudioSetupController } from '../model/studio-setup';
 import { useCapabilities } from './Capable';
-import { ConfirmDialog } from './ConfirmDialog';
+import { AskDialog, type AskButton } from './AskDialog';
 import { Icon } from './icons';
 import { useRecordHost, useRecordValue } from './record-context';
 import { IoPorts } from './StudioSetupPorts';
@@ -66,6 +67,17 @@ export interface StudioSetupProps {
   readonly onMicrophoneSettings?: () => void;
   // macOS, in the Electron app: opens Audio MIDI Setup (m5c-ui-setup-complete).
   readonly onAudioMidiSetup?: () => void;
+}
+
+// The question before a device change while recording (UI redesign 11.1,
+// "What is asked"): the change stops the recording, which session.undo cannot
+// take back, so Enter never presses it (data-unsafe); Keep recording is the
+// safe answer.
+export function setupConfirmButtons(t: T, controller: Pick<StudioSetupController, 'confirm' | 'cancel'>): AskButton[] {
+  return [
+    { label: t('setup.confirm.ok'), kind: 'plain', unsafe: true, run: () => void controller.confirm() },
+    { label: t('leave.keep'), kind: 'primary', safe: true, run: () => controller.cancel() },
+  ];
 }
 
 export function StudioSetup(props: StudioSetupProps) {
@@ -571,13 +583,12 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
       </dialog>
       {open && asking ? (
         <div className="setup-confirm">
-          <ConfirmDialog
+          <AskDialog
             open
-            message={t('setup.confirm.recording')}
-            confirmLabel={t('setup.confirm.ok')}
-            cancelLabel={t('confirm.cancel')}
-            onConfirm={() => void controller.confirm()}
-            onCancel={() => controller.cancel()}
+            testId="setup-confirm"
+            title={t('setup.confirm.title')}
+            body={t('setup.confirm.recording')}
+            buttons={setupConfirmButtons(t, controller)}
           />
         </div>
       ) : null}

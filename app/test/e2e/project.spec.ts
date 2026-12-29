@@ -320,11 +320,12 @@ test('(e) the saved mark: an edit marks the title and the top bar, Save clears i
   await newProject(bundle);
   const name = page.getByTestId('session-name');
   await expect(name).not.toHaveAttribute('data-unsaved', 'true');
-  // The status bar's saved revision is the mark's baseline; the head is the About panel's diagnostic.
-  const savedAt = page.getByTestId('saved-revision');
-  await expect(savedAt).toHaveText(/^r\d+$/);
-  const baseline = (await savedAt.textContent()) ?? '';
-  await expect(page.getByTestId('revision')).toHaveText(baseline);
+  // The status bar says it as the project menu does (m5c-ui-feedback-window, 11.1): never a revision.
+  const savedAt = page.getByTestId('saved-state');
+  const unchangedWords = new RegExp(`^(${en['savedBar.saved'].replace('{time}', '.+')}|${en['savedBar.unchanged']})$`);
+  await expect(savedAt).toHaveText(unchangedWords);
+  await expect(savedAt).not.toContainText(/\br\d+\b/);
+  const baseline = (await page.getByTestId('revision').textContent()) ?? '';
   await addTrack(await client(), 'trk_a', 'A');
   await expect(name).toHaveAttribute('data-unsaved', 'true');
   // The dot, not the text mark, in the top bar (m5c-ui-start-projects); the window title keeps its mark.
@@ -333,12 +334,12 @@ test('(e) the saved mark: an edit marks the title and the top bar, Save clears i
   await expect.poll(windowTitle).toContain(`Marked ${en['session.unsavedMark']}`);
   await expect(page.getByTestId('revision')).not.toHaveText(baseline);
   // Marked: the bar does not call the unsaved head saved.
-  await expect(savedAt).toHaveText(baseline);
-  const head = (await page.getByTestId('revision').textContent()) ?? '';
+  await expect(savedAt).not.toHaveText(unchangedWords);
+  await expect(savedAt).toContainText(/change/i);
   await page.keyboard.press(`${MOD}+KeyS`);
   await expect(name).not.toHaveAttribute('data-unsaved', 'true');
   await expect.poll(windowTitle).not.toContain(en['session.unsavedMark']);
-  await expect(savedAt).toHaveText(head);
+  await expect(savedAt).toHaveText(new RegExp(`^${en['savedBar.saved'].replace('{time}', '.+')}$`));
 
   // An edit, then quit without Save: no prompt, and the edit is there after a relaunch, unmarked.
   await addTrack(await client(), 'trk_b', 'B');

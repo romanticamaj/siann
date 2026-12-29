@@ -77,8 +77,12 @@ test('the renderer connects with the token handshake', async () => {
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('session-id')).toHaveText(/^ses_[0-9a-f]+$/);
   await expect(page.getByTestId('revision')).toHaveText(/^r\d+$/);
-  await expect(page.getByTestId('about')).toContainText('siann-engine');
-  await expect(page.getByTestId('about')).toContainText(/(A?GPL)-\d\.\d-or-later/);
+  // The engine and its licence are About's (m5c-ui-feedback-window).
+  await page.getByTestId('about').click();
+  await expect(page.getByTestId('about-panel')).toContainText('siann-engine');
+  await expect(page.getByTestId('about-license')).toHaveText(/(A?GPL)-\d\.\d-or-later/);
+  await page.getByTestId('about-close').click();
+  await expect(page.getByTestId('about-panel')).toBeHidden();
   // The new session was created where the shell was told.
   expect(fs.existsSync(path.join(sessionDir, 'Untitled.siann'))).toBe(true);
 
@@ -115,16 +119,18 @@ test('the renderer connects with the token handshake', async () => {
       exports: Object.keys(siann.exports ?? {}),
       shell: Object.keys(siann.shell ?? {}),
       power: Object.keys(siann.power ?? {}),
+      window: Object.keys(siann.window ?? {}),
       audio: Object.keys(siann.audio ?? {}),
       current: current ? Object.keys(current) : null,
     };
   });
-  expect([...bridge.top].sort()).toEqual(['audio', 'copyAgentConnection', 'engine', 'exports', 'media', 'menu', 'power', 'project', 'shell']);
+  expect([...bridge.top].sort()).toEqual(['audio', 'copyAgentConnection', 'copyDiagnostics', 'engine', 'exports', 'media', 'menu', 'power', 'project', 'shell', 'window']);
   expect(bridge.exports).toEqual(['exists']);
   expect(bridge.shell).toEqual(['show']);
   expect([...bridge.project].sort()).toEqual(['chooseFolder', 'chooseOpen', 'closed', 'forget', 'newTarget', 'onChange', 'opened', 'scratch', 'show', 'state']);
   expect([...bridge.menu].sort()).toEqual(['onCommand', 'set', 'textFocus']);
-  expect([...bridge.engine].sort()).toEqual(['current', 'onChange']);
+  expect([...bridge.engine].sort()).toEqual(['current', 'onChange', 'onState', 'retry', 'state']);
+  expect([...bridge.window].sort()).toEqual(['answerClose', 'closeShown', 'onCloseAsked']);
   expect([...bridge.media].sort()).toEqual(['choose', 'pathForFile']);
   expect([...bridge.power]).toEqual(['recording']);
   expect([...bridge.audio].sort()).toEqual(['askMicrophone', 'choice', 'keep', 'keepIo', 'keepSettings', 'microphone', 'openAudioMidiSetup', 'openMicrophoneSettings']);
@@ -390,7 +396,8 @@ test('the whole window has no id of a pending part and every landed id of the mo
     const mockup = fs.readFileSync(path.join(APP_DIR, '..', manifest.mockup), 'utf8');
     const named = [...new Set([...mockup.matchAll(/\$\{d[pr]\('([a-z0-9-]+)'\)\}/g)].map((m) => m[1]!))];
     // inspector-tabs, the Inspector's foot, is removed by 6A (m5c-ui-channel-inspector, UI redesign 11.1 (l)): the run reports it.
-    const GONE = ['inspector-tabs'];
+    // status-locale, the bar's language, moved to Window > Language and About (m5c-ui-feedback-window, 11.1).
+    const GONE = ['inspector-tabs', 'status-locale'];
     const landed = named.filter((id) => mode(id) === 'report' && !matches(manifest.pixels.dynamic, id) && !GONE.includes(id));
     expect(landed.length).toBeGreaterThan(60);
     // Four since m6a-ui-automation; the check is that some are still pending.

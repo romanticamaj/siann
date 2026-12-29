@@ -29,6 +29,7 @@ import * as path from 'node:path';
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { formatMilliDb } from '../../src/renderer/format';
 import { translator } from '../../src/renderer/i18n/t';
+import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { RULER_UPPER } from '../../src/renderer/timeline/geometry';
 import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
@@ -830,7 +831,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Engine disconnected',
-    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the engine is disconnected; the agent row reads "No AI assistant connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
+    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the audio engine stopped responding, counts down to the next try with Retry now and Details, and says whether anything may be lost; the agent row reads "No AI assistant connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
   );
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: RESTART_MS + 30_000 });
   // The toast is shot while it shows (it dismisses itself after a few seconds).
@@ -838,13 +839,13 @@ test('UX screenshot tour', async () => {
   await expect(toast).toBeVisible();
   await expect(page.getByTestId('about-track-count')).not.toHaveText('');
   await expect(page.getByTestId('connection-banner')).toHaveCount(0);
-  const toastText = await toast.locator('.toast-text').textContent();
+  const toastText = await toast.getByTestId('toast-message').textContent();
   await painted(page);
   await expect(toast).toBeVisible();
   await shoot(
     page,
     'Engine reconnected',
-    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a toast names the recovered revision ("${toastText}"). The new engine has no agent yet: the agent row reads "No AI assistant connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
+    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a done message at the project zone's lower edge says the engine is back, with no revision number ("${toastText}"). The new engine has no agent yet: the agent row reads "No AI assistant connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
   );
 
   // ---- 25 (m5-ui-edit-basics; 23 and 24 are m5-ui-loop-click's): the
@@ -1739,7 +1740,7 @@ test('Studio Setup tour (m5c-ui-device-choice)', async () => {
     await page.getByTestId('setup-input').selectOption('');
     await expect(page.locator('.setup-confirm')).toBeVisible();
     await shoot(page, 'Studio Setup: choosing while recording', 'A choice while recording asks first, since opening a device ends the recording; nothing is sent before the answer.', { number: next(), feature: DEVICE_FEATURE });
-    await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+    await page.locator('.setup-confirm').getByTestId('setup-confirm-1').click();
     await page.getByTestId('setup-close').click();
     await page.getByTestId('transport-stop').click();
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
@@ -2206,6 +2207,9 @@ test('Take lanes tour (m6b-ui-take-lanes)', async () => {
 
     await page.getByTestId('track-takes-trk_take').click();
     await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);
+    // The loop recording's message is at the project zone's lower edge (m5c-ui-feedback-window),
+    // over the last track's row once its lanes are closed: closed before the click on the title.
+    while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
     const titledRects = async () => (await rects()).filter((r) => r.trackId === 'trk_take' && r.takeMenu === true);
     await expect.poll(async () => (await titledRects()).length).toBeGreaterThan(0);
     const titled = (await titledRects()).at(-1)!;
@@ -2764,12 +2768,14 @@ test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
     await page.getByTestId('start-filter').fill('zzz');
     await shoot(page, 'Start view: a filter with no match', 'The filter narrows the list by name; with nothing left, one quiet row says so, and the count line counts the rows shown (0 projects), as the mockup\'s does.', { number: next(), ...feature });
     await page.getByTestId('start-filter').fill('');
-    // The missing row's menu.
-    await page.getByTestId('start-recent-1').click();
-    await page.keyboard.press('Enter');
+    // The missing row's menu, from its "⋯" button (Enter on the row asks where the project went:
+    // m5c-ui-feedback-window, the Messages tour's last state).
+    await page.getByTestId('start-recent-1').hover();
+    await page.getByTestId('start-more-1').click();
     await expect(page.getByTestId('start-row-menu')).toBeVisible();
-    await shoot(page, 'Start view: a missing project\'s menu', 'Enter on a project whose folder is gone opens its menu at the row, which holds Remove from list alone: the record loses the entry, the disk is not touched. A live row\'s menu has Open, Show in folder and Remove from list.', { number: next(), ...feature });
+    await shoot(page, 'Start view: a missing project\'s menu', 'The "⋯" button of a project whose folder is gone opens its menu at the row, which holds Remove from list alone: the record loses the entry, the disk is not touched. A live row\'s menu has Open, Show in folder and Remove from list. Enter on the missing row asks where the project went (the Messages tour).', { number: next(), ...feature });
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('start-row-menu')).toHaveCount(0);
     // The project open: the top bar's name with its menu.
     await page.getByTestId('start-recent-2').click();
     await page.keyboard.press('Enter');
@@ -3116,7 +3122,7 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
     // The toast has slid in (1.6: 160 ms) before the shot.
     await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations()).filter((a) => a.playState === 'running').length)).toBe(0);
     await shoot(page, 'Media tab: an explained import failure', 'A damaged WAV chosen with Import: the import fails, nothing is added to the list, and the toast says in one sentence which file and why ("the file is damaged or cannot be read as audio"), never the engine\'s code. Reference: the UX report, section 6.', { number: next(), ...feature });
-    while ((await page.getByTestId('toast').count()) > 0) await page.locator('.toast-close').first().click();
+    while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
     await expect(page.getByTestId('toast')).toHaveCount(0);
     // The Meter tab while the session plays.
     await page.getByTestId('tab-right-meter').click();
@@ -3402,3 +3408,166 @@ test('Channel zone and Inspector tour (m5c-ui-channel-inspector)', async () => {
   console.log(`UX tour: Channel zone and Inspector states to ${number - 1} in ${OUT}`);
 });
 
+
+// Messages, the disconnect banner, the Undo offer, About, the dialogs and
+// Window > Language (m5c-ui-feedback-window; UI redesign 11.1 "Messages",
+// "What is not asked", "What is asked", "The status bar and About"):
+// appended after the others, their numbers from the highest so far plus one.
+// Every message is raised by the window: a removal's done message, a plan an
+// agent submits, Redo with nothing to redo, and an import of a damaged file.
+// The Repeat dialog, the close question while recording and the missing
+// recent project are the arrange review's dialogs
+// (2026-12-20-siann-ux-review/arrange/shots/dialogs.png).
+const FEEDBACK_FEATURE = 'm5c-ui-feedback-window';
+
+test('Messages, disconnection and About tour (m5c-ui-feedback-window)', async () => {
+  test.setTimeout(420_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== FEEDBACK_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(124, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: FEEDBACK_FEATURE };
+  const tr = translator(LOCALE as Locale);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-feedback-'));
+  try {
+    const bundle = prepareBundle();
+    // A recent project whose folder is gone, for the missing project's question.
+    const userData = path.join(scratch, `user-data-${path.basename(path.dirname(bundle))}`);
+    fs.mkdirSync(userData, { recursive: true });
+    fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(scratch, 'Old Laptop', 'Old Song.siann'), openedAt: null }] }));
+    await launch(path.dirname(bundle), { SIANN_SHELL_BACKOFF_MS: String(RESTART_MS) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
+    await waveformsDrawn();
+    // A removal is not asked: its done message offers Undo.
+    await page.getByTestId('track-header-trk_voxbg').locator('.name').click();
+    await page.keyboard.press('Shift+Delete');
+    const removed = page.locator('[data-testid="toast"][data-kind="done"]').filter({ has: page.getByTestId('toast-action') });
+    await expect(removed).toBeVisible();
+    // An agent submits a plan: the assistant's message with View.
+    const client = await agent();
+    await client.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: 'trk_kick', gainMilliDb: 3000 }], title: 'Louder kick' });
+    await expect(page.locator('[data-testid="toast"][data-kind="assistant"]')).toBeVisible();
+    // Redo with nothing to redo: a notice, without a code.
+    await page.keyboard.press('ControlOrMeta+Shift+KeyZ');
+    await expect(page.locator('[data-testid="toast"][data-kind="notice"]')).toBeVisible();
+    // A damaged file imported: an error that stays, saying which file and why.
+    const broken = path.join(scratch, 'audio', 'broken.wav');
+    writeWav(broken, 1, (t) => 0.3 * Math.sin(TAU * 330 * t));
+    fs.truncateSync(broken, 200);
+    await app!.evaluate(({ dialog }, files) => {
+      (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: files });
+    }, [broken]);
+    await page.getByTestId('tab-right-media').click();
+    await page.getByTestId('media-import').click();
+    await expect(page.getByTestId('import-dialog')).toBeVisible();
+    await page.getByTestId('import-mode-list').check();
+    await page.getByTestId('import-confirm').click();
+    await expect(page.locator('[data-testid="toast"][data-kind="error"]')).toContainText('broken.wav');
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations()).filter((a) => a.playState === 'running').length)).toBe(0);
+    await page.mouse.move(WIDE.width - 2, 1);
+    await shoot(page, 'Messages: the four kinds at the project zone\'s edge', 'Each raised by the window: removing Vox BG was not asked, so its done message says what went and offers Undo (while that revision is the head); an agent\'s plan arrived, so the assistant\'s message offers View; Redo with nothing to redo is a notice without a code; a damaged WAV imported is an error that says which file and why, and stays until closed (the others go by themselves). Each has its kind\'s icon and colour bar; they sit at the lower edge of the project zone, above the zoom control, never over the transport or the mixer. Reference: mix-ai/shots/feedback-a.png.', { number: next(), ...feature });
+    await page.getByTestId('messages-button').click();
+    await expect(page.getByTestId('message-list')).toBeVisible();
+    await shoot(page, 'Messages: Recent messages', 'The status bar\'s Messages opens Recent messages, newest first, each with its kind and time; opening it clears the unread count. Reference: mix-ai/shots/feedback-b.png.', { number: next(), ...feature });
+    // Escape closes it, wherever the focus is.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('message-list')).toHaveCount(0);
+    await removed.getByTestId('toast-action').click();
+    await expect(page.getByTestId('track-header-trk_voxbg')).toBeVisible();
+    while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
+    // The engine stops: the banner counts down, with Retry now and Details.
+    const pid = await app!.evaluate(() => (globalThis as unknown as { __siannShell: { pid(): number | null } }).__siannShell.pid());
+    process.kill(pid!);
+    await expect(page.getByTestId('connection-banner')).toBeVisible();
+    await expect(page.getByTestId('connection-banner-seconds')).toBeVisible();
+    await shoot(page, 'Disconnected: the banner with its countdown', 'The engine process was killed: the banner (the mockup\'s .banner) says the audio engine stopped responding, counts down to the next start, offers Retry now and Details, and says nothing is lost only because no change was waiting for its answer. Reference: mix-ai/shots/feedback-a.png.', { number: next(), ...feature });
+    await page.getByTestId('connection-retry').click();
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: 60_000 });
+    await expect(page.getByTestId('connection-banner')).toHaveCount(0);
+    while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
+    await page.getByTestId('about').click();
+    await expect(page.getByTestId('about-panel')).toBeVisible();
+    await shoot(page, 'About SIANN: version, licence and source', 'About, as the mix-ai dialogs mockup draws it: the app\'s version, the audio engine with its version and the first 7 characters of its commit, the licence, the source as an underlined link and the language. Only the figures are in the monospaced face. The diagnostics are closed until asked for; the status bar keeps the source link and About. Reference: mix-ai/shots/dialogs.png.', { number: next(), ...feature });
+    await page.locator('.about-panel .about-diag > summary').click();
+    await expect(page.getByTestId('about-copy')).toBeVisible();
+    await shoot(page, 'About SIANN: the diagnostics opened', 'The diagnostics opened: the session, the head revision, what the window holds, the engine\'s whole commit, and the last exit with its last lines (the engine was killed for the banner). Copy diagnostics puts these rows on the clipboard as text, without the engine\'s token or MCP key. Reference: mix-ai/shots/dialogs.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('about-panel')).toBeHidden();
+
+    // Window > Language: the window in Traditional Chinese at once, then back.
+    const languageItem: Record<Locale, string> = { en: 'locale.en', 'zh-Hant': 'locale.zhHant', 'zh-Hans': 'locale.zhHans' };
+    const other: Locale = LOCALE === 'zh-Hant' ? 'en' : 'zh-Hant';
+    await app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), languageItem[other]);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', other);
+    await painted(page);
+    await shoot(page, 'Window > Language: the window switched', `Window > Language chose ${other === 'zh-Hant' ? '繁體中文' : 'English'}: every word of the window changed at once, without a restart, and the menu checks the language in use (the native menu itself is not in the screenshot). The run's language is chosen again after this state.`, { number: next(), ...feature });
+    await app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), languageItem[LOCALE as Locale]);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', LOCALE);
+
+    // Repeat (Ctrl+K) on the Keys clip: where the copies go, before anything changes.
+    const keys = await clipRect('clp_06_keys');
+    const cbox = await canvasBox();
+    // Near its start: with the Media tab open the clip runs past the canvas's right edge.
+    await page.mouse.click(cbox.x + keys.x + 40, cbox.y + keys.y + keys.height / 2);
+    await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_06_keys');
+    await page.keyboard.press('ControlOrMeta+KeyK');
+    await expect(page.getByTestId('repeat-dialog')).toBeVisible();
+    await page.getByTestId('repeat-count').fill('3');
+    await expect(page.getByTestId('repeat-range')).toBeVisible();
+    await page.mouse.move(WIDE.width - 2, 1);
+    await painted(page);
+    await shoot(page, 'Repeat: where the copies go', 'Ctrl+K on the Keys clip: the shared dialog names the clip in its title, the row "Number of copies" holds the stepper (1 to 64; Up and Down change it) and its hint, the strip draws the clip and its three copies, one sentence says where they go in bar.beat.sixteenth, and the button says "Repeat 3 times". Enter repeats (it can be undone), Esc cancels. Reference: arrange/shots/dialogs.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('repeat-dialog')).toBeHidden();
+
+    // Closing the project while recording: the question.
+    const recorder = await engineClient(page);
+    await recorder.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+    await expect.poll(async () => ((await recorder.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+    await recorder.call('command.execute', { commands: [{ op: 'track.set_input', trackId: 'trk_voxlead', input: { port: 0, channels: 1 } }] });
+    recorder.close();
+    await expect(page.getByTestId('track-record-trk_voxlead')).not.toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId('track-record-trk_voxlead').click();
+    await expect(page.getByTestId('track-record-trk_voxlead')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('transport-record').click();
+    await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+    const closeProject = async () => {
+      await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('project.close')?.enabled ?? false)).toBe(true);
+      await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('project.close')!.click());
+    };
+    await closeProject();
+    const leave = page.locator('dialog[open][data-testid="leave-dialog"]');
+    await expect(leave).toBeVisible();
+    // A few recorded seconds, as the body says them.
+    await expect.poll(async () => Number(((await leave.locator('.bd p b.mono').textContent()) ?? '0:00').split(':')[1]), { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
+    await page.mouse.move(WIDE.width - 2, 1);
+    await shoot(page, 'Closing while recording: the question', 'Project > Close while Vox Lead records: what cannot be undone is asked, in the shared question, as the arrange mockup draws it. The title asks; the body names the track and how long it has recorded, then says closing stops the recording first and what was recorded stays in the project; Keep recording, the primary button, comes first, is the default and has the focus; Stop and close cannot be undone, so Enter never presses it; Esc keeps recording. Reference: arrange/shots/dialogs.png.', { number: next(), ...feature });
+    await leave.getByTestId('leave-dialog-stop').click();
+    await expect(page.getByTestId('start-view')).toBeVisible({ timeout: 30_000 });
+
+    // The missing recent project, from Enter on its row.
+    const missingRow = page.locator('[data-testid^="start-recent-"].missing').first();
+    await missingRow.click();
+    await page.keyboard.press('Enter');
+    const missing = page.locator('dialog[open][data-testid="missing-project"]');
+    await expect(missing).toBeVisible();
+    await page.mouse.move(WIDE.width - 2, 1);
+    await shoot(page, 'Start: a recent project that is gone', 'Enter on a recent project whose folder is gone: the question names it, says where it last was and why it may be missing, and offers Remove from list at the row\'s start, Cancel and Locate folder… (the default) at its end. Reference: arrange/shots/dialogs.png.', { number: next(), ...feature });
+    await missing.getByTestId('missing-project-1').click();
+    await expect(missing).toHaveCount(0);
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: messages, disconnection, About, the dialogs and Window > Language states to ${number - 1} in ${OUT}`);
+});

@@ -83,7 +83,47 @@ export function errorText(code: string, engineMessage: string, locale: Locale): 
   return t(ERROR_KEYS[code]);
 }
 
-// "<code>: <text>" (a refusal with a code), or the text alone.
+// A refusal's words without its code: the catalog's for a code it knows, else
+// the engine's message.
+export function refusalText(code: string | null, engineMessage: string, locale: Locale): string {
+  return code === null ? engineMessage : errorText(code, engineMessage, locale);
+}
+
+// Nothing left to undo or redo is said, not raised as an error that stays.
+const QUIET_REFUSALS: ReadonlySet<string> = new Set(['nothing_to_undo', 'nothing_to_redo']);
+
+export interface RefusalMessage {
+  readonly text: string;
+  readonly reword: (locale: Locale) => string;
+  readonly options: { readonly kind: 'error' | 'notice'; readonly detail?: string };
+}
+
+// A refusal as a message (UI redesign 11.1, "Kinds and order"; the mix-ai
+// report, section 8): what happened first, the code small in the detail line
+// (never at the start of the text). Nothing to undo or redo is a notice and
+// carries no code.
+export function refusalMessage(code: string | null, engineMessage: string, locale: Locale): RefusalMessage {
+  const reword = (next: Locale) => refusalText(code, engineMessage, next);
+  const quiet = code !== null && QUIET_REFUSALS.has(code);
+  return {
+    text: reword(locale),
+    reword,
+    options: { kind: quiet ? 'notice' : 'error', ...(code !== null && !quiet ? { detail: code } : {}) },
+  };
+}
+
+export function pushRefusal(
+  toasts: { push(text: string, reword?: (locale: Locale) => string, options?: RefusalMessage['options']): unknown },
+  code: string | null,
+  engineMessage: string,
+  locale: Locale,
+): void {
+  const message = refusalMessage(code, engineMessage, locale);
+  toasts.push(message.text, message.reword, message.options);
+}
+
+// "<code>: <text>" (a refusal with a code), or the text alone: the inline
+// refusals of a panel or a dialog. A message uses refusalMessage.
 export function refusalLine(code: string | null, engineMessage: string, locale: Locale, detail = ''): string {
   if (code === null) return engineMessage;
   return `${code}: ${errorText(code, engineMessage, locale)}${detail}`;

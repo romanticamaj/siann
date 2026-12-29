@@ -235,14 +235,17 @@ async function expectNoHashOrRevision(): Promise<void> {
 test('a new plan raises a toast and the count without taking the focus; a collapsed right zone stays collapsed', async () => {
   if ((await page.getByTestId('zone-right').getAttribute('data-visible')) === 'true') await page.getByTestId('zone-button-right').click();
   await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'false');
-  await page.getByTestId('locale-switch').focus();
+  // A status bar control holds the focus (About SIANN, since the language moved to Window > Language).
+  await page.getByTestId('about').focus();
   const before = await focusedId();
-  expect(before).toBe('locale-switch');
+  expect(before).toBe('about');
   await expect(page.getByTestId('plans-count')).toHaveCount(0);
 
   const plan = await (await agent()).tool('submit_plan', { steps: STEPS });
   await expect(page.getByTestId('toast-message')).toHaveText(planArrivedMessage('en', { steps: STEPS.length }));
-  await expect(page.getByTestId('toasts')).toHaveAttribute('role', 'status');
+  // The AI assistant's message is a polite status (m5c-ui-feedback-window: one role per message).
+  await expect(page.getByTestId('toast').filter({ hasText: planArrivedMessage('en', { steps: STEPS.length }) })).toHaveAttribute('role', 'status');
+  await expect(page.getByTestId('toast').filter({ hasText: planArrivedMessage('en', { steps: STEPS.length }) })).toHaveAttribute('data-kind', 'assistant');
   await expect(page.getByTestId('plans-count')).toHaveText('1');
   expect(await focusedId()).toBe(before);
   await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'false');
@@ -432,6 +435,32 @@ test('a partial apply says what happens to the rest, lands one history row "Appl
   await expect(stateBadge(sub.hash as string)).toHaveText(t('planStatus.undone'));
   await expect(page.getByTestId('about-track-count')).toHaveText('2');
   await expect(page.getByTestId(`plan-undo-${hash8(sub.hash as string)}`)).toHaveCount(0);
+});
+
+// m5c-ui-feedback-window (UI redesign 11.1, "What is not asked"; feedback-a):
+// the assistant's message has View, which opens the plan on the Plans tab;
+// Apply is not asked about and raises one done message naming the plan and
+// its changes, whose Undo is the plan card's undo (plan.rollback).
+test('the arrival\'s View opens the plan; Apply raises a done message whose Undo rolls the plan back', async () => {
+  if ((await page.getByTestId('zone-right').getAttribute('data-visible')) === 'true') await page.getByTestId('zone-button-right').click();
+  await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'false');
+  const before = (await inspect()).documentHash as string;
+  const hash = (await (await agent('mix-assistant')).tool('submit_plan', { steps: STEPS, title: 'Lift the chorus' })).hash as string;
+  const arrived = page.getByTestId('toast').filter({ hasText: planArrivedTitledMessage('en', { title: isolateName('Lift the chorus') }) });
+  await expect(arrived.getByTestId('toast-action')).toHaveText(t('toast.view'));
+  await arrived.getByTestId('toast-action').click();
+  await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'true');
+  await expect(card(hash)).toBeVisible();
+  await page.getByTestId('plan-approve-apply').click();
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.applied'));
+  const done = page.getByTestId('toast').filter({ hasText: t('toast.planApplied', { count: STEPS.length, title: isolateName('Lift the chorus') }) });
+  await expect(done).toHaveAttribute('data-kind', 'done');
+  await expect(done).toHaveAttribute('role', 'status');
+  await expect(done.getByTestId('toast-action')).toHaveText(t('toast.undo'));
+  await done.getByTestId('toast-action').click();
+  await expect.poll(async () => (await inspect()).documentHash).toBe(before);
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.undone'));
+  expect((await status(hash)).state).toBe('rolled_back');
 });
 
 test('a refused apply after the approval leaves the plan approved and shows the refusal', async () => {

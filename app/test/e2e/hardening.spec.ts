@@ -275,7 +275,33 @@ test('no devtools and no reload: the menu, the preference and the keys', async (
 });
 
 test('window.open is denied, and navigation stays under siann://app/', async () => {
-  expect(await page.evaluate(() => window.open('https://example.com') === null)).toBe(true);
+  // One address leaves the app, for the user's browser: the source link's (m5c-ui-feedback-window),
+  // which is the running engine's about.source.url, or a path under it. Every other address is
+  // denied and handed to nothing, as before the link. The hand-over is recorded here in place of
+  // a browser being started, which on the Linux runner kept the app from closing.
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { __opened: string[] };
+    g.__opened = [];
+    (shell as unknown as { openExternal: (url: string) => Promise<void> }).openExternal = async (url) => {
+      g.__opened.push(url);
+    };
+  });
+  await page.getByTestId('about').click();
+  const source = await page.getByTestId('about-source').getAttribute('href');
+  await page.keyboard.press('Escape');
+  expect(source).toMatch(/^https:\/\/[^/]+\/./);
+  const opened = () => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened);
+  // Another https address, http (the source's own address over http too), a file, and a name that
+  // only starts like the source's: each denied, none handed over.
+  for (const url of ['https://example.com', 'http://example.com', source!.replace(/^https:/, 'http:'), 'file:///etc/passwd', `${source}-other`, new URL('/', source!).href]) {
+    expect(await page.evaluate((u) => window.open(u) === null, url), url).toBe(true);
+  }
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  // The handler has answered each by now: the next call to the main process comes after them.
+  expect(await opened()).toEqual([]);
+  // The source address: no window either, and the browser is given it.
+  expect(await page.evaluate((u) => window.open(u) === null, source!)).toBe(true);
+  await expect.poll(opened).toEqual([source]);
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
 
   // Record what the main process is asked to navigate to.

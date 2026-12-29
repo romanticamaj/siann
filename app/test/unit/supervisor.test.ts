@@ -857,3 +857,78 @@ test('a second stdout line is a failed launch, also in the same chunk as the rea
     assert.equal(last(r.exits).restartInMs, 250);
   }
 });
+
+// m5c-ui-feedback-window (UI redesign 11.1; architecture spec, "Process
+// model"): the restart state the window's banner counts down from, and Retry.
+test('state events: launching at a spawn, running at the ready line, restarting with inMs and the attempt, gave-up with the exit', async () => {
+  const r = rig({ ...BACKOFF, maxRestarts: 2 });
+  const states: unknown[] = [];
+  r.supervisor.on('state', (s: unknown) => states.push(s));
+  r.supervisor.start();
+  assert.deepEqual(r.supervisor.state(), { kind: 'launching' });
+  r.children[0]!.stdout.write(readyLine(1000));
+  await flush();
+  assert.deepEqual(r.supervisor.state(), { kind: 'running' });
+  r.children[0]!.stderr.write('boom\n');
+  await flush();
+  r.children[0]!.exit(9);
+  assert.deepEqual(r.supervisor.state(), { kind: 'restarting', inMs: 250, attempt: 1, code: 9, signal: null, stderr: ['boom'] });
+  r.scheduler.fire(250);
+  r.children[1]!.exit(1);
+  assert.deepEqual(r.supervisor.state(), { kind: 'restarting', inMs: 500, attempt: 2, code: 1, signal: null, stderr: [] });
+  r.scheduler.fire(500);
+  r.children[2]!.exit(3);
+  assert.deepEqual(r.supervisor.state(), { kind: 'gave-up', code: 3, signal: null, stderr: [] });
+  assert.deepEqual(
+    states.map((s) => (s as { kind: string }).kind),
+    ['launching', 'running', 'restarting', 'launching', 'restarting', 'launching', 'gave-up'],
+  );
+});
+
+test('retryNow() during a restart delay cancels the timer and launches at once', async () => {
+  const r = rig();
+  r.supervisor.start();
+  r.children[0]!.exit(1);
+  r.scheduler.fire(250);
+  r.children[1]!.exit(1);
+  assert.equal(r.scheduler.pending().filter((t) => t.ms === 500).length, 1);
+  r.supervisor.retryNow();
+  assert.equal(r.launches.length, 3, 'launched now');
+  assert.equal(r.scheduler.pending().filter((t) => t.ms === 500).length, 0, 'the restart timer is cancelled');
+  assert.deepEqual(r.supervisor.state(), { kind: 'launching' });
+  // The count is not reset: the next exit waits longer.
+  r.children[2]!.exit(1);
+  assert.equal(last(r.exits).restartInMs, 1_000);
+});
+
+test('retryNow() after a give-up resets the count and launches again', async () => {
+  const r = rig({ ...BACKOFF, maxRestarts: 1 });
+  r.supervisor.start();
+  r.children[0]!.exit(1);
+  r.scheduler.fire(250);
+  r.children[1]!.exit(1);
+  assert.equal(r.gaveUp.length, 1);
+  r.supervisor.retryNow();
+  assert.equal(r.launches.length, 3);
+  r.children[2]!.exit(1);
+  assert.equal(last(r.exits).restartInMs, 250, 'counted from the start again');
+  assert.equal(r.gaveUp.length, 1);
+});
+
+test('retryNow() while an engine runs, while launching, after stop() or before start() does nothing', async () => {
+  const r = rig();
+  r.supervisor.retryNow();
+  assert.equal(r.launches.length, 0);
+  r.supervisor.start();
+  r.supervisor.retryNow();
+  assert.equal(r.launches.length, 1, 'a launch under way is not doubled');
+  r.children[0]!.stdout.write(readyLine(1000));
+  await flush();
+  r.supervisor.retryNow();
+  assert.equal(r.launches.length, 1);
+  const stopped = r.supervisor.stop();
+  r.children[0]!.exit(0);
+  await stopped;
+  r.supervisor.retryNow();
+  assert.equal(r.launches.length, 1);
+});

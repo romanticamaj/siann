@@ -82,6 +82,9 @@ import { InsertsContext, type InsertsHost } from './mixer/inserts-context';
 import { Mixer } from './mixer/Mixer';
 import { PluginPicker } from './mixer/PluginPicker';
 import { announceArrivals } from './plans/arrivals';
+import { pushRefusal } from './i18n/errors';
+import { runAction } from './plans/actions';
+import { AppliedAnnouncer } from './plans/applied';
 import { AuditionBanner } from './plans/AuditionBanner';
 import { GhostContext, ReviewContext, useReviewGhosts } from './plans/ghost-context';
 import { HeardContext, HeardTakeContext } from './plans/heard-context';
@@ -94,7 +97,7 @@ import { createNotepadStore } from './shell/notepad';
 import { refusalOf } from './plans/RefusalLine';
 import { MeterPanel } from './shell/MeterPanel';
 import type { LayoutStore } from './shell/layout-store';
-import { Shell, useViewport } from './shell/Shell';
+import { Shell, useViewport, type ShellFeedback } from './shell/Shell';
 import { StartView } from './shell/StartView';
 import { KeyCommands } from './shell/KeyCommands';
 import { ExportDialog } from './shell/ExportDialog';
@@ -125,12 +128,14 @@ import { PendingTakes } from './shell/Recording';
 import type { TimelineTestHooks } from './timeline/TimelineCanvas';
 import type { MeterTestHooks } from './mixer/MixerMeters';
 import { BusSelection } from './mixer/bus-selection';
-import { addBusCommand, busRemoval, needsConfirmation, newBusId, nextBusName, recheckBusRemoval, removeBusCommand, type BusRemoval, type RemovalSummary } from './mixer/bus-commands';
+import { addBusCommand, busRemoval, newBusId, nextBusName, removeBusCommand } from './mixer/bus-commands';
+import { busRemovedWords } from './model/removal-words';
+import { removeWithUndo, type UndoOffer } from './model/undo-offer';
+import type { LeaveQuestion } from './model/close-question';
+import { LeaveDialog, type RecordedSource } from './shell/LeaveDialog';
 import { busReveal } from './mixer/bus-reveal';
 import { busesListed } from './mixer/routing';
-import { ConfirmDialog } from './shell/ConfirmDialog';
 import { useT } from './i18n/t';
-import type { TimelineCommand } from './timeline/commands';
 
 export interface AppProps {
   readonly client: SessionClient;
@@ -190,21 +195,14 @@ export interface AppProps {
   readonly automation?: AutomationController | null;
   // The selected bus (m5b-ui-sends-buses), shared with the application menu.
   readonly buses?: BusSelection;
-}
-
-// The confirmation of a bus removal (m5b-ui-sends-buses): the bus, what goes with it, by name.
-function removalMessage(t: ReturnType<typeof useT>, bus: string, summary: RemovalSummary): string {
-  const parts = [t('bus.confirmRemove', { bus })];
-  if (summary.sends.length > 0) parts.push(t('bus.confirmSends', { names: summary.sends.join(', ') }));
-  const routed = [...summary.tracks, ...summary.buses];
-  if (routed.length > 0) parts.push(t('bus.confirmRouted', { names: routed.join(', ') }));
-  return parts.join(' ');
-}
-
-function sendCommand(client: SessionClient, command: TimelineCommand | null): boolean {
-  if (!command) return false;
-  void client.execute(command.commands, command.expectedRevision).catch(() => undefined);
-  return true;
+  // A removal's done message offers Undo (m5c-ui-feedback-window; UI redesign 11.1).
+  readonly undoOffer?: UndoOffer | null;
+  // The disconnect banner's sources and About (m5c-ui-feedback-window).
+  readonly feedback?: ShellFeedback;
+  // The close question while recording (m5c-ui-feedback-window).
+  readonly leaveQuestion?: LeaveQuestion;
+  // What records now, which the question names (the track and the time).
+  readonly leaveRecorded?: RecordedSource;
 }
 
 export function App({
@@ -222,6 +220,10 @@ export function App({
   platform,
   connection,
   toasts,
+  undoOffer = null,
+  feedback,
+  leaveQuestion,
+  leaveRecorded,
   transport,
   loopClick,
   history,
@@ -257,8 +259,25 @@ export function App({
   const phase = useSyncExternalStore(connection.subscribe, () => connection.getSnapshot().phase);
   const reconnects = useSyncExternalStore(connection.subscribe, () => connection.getSnapshot().reconnect?.count ?? 0);
   useEffect(
-    () => announceArrivals(plans, toasts, () => localeStore().getSnapshot(), () => capabilitySelector(client.getState().capabilities)),
-    [plans, toasts, client],
+    () => announceArrivals(plans, toasts, () => localeStore().getSnapshot(), () => capabilitySelector(client.getState().capabilities), (hash) => review.show(hash)),
+    [plans, toasts, client, review],
+  );
+  // An applied plan's done message, whose Undo is the plan card's (plan.rollback).
+  const applied = useMemo(
+    () =>
+      new AppliedAnnouncer({
+        plans,
+        offer: undoOffer,
+        toasts,
+        rollback: (plan) => {
+          void runAction(client, { kind: 'undo', plan }).then((outcome) => {
+            if (!outcome.ok) pushRefusal(toasts, outcome.code, outcome.engineMessage, localeStore().getSnapshot());
+          });
+        },
+        locale: () => localeStore().getSnapshot(),
+        can: () => capabilitySelector(client.getState().capabilities),
+      }),
+    [plans, undoOffer, toasts, client],
   );
   // The monitoring tracks' track meters stay live while stopped (m5b-ui-recording).
   const recordRef = useRef(record);
@@ -308,24 +327,13 @@ export function App({
     [client, buses],
   );
   // Add Bus and Remove Bus (m5b-ui-sends-buses; UI redesign 3.6; 10.11, 25):
-  // one bus.add named "Bus N"; one bus.remove of the selected bus, after a
-  // confirmation naming what goes with it when anything does. Confirm rechecks
-  // the capability, the edit guard and the summary (model/recheck.ts): a
-  // changed summary is shown and asked again; a reconnect or an epoch closes it.
-  const [removing, setRemoving] = useState<BusRemoval | null>(null);
+  // one bus.add named "Bus N"; one bus.remove of the selected bus, not asked
+  // (m5c-ui-feedback-window; 11.1 "What is not asked"): its done message
+  // names the sends removed and the outputs moved, and offers Undo.
   const busRemoveAllowed = useCallback(() => {
     const can = capabilitySelector(client.getState().capabilities);
     return busesListed(can) && can.command('bus.remove') && !structuralBlocked(plans.getSnapshot().heard);
   }, [client, plans]);
-  const confirmBusRemoval = useCallback(
-    (shown: BusRemoval) => {
-      const result = recheckBusRemoval(shown, client.model.getSnapshot(), busRemoveAllowed());
-      if (result.kind === 'ask') return setRemoving(result.pending);
-      setRemoving(null);
-      if (result.kind === 'send') sendCommand(client, result.command);
-    },
-    [client, busRemoveAllowed],
-  );
   useEffect(() => {
     const can = () => capabilitySelector(client.getState().capabilities);
     const offAdd = commands.register('window', 'mixer.bus.add', () => {
@@ -349,11 +357,7 @@ export function App({
       if (!snapshot || busId === null || !busRemoveAllowed()) return false;
       const removal = busRemoval(snapshot, busId);
       if (!removal) return false;
-      if (needsConfirmation(removal.summary)) {
-        setRemoving(removal);
-        return true;
-      }
-      return sendCommand(client, removeBusCommand(snapshot, busId));
+      return removeWithUndo(client, undoOffer, removeBusCommand(snapshot, busId), (l) => busRemovedWords(removal.name, removal.summary, translator(l)));
     });
     // Escape with the lower zone focused clears the bus selection.
     const offCancel = commands.register('lower', 'edit.cancel', () => {
@@ -372,19 +376,18 @@ export function App({
       offRemove();
       offCancel();
     };
-  }, [commands, client, buses, plans, t, busRemoveAllowed]);
+  }, [commands, client, buses, plans, t, busRemoveAllowed, undoOffer]);
   const epoch = useSyncExternalStore(
     (listener) => client.subscribe(listener),
     () => client.getState().epoch,
   );
   const insertsRef = useRef(inserts);
   insertsRef.current = inserts;
-  // A reconnect or a session epoch also closes a confirmation: what it showed
-  // was read from the session before.
+  // A reconnect or a session epoch clears the selections and closes the
+  // plugin picker: what they showed was read from the session before.
   useEffect(() => {
     setTracks(NO_TRACKS);
     buses.set(null);
-    setRemoving(null);
     insertsRef.current?.picker.cancel();
   }, [reconnects, epoch, buses]);
   // Projects: the key commands and menu items, and the start view.
@@ -653,7 +656,7 @@ export function App({
           store={layout}
           commands={commands}
           platform={platform}
-          banner={<AuditionBanner client={client} plans={plans} />}
+          banner={<AuditionBanner client={client} plans={plans} applied={applied} />}
           phase={phase}
           toasts={toasts}
           realtime={realtime}
@@ -689,6 +692,7 @@ export function App({
                 onOpenMedia={openMedia}
                 onOpenEditor={openEditor}
                 engineStatus={engineStatus}
+                undoOffer={undoOffer}
               />
             </Counted>
           }
@@ -697,7 +701,7 @@ export function App({
               <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} selectedTrackIds={tracks.ids} onSelectTrack={onSelectTrack} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
             </Counted>
           }
-          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}
+          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} applied={applied} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}
           rightMedia={<MediaTab key={epoch} client={client} media={mediaHost} commands={commands} />}
           rightMeter={<MeterPanel client={client} realtime={realtime} store={meterStore} settings={meterSettings} />}
           startView={startView ? <StartView project={project} audio={startAudio} /> : null}
@@ -714,6 +718,7 @@ export function App({
             />
           }
           saved={saved}
+          {...(feedback ? { feedback } : {})}
           projectMenu={projectMenu}
           onProjectMenuPick={pickProjectMenu}
           onStudioSetup={setupAvailable ? openSetup : undefined}
@@ -725,16 +730,7 @@ export function App({
         {exporting ? <ExportDialog controller={exporting} client={client} bundle={bundle} platform={platform} /> : null}
         {renaming ? <RenameDialog controller={renaming} /> : null}
         {inserts && pluginsListed(capabilitySelector(capabilities)) ? <PluginPicker picker={inserts.picker} trackName={trackName} busName={busName} /> : null}
-        {removing ? (
-          <ConfirmDialog
-            open
-            message={removalMessage(t, removing.name, removing.summary)}
-            confirmLabel={t('confirm.remove')}
-            cancelLabel={t('confirm.cancel')}
-            onConfirm={() => confirmBusRemoval(removing)}
-            onCancel={() => setRemoving(null)}
-          />
-        ) : null}
+        {leaveQuestion ? <LeaveDialog question={leaveQuestion} {...(leaveRecorded ? { recorded: leaveRecorded } : {})} /> : null}
         {recoverable ? <PendingTakes controller={record.controller} client={client} /> : null}
         <RecordCardLayer />
         </HeardTakeContext.Provider>

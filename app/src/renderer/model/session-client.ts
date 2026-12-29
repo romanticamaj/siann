@@ -273,6 +273,100 @@ function servedBy(result: unknown, sessionId: string | null): boolean {
   return result !== null && typeof result === 'object' && (result as { sessionId?: unknown }).sessionId === sessionId;
 }
 
+// Every protocol method the app sends, by what it does to the document
+// (docs/schemas/protocol-*.md; test/unit/session-client.test.ts (28) fails on
+// a method the sources name that is not here):
+//   commits  a revision inside the request: command.execute, a gesture's end,
+//            Apply, a merge, an applied plan's Undo, Undo and Redo (Protocol
+//            core v0, gestures v0), and plugin.instantiate, a job that runs
+//            inside the request and commits plugin.insert (Protocol plugins v0).
+//   ends     what a running recording or automation write pass leaves is
+//            committed: transport.stop, transport.record and transport.locate
+//            end a recording (Protocol engine v0, "Recording") and a pass;
+//            a disarm (automation.arm) and gesture.cancel end a pass (Protocol
+//            automation v0, "Passes"); engine.select_device stops the
+//            transport; session.open and session.create commit both into the
+//            session being left.
+//   job      the reply names a job, polled with job.status: media.import (its
+//            end commits media.add), render.start (a file, nothing committed)
+//            and an accepted record.recover_take (its end commits the take).
+//   none     reads, engine state and what is neither a revision nor a job:
+//            session.save writes the checkpoint of a head that exists.
+export type RequestKind = 'commits' | 'ends' | 'job' | 'none';
+
+export const REQUEST_KINDS: Readonly<Record<string, RequestKind>> = Object.freeze({
+  'agent.cancel_request': 'none',
+  'agent.request': 'none',
+  'agent.requests': 'none',
+  'audition.hear': 'none',
+  'audition.preview': 'none',
+  'audition.take': 'none',
+  'automation.arm': 'ends',
+  'automation.arm_state': 'none',
+  'command.execute': 'commits',
+  'engine.capabilities': 'none',
+  'engine.devices': 'none',
+  'engine.input_meters': 'none',
+  'engine.open_control_panel': 'none',
+  'engine.select_device': 'ends',
+  'engine.set_main_output': 'none',
+  'engine.status': 'none',
+  'engine.test_tone': 'none',
+  'gesture.begin': 'none',
+  'gesture.cancel': 'ends',
+  'gesture.end': 'commits',
+  'gesture.hold': 'none',
+  'gesture.update': 'none',
+  'job.status': 'none',
+  'media.import': 'job',
+  'meter.reset_loudness': 'none',
+  'plan.apply': 'commits',
+  'plan.approve': 'none',
+  'plan.list': 'none',
+  'plan.preview': 'none',
+  'plan.reject': 'none',
+  'plan.rollback': 'commits',
+  'plan.status': 'none',
+  'plugin.approve': 'none',
+  'plugin.close_editor': 'none',
+  'plugin.instantiate': 'commits',
+  'plugin.open_editor': 'none',
+  'plugin.registry': 'none',
+  'proposal.discard': 'none',
+  'proposal.merge': 'commits',
+  'record.arm': 'none',
+  'record.recover_take': 'job',
+  'render.start': 'job',
+  'session.create': 'ends',
+  'session.fetch': 'none',
+  'session.inspect': 'none',
+  'session.open': 'ends',
+  'session.redo': 'commits',
+  'session.save': 'none',
+  'session.sync': 'none',
+  'session.undo': 'commits',
+  'transport.locate': 'ends',
+  'transport.play': 'none',
+  'transport.record': 'ends',
+  'transport.set_click': 'none',
+  'transport.set_count_in': 'none',
+  'transport.set_cycle': 'none',
+  'transport.set_preroll': 'none',
+  'transport.set_punch': 'none',
+  'transport.stop': 'ends',
+});
+
+// The requests one of which, unanswered at a loss, may be missing (the
+// disconnect banner, model/loss-report.ts): those that commit, those that end
+// a recording or a pass, and a pending take's Keep, whose reply says whether
+// its job was taken (answered, it is a job: RecordController.recovering). A
+// file's import and an export are counted as jobs from the moment they are
+// asked for (MediaImporter, the export job), so their requests are not here.
+export const COMMITTING: ReadonlySet<string> = new Set([
+  ...Object.keys(REQUEST_KINDS).filter((method) => REQUEST_KINDS[method] === 'commits' || REQUEST_KINDS[method] === 'ends'),
+  'record.recover_take',
+]);
+
 function seqOf(text: string): bigint | null {
   return /^\d{1,20}$/.test(text) ? BigInt(text) : null;
 }
@@ -286,6 +380,8 @@ export class SessionClient {
   #nextId = 0;
   #connection: Connection | null = null;
   #retry: (() => void) | null = null;
+  // The COMMITTING requests unanswered when the last connection was lost.
+  #unansweredAtLoss = 0;
   #state: ClientState = {
     status: 'disconnected',
     sessionId: null,
@@ -415,11 +511,29 @@ export class SessionClient {
     };
     socket.onclose = () => {
       if (this.#connection !== connection) return;
+      this.#unansweredAtLoss = [...connection.pending.values()].filter((p) => COMMITTING.has(p.sent.method)).length;
       this.#drop(connection);
       this.#connection = null;
       this.#update({ status: 'disconnected' });
       this.#scheduleReconnect();
     };
+  }
+
+  // How many requests that commit a revision (COMMITTING) were unanswered
+  // when the connection was last lost (the disconnect banner's sentence, model/loss-report.ts).
+  unansweredAtLoss(): number {
+    return this.#unansweredAtLoss;
+  }
+
+  // Retry in a plain tab (m5c-ui-feedback-window): the wait before the next
+  // attempt is skipped and the client connects now.
+  reconnectNow(): void {
+    if (this.#connection && !this.#connection.closed) return;
+    if (this.#retry) {
+      this.#retry();
+      this.#retry = null;
+    }
+    void this.#options.currentEndpoint().then((next) => this.connect(next, true));
   }
 
   close(): void {

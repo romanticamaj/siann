@@ -694,30 +694,20 @@ test('M and S toggle the selected tracks; Ctrl-click and Shift-click select trac
     },
   );
 
-  // Shift+Delete asks first; Cancel sends nothing.
-  const dialog = page.getByTestId('confirm-dialog');
-  const unchanged = (await head()).revision;
-  await page.keyboard.press('Shift+Delete');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toHaveAttribute('role', 'alertdialog');
-  await expect(dialog).toContainText('2');
-  await page.getByTestId('confirm-cancel').click();
-  await expect(dialog).toBeHidden();
-  expect((await head()).revision).toBe(unchanged);
-  await expect(page.getByTestId('about-track-count')).toHaveText('3');
-
+  // Shift+Delete is not asked (m5c-ui-feedback-window; 11.1, "What is not
+  // asked"): it removes at once and the done message says what went, with Undo.
   await focusProject();
   await operation(
-    'Shift+Delete, confirmed',
+    'Shift+Delete',
+    () => page.keyboard.press('Shift+Delete'),
     async () => {
-      await page.keyboard.press('Shift+Delete');
-      await expect(dialog).toBeVisible();
-      await page.getByTestId('confirm-ok').click();
-    },
-    async () => {
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
       await expect(page.getByTestId('about-track-count')).toHaveText('1');
       expect((await track('trk_b')).missing).toBe(true);
       expect(await fetchClip('clp_c')).toBeNull();
+      const done = page.locator('[data-testid="toast"][data-kind="done"]').last();
+      await expect(done.getByTestId('toast-message')).toContainText(t('removed.tracks', { count: 2 }));
+      await expect(done.getByTestId('toast-action')).toHaveText(t('toast.undo'));
     },
   );
   // The one undo brought the tracks and their clips back.
@@ -748,7 +738,7 @@ test('M and S toggle the selected tracks; Ctrl-click and Shift-click select trac
   );
 });
 
-test('Shift+Delete\'s confirmation rechecks the tracks: one removed while it is open is asked again, with no revision', async () => {
+test('Undo on a removal\'s message brings the tracks back in one revision, and is gone once another change comes', async () => {
   test.setTimeout(150_000);
   await launchWith([
     { clipId: 'clp_b', trackId: 'trk_b', position: 0, length: 24000 },
@@ -758,21 +748,25 @@ test('Shift+Delete\'s confirmation rechecks the tracks: one removed while it is 
   await header('trk_b').click({ position: { x: 4, y: 4 } });
   await header('trk_c').click({ position: { x: 4, y: 4 }, modifiers: ['ControlOrMeta'] });
   await expect(header('trk_c')).toHaveAttribute('aria-selected', 'true');
-  const dialog = page.locator('dialog[open][data-testid="confirm-dialog"]');
   await page.keyboard.press('Shift+Delete');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('2');
-  // Another client removes trk_c while the dialog is open.
-  await engine!.call('command.execute', { commands: [{ op: 'track.remove', trackId: 'trk_c' }] });
-  await expect(page.getByTestId('about-track-count')).toHaveText('2');
-  const changed = (await head()).revision;
-  await dialog.getByTestId('confirm-ok').click();
-  await expect(dialog).toContainText(t('confirm.removeTracks', { count: 1 }));
-  await expect(dialog.getByTestId('confirm-cancel')).toBeFocused();
-  expect((await head()).revision).toBe(changed, 'a changed set sends nothing');
-  // Confirmed again, as now shown: trk_b goes, trk_a stays.
-  await dialog.getByTestId('confirm-ok').click();
-  await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('about-track-count')).toHaveText('1');
-  expect((await head()).revision).not.toBe(changed);
+  const done = page.locator('[data-testid="toast"][data-kind="done"]').last();
+  const removed = (await head()).revision;
+  // Undo: one undo, the tracks and their clips are back.
+  await done.getByTestId('toast-action').click();
+  await expect(page.getByTestId('about-track-count')).toHaveText('3');
+  expect(number((await head()).revision)).toBe(number(removed) + 1);
+  expect(await fetchClip('clp_c')).not.toBeNull();
+  // The pressed message is closed; no other offers Undo.
+  await expect(page.getByTestId('toast-action')).toHaveCount(0);
+  // Removed again, then another client changes the project: Undo is gone, the sentence stays.
+  await header('trk_b').click({ position: { x: 4, y: 4 } });
+  await page.keyboard.press('Shift+Delete');
+  await expect(page.getByTestId('about-track-count')).toHaveText('2');
+  const again = page.locator('[data-testid="toast"][data-kind="done"]').filter({ hasText: t('removed.track', { name: 'x' }).split('“')[0]! });
+  await expect(again.getByTestId('toast-action')).toBeVisible();
+  await engine!.call('command.execute', { commands: [{ op: 'track.remove', trackId: 'trk_c' }] });
+  await expect(page.getByTestId('about-track-count')).toHaveText('1');
+  await expect(page.getByTestId('toast-action')).toHaveCount(0);
+  await expect(again).toHaveCount(1);
 });

@@ -23,6 +23,7 @@ import type { PlanStore } from '../model/plan-store';
 import type { SessionClient } from '../model/session-client';
 import { Capable, useCapabilities } from '../shell/Capable';
 import { runAction, type PlanAction } from './actions';
+import type { AppliedHost } from './applied';
 import { ISOLATE, isolateName } from './isolate';
 import { heardPlanName } from './plan-name';
 import { usePlanSnapshot, useStepNames } from './hooks';
@@ -31,9 +32,11 @@ import { RefusalLine, type Refusal } from './RefusalLine';
 export interface AuditionBannerProps {
   readonly client: SessionClient;
   readonly plans: PlanStore;
+  // Apply on the banner raises the applied plan's message (plans/applied.ts).
+  readonly applied?: AppliedHost | null;
 }
 
-export function AuditionBanner({ client, plans }: AuditionBannerProps) {
+export function AuditionBanner({ client, plans, applied = null }: AuditionBannerProps) {
   const locale = useLocale();
   const t = translator(locale);
   const snapshot = usePlanSnapshot(plans);
@@ -59,6 +62,7 @@ export function AuditionBanner({ client, plans }: AuditionBannerProps) {
     setBusy(true);
     void runAction(client, action).then((outcome) => {
       setBusy(false);
+      applied?.report(action, outcome);
       setError(
         outcome.ok
           ? null

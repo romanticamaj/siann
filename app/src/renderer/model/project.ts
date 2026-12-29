@@ -35,12 +35,14 @@
 // on stamp(), which changes with the time as with the mark and the count.
 // Framework-free: React reads both through useSyncExternalStore.
 
+import type { ToastOptions } from '../shell/toast-store';
 import type { Locale } from '../i18n/locale';
 import { refusalLine } from '../i18n/errors';
 import { translator } from '../i18n/t';
 import type { CommandId, CommandRegistry } from '../keys/commands';
 import type { CapabilitySelector } from './capabilities';
 import { createRefusal, createRequest, SAVE_REQUEST, tempoRequest, type NewTarget } from './new-project';
+import type { LeaveAction } from './close-question';
 import { ProtocolError } from './session-client';
 
 export interface RecentProject {
@@ -125,11 +127,15 @@ export interface ProjectControllerOptions {
   readonly client: { request(method: string, params: Record<string, unknown>, expectedRevision?: string): Promise<unknown> };
   readonly shell: ShellPort | null;
   readonly locale: () => Locale;
-  readonly toasts?: { push(text: string): unknown };
+  readonly toasts?: { push(text: string, reword?: (locale: Locale) => string, options?: ToastOptions): unknown };
   // The saved mark: a Save's revision.
   readonly saved?: { saved(revision: string): void };
   // A recording runs or a take is being committed: Close Project and New wait.
   readonly recordingBusy?: () => boolean;
+  // While recording, asks before Close Project, New, Open and a recent
+  // project (m5c-ui-feedback-window): true once the recording stopped and
+  // the action may go on. Without it those wait, disabled with their reason.
+  readonly askToLeave?: (action: LeaveAction) => Promise<boolean>;
   // Resolves once the window's client names the session `sessionId` (the
   // engine's session.opened event, which may come after session.create
   // answers): the tempo and the Save that follow a create name it, or the
@@ -267,7 +273,7 @@ export class ProjectController {
       try {
         await this.#options.client.request(tempo.method, tempo.params, tempo.expectedRevision);
       } catch (error) {
-        this.#options.toasts?.push(projectRefusal(error, null, this.#options.locale()));
+        this.#options.toasts?.push(projectRefusal(error, null, this.#options.locale()), undefined, { kind: 'error' });
       }
     }
     await this.#request(SAVE_REQUEST.method);
@@ -307,7 +313,7 @@ export class ProjectController {
     } catch (error) {
       const line = projectRefusal(error, path || null, this.#options.locale());
       this.#set({ busy: false, error: line });
-      this.#options.toasts?.push(line);
+      this.#options.toasts?.push(line, undefined, { kind: 'error' });
       return false;
     }
     shell.closed();
@@ -324,12 +330,35 @@ export class ProjectController {
   // Show in File Manager on a recent row; a folder that is gone is a toast with its path.
   async showRecent(path: string): Promise<void> {
     const shown = await this.#options.shell?.show(path).catch(() => false);
-    if (!shown) this.#options.toasts?.push(translator(this.#options.locale())('project.notFound', { path }));
+    if (!shown) this.#options.toasts?.push(translator(this.#options.locale())('project.notFound', { path }), undefined, { kind: 'error' });
   }
 
-  // Why Close Project (and New with a project open) waits, or null.
+  // Why Close Project (and New with a project open) waits, or null; never
+  // when the question is asked instead.
   closeBlocked(): string | null {
+    if (this.#options.askToLeave) return null;
     return this.#options.recordingBusy?.() ? translator(this.#options.locale())('project.closeRecording') : null;
+  }
+
+  // Whether an action that leaves the project may go on now: not recording,
+  // or asked and answered with the recording stopped.
+  async #leave(action: LeaveAction): Promise<boolean> {
+    if (!this.#options.recordingBusy?.()) return true;
+    // Without the question, Close Project and New are disabled instead (closeBlocked).
+    return this.#options.askToLeave ? this.#options.askToLeave(action) : true;
+  }
+
+  // Locate folder… on a missing recent project (m5c-ui-feedback-window): the
+  // folder dialog, then the folder chosen opens and the entry not found is
+  // forgotten.
+  async locate(missing: string): Promise<boolean> {
+    const shell = this.#options.shell;
+    if (!shell || this.#view.busy) return false;
+    const path = await shell.chooseOpen();
+    if (path === null) return false;
+    const opened = await this.#serve(path);
+    if (opened && path !== missing) await this.forget(missing);
+    return opened;
   }
 
   async save(): Promise<boolean> {
@@ -340,7 +369,7 @@ export class ProjectController {
   async showInFolder(): Promise<void> {
     const path = this.#view.current;
     const shown = await this.#options.shell?.showProject?.().catch(() => false);
-    if (!shown) this.#options.toasts?.push(translator(this.#options.locale())('project.notFound', { path: path ?? '' }));
+    if (!shown) this.#options.toasts?.push(translator(this.#options.locale())('project.notFound', { path: path ?? '' }), undefined, { kind: 'error' });
   }
 
   // A project is open: not the start view over the scratch bundle.
@@ -372,17 +401,18 @@ export class ProjectController {
             return true;
           }
           if (this.closeBlocked() !== null) return false;
-          void this.closeProject('name');
+          void this.#leave('new').then((go) => (go ? this.closeProject('name') : false));
           return true;
         }),
         commands.register('window', 'project.open', () => {
           if (!can().has('session.open') || this.#view.busy) return false;
-          void this.open();
+          if (this.#view.startView) void this.open();
+          else void this.#leave('open').then((go) => (go ? this.open() : false));
           return true;
         }),
         commands.register('window', 'project.close', () => {
           if (!closable() || this.#view.busy || this.#view.startView || this.closeBlocked() !== null) return false;
-          void this.closeProject();
+          void this.#leave('close').then((go) => (go ? this.closeProject() : false));
           return true;
         }),
         commands.register('window', 'project.showInFolder', () => {
@@ -393,7 +423,8 @@ export class ProjectController {
         ...RECENT_COMMANDS.map((id, i) =>
           commands.register('window', id, () => {
             if (!can().has('session.open') || this.#view.busy || this.openable()[i] === undefined) return false;
-            void this.openRecent(i + 1);
+            if (this.#view.startView) void this.openRecent(i + 1);
+            else void this.#leave('recent').then((go) => (go ? this.openRecent(i + 1) : false));
             return true;
           }),
         ),
@@ -408,7 +439,7 @@ export class ProjectController {
       if (result && typeof result.revision === 'string') this.#options.saved?.saved(result.revision);
       return true;
     } catch (error) {
-      this.#options.toasts?.push(projectRefusal(error, null, this.#options.locale()));
+      this.#options.toasts?.push(projectRefusal(error, null, this.#options.locale()), undefined, { kind: 'error' });
       return false;
     }
   }
@@ -420,7 +451,7 @@ export class ProjectController {
     } catch (error) {
       const line = projectRefusal(error, path, this.#options.locale());
       this.#set({ busy: false, error: line });
-      this.#options.toasts?.push(line);
+      this.#options.toasts?.push(line, undefined, { kind: 'error' });
       return false;
     }
     this.#set({ busy: false, error: null, startView: false, current: path });

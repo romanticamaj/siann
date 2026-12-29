@@ -103,6 +103,7 @@ export class ReviewStore {
   #state: ReviewState = INITIAL;
   readonly #listeners = new Set<() => void>();
   readonly #reveals = new Set<(request: RevealRequest) => void>();
+  readonly #shows = new Set<() => void>();
   readonly #off: Array<() => void> = [];
   #shown: string | null = null;
   #previewKey: string | null = null;
@@ -196,6 +197,18 @@ export class ReviewStore {
 
   // Selecting the plan the card shows keeps its ticks (an action on the card
   // pins it, m5c-ui-plans: B keeps the ticked steps it plays).
+  // An assistant message's View (m5c-ui-feedback-window): the plan on the
+  // card, and the Plans tab opened (onShow).
+  show(hash: string): void {
+    this.select(hash);
+    for (const listener of [...this.#shows]) listener();
+  }
+
+  onShow(listener: () => void): () => void {
+    this.#shows.add(listener);
+    return () => void this.#shows.delete(listener);
+  }
+
   select(hash: string): void {
     this.#set({ selected: hash, ticked: hash === this.#shown ? this.#state.ticked : null });
     this.#refresh();

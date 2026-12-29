@@ -31,10 +31,12 @@
 // guard holds Import, Insert, the drag, the rename and Remove, each disabled
 // with the guard's reason; the search, the filter and the selection stay.
 
+import { mediaRemovedWords } from '../model/removal-words';
+import { revisionOf, type UndoOffer } from '../model/undo-offer';
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from 'react';
 
 import type { Locale } from '../i18n/locale';
-import { refusalLine } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import { localeStore, translator, useT, type T } from '../i18n/t';
 import { keyOf } from '../keys/chord-label';
 import type { CommandRegistry } from '../keys/commands';
@@ -69,6 +71,8 @@ export interface MediaHost {
   readonly options?: ImportOptions;
   // The selected track and the transport's position, for Insert at cursor.
   readonly cursor?: () => { readonly trackId: string | null; readonly position: bigint };
+  // Remove is not asked: its done message offers Undo (m5c-ui-feedback-window).
+  readonly undoOffer?: UndoOffer | null;
 }
 
 export interface MediaRow {
@@ -152,35 +156,50 @@ export function insertAtCursorCommand(snapshot: Snapshot | null, mediaId: string
   return placementCommand(snapshot, { trackId: audio ? trackId : null }, { mediaId, name: media.name ? media.name : media.id, frames: media.frames }, position, ids);
 }
 
-// Rename, Remove and Insert through command.execute; a refusal is a toast.
-export class MediaActions {
-  readonly #options: { client: Pick<ImportClient, 'execute' | 'model'>; toasts: ImportToasts; locale: () => Locale };
+interface MediaActionsOptions {
+  readonly client: Pick<ImportClient, 'execute' | 'model'>;
+  readonly toasts: ImportToasts;
+  readonly locale: () => Locale;
+  readonly undoOffer?: UndoOffer | null;
+}
 
-  constructor(options: { client: Pick<ImportClient, 'execute' | 'model'>; toasts: ImportToasts; locale: () => Locale }) {
+// Rename, Remove and Insert through command.execute; a refusal is a toast.
+// Remove raises a done message (the file stays on the computer) with Undo.
+export class MediaActions {
+  readonly #options: MediaActionsOptions;
+
+  constructor(options: MediaActionsOptions) {
     this.#options = options;
   }
 
-  rename(mediaId: string, name: string): Promise<void> {
-    return this.#send(renameMediaCommand(this.#options.client.model.getSnapshot(), mediaId, name));
+  async rename(mediaId: string, name: string): Promise<void> {
+    await this.#send(renameMediaCommand(this.#options.client.model.getSnapshot(), mediaId, name));
   }
 
-  remove(mediaId: string): Promise<void> {
-    return this.#send(removeMediaCommand(this.#options.client.model.getSnapshot(), mediaId));
+  async remove(mediaId: string): Promise<void> {
+    const snapshot = this.#options.client.model.getSnapshot();
+    const entity = snapshot?.media.find((m) => m.id === mediaId);
+    const name = entity?.name ? entity.name : mediaId;
+    const result = await this.#send(removeMediaCommand(snapshot, mediaId));
+    const revision = revisionOf(result);
+    if (this.#options.undoOffer && revision !== null) {
+      this.#options.undoOffer.offer(revision, (l) => mediaRemovedWords(name, translator(l)).text, (l) => mediaRemovedWords(name, translator(l)).detail);
+    }
   }
 
-  insert(mediaId: string, trackId: string | null, position: bigint): Promise<void> {
-    return this.#send(insertAtCursorCommand(this.#options.client.model.getSnapshot(), mediaId, trackId, position));
+  async insert(mediaId: string, trackId: string | null, position: bigint): Promise<void> {
+    await this.#send(insertAtCursorCommand(this.#options.client.model.getSnapshot(), mediaId, trackId, position));
   }
 
-  async #send(command: TimelineCommand | null): Promise<void> {
-    if (!command) return;
+  async #send(command: TimelineCommand | null): Promise<unknown> {
+    if (!command) return null;
     try {
-      await this.#options.client.execute(command.commands, command.expectedRevision);
+      return await this.#options.client.execute(command.commands, command.expectedRevision);
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       const message = error instanceof Error ? error.message : '';
-      const text = (locale: Locale) => refusalLine(typeof code === 'string' ? code : null, message, locale);
-      this.#options.toasts.push(text(this.#options.locale()), text);
+      pushRefusal(this.#options.toasts, typeof code === 'string' ? code : null, message, this.#options.locale());
+      return null;
     }
   }
 }
@@ -514,7 +533,7 @@ export function MediaTab({ client, media, commands }: MediaTabProps) {
     takeReveal(pending.seq);
   }, [reveal, snapshot, query, filter]);
   const actions = useMemo(
-    () => new MediaActions({ client, toasts: media?.toasts ?? { push: () => 0 }, locale: () => localeStore().getSnapshot() }),
+    () => new MediaActions({ client, toasts: media?.toasts ?? { push: () => 0 }, locale: () => localeStore().getSnapshot(), undoOffer: media?.undoOffer ?? null }),
     [client, media],
   );
   const bridge = media?.bridge ?? null;
@@ -605,14 +624,14 @@ export function MediaTab({ client, media, commands }: MediaTabProps) {
         if (!carriesFiles(event) || !bridge || !media) return;
         event.preventDefault();
         if (guard !== null) {
-          media.toasts.push(guard);
+          media.toasts.push(guard, undefined, { kind: 'notice' });
           return;
         }
         const files: DroppedFile[] = Array.from(event.dataTransfer.files ?? []).map((file) => ({ name: file.name, path: bridge.pathForFile(file) }));
         const { accepted, refused } = splitDrop(files, formats);
         for (const file of refused) {
           const text = (locale: Locale) => refusedLine(file.name, formats, translator(locale));
-          media.toasts.push(text(localeStore().getSnapshot()), text);
+          media.toasts.push(text(localeStore().getSnapshot()), text, { kind: 'error' });
         }
         importPaths(accepted.map((file) => file.path));
       }}

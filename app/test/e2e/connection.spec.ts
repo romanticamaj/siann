@@ -24,6 +24,7 @@ import * as path from 'node:path';
 
 import { engineClient } from './support/engine-client';
 import { agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
+import { en } from '../../src/renderer/i18n/en';
 
 const ZONES = ['left', 'project', 'lower', 'right'] as const;
 // The methods a control sends (the mixer, the timeline, plan review). The
@@ -151,7 +152,7 @@ test('while the engine is down a full-width banner shows, the zones are inert an
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'disconnected');
 });
 
-test('on reconnect a toast names the recovered revision, the selection is cleared and the zones come back', async () => {
+test('on reconnect a done message says the engine is back, never a revision; the selection is cleared and the zones come back', async () => {
   await launch(50);
   await selectClip('clp_a');
   // Another client commits: the revision the restarted engine recovers.
@@ -172,7 +173,10 @@ test('on reconnect a toast names the recovered revision, the selection is cleare
   await killEngine();
   await expect(page.getByTestId('toast')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
-  await expect(page.getByTestId('toast')).toContainText(committed);
+  // m5c-ui-feedback-window (11.1): the words, never the revision number.
+  await expect(page.getByTestId('toast')).toHaveAttribute('data-kind', 'done');
+  await expect(page.getByTestId('toast-message')).toContainText(en['toast.engineBack']);
+  await expect(page.getByTestId('toast')).not.toContainText(committed);
   await expect(page.getByTestId('revision')).toHaveText(committed);
   const recovered = await engineClient(page);
   try {

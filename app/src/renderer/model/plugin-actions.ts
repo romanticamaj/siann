@@ -21,7 +21,7 @@
 //
 // Framework-free: the client, the toasts and the locale are injected.
 
-import { refusalLine } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { ToastStore } from '../shell/toast-store';
 import type { Entity } from './document';
@@ -258,7 +258,7 @@ export class PluginActions {
     const { toasts, locale } = this.#options;
     if (!toasts) return;
     const { code, message } = failureOf(error);
-    toasts.push(refusalLine(code, message, locale?.() ?? 'en'), (next) => refusalLine(code, message, next));
+    pushRefusal(toasts, code, message, locale?.() ?? 'en');
   }
 
   #setEditor(slotId: string, open: boolean): void {

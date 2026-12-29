@@ -2106,3 +2106,81 @@ test('an instrument track has its row and its MIDI clips are not drawn', () => {
     r.canvas.destroy();
   });
 });
+
+// m5c-ui-feedback-window (UI redesign 11.1, "What is not asked"): every way a
+// clip is removed reports its removal once, for the one done message with
+// Undo: Delete, Ctrl+X and the Erase tool's click.
+function removalRig(revisions: readonly (string | null)[] = ['r8', 'r9', 'r10']) {
+  clearFrames();
+  setDevicePixelRatio(1);
+  const surface = fakeSurface(800, 300);
+  const snapshot = snapshotOf(
+    ['t0'],
+    [track('t0')],
+    [media('med_sq', '1536000')],
+    [clip('clp_1', 't0', 'med_sq', '0', '0', '384000'), clip('clp_2', 't0', 'med_sq', '480000', '0', '384000')],
+  );
+  const m = modelOf(snapshot);
+  const sent: unknown[] = [];
+  const removed: Array<{ count: number; revision: string }> = [];
+  const canvas = new TimelineCanvas({
+    content: surface.content,
+    overlay: surface.overlay,
+    container: surface.container,
+    model: m.model,
+    peaks,
+    execute: async (commands) => {
+      const revision = revisions[sent.length] ?? null;
+      sent.push(commands);
+      if (revision === null) throw Object.assign(new Error('refused'), { code: 'revision_conflict' });
+      return { revision: { id: revision } };
+    },
+    framesPerPixel: 2400,
+    clipboard: { get: () => null, set: () => undefined } as never,
+    onClipsRemoved: (removal) => void removed.push(removal),
+  });
+  flushFrames();
+  return { surface, canvas, sent, removed };
+}
+
+test('the Erase tool reports the clip it removed, with the revision, once', async () => {
+  const r = removalRig();
+  r.canvas.setTool('erase');
+  // clp_1 covers 0 to 160 px.
+  r.surface.fire('pointerdown', { clientX: 80, clientY: LANES_TOP + 30 });
+  r.surface.fire('pointerup', { clientX: 80, clientY: LANES_TOP + 30 });
+  await settle();
+  assert.deepEqual(r.sent, [[{ op: 'clip.remove', clipId: 'clp_1' }]]);
+  assert.deepEqual(r.removed, [{ count: 1, revision: 'r8' }]);
+  // A click on empty space removes nothing and reports nothing.
+  r.surface.fire('pointerdown', { clientX: 180, clientY: LANES_TOP + 30 });
+  r.surface.fire('pointerup', { clientX: 180, clientY: LANES_TOP + 30 });
+  await settle();
+  assert.equal(r.removed.length, 1);
+  r.canvas.destroy();
+});
+
+test('Cut reports the clips it removed in its one revision, once; Delete too', async () => {
+  const r = removalRig();
+  r.canvas.selectAll();
+  assert.equal(await r.canvas.cut(), true);
+  assert.equal(r.sent.length, 1);
+  assert.deepEqual(r.removed, [{ count: 2, revision: 'r8' }]);
+  const deleted = await r.canvas.deleteSelected();
+  assert.deepEqual(deleted, { count: 2, revision: 'r9' });
+  assert.deepEqual(r.removed, [{ count: 2, revision: 'r8' }, { count: 2, revision: 'r9' }]);
+  r.canvas.destroy();
+});
+
+test('a refused removal reports nothing', async () => {
+  const r = removalRig([null, null]);
+  r.canvas.selectAll();
+  await r.canvas.cut();
+  r.canvas.setTool('erase');
+  r.surface.fire('pointerdown', { clientX: 80, clientY: LANES_TOP + 30 });
+  r.surface.fire('pointerup', { clientX: 80, clientY: LANES_TOP + 30 });
+  await settle();
+  assert.equal(r.sent.length, 2);
+  assert.deepEqual(r.removed, []);
+  r.canvas.destroy();
+});

@@ -487,6 +487,35 @@ years. Milestones are designed so that something useful exists at every stage.
   `session.sync` when the auth reply's `seq` is newer than its `lastSeq` or the
   `sessionId` changed (an engine restart), as `protocol-events-v1.md`, "Client
   read model", describes.
+- The restart state (m5c-ui-feedback-window; UI redesign 11.1). The supervisor emits
+  `state`: `restarting {inMs, attempt}` when an exit schedules the next launch,
+  `launching` when it spawns one, `running` at the ready line and `gave-up` with the
+  exit code and the last stderr lines; `retryNow()` cancels a scheduled restart and
+  launches at once, and after a give-up resets the restart count and launches again.
+  The shell sends each state to the window (IPC `siann:engine:state-changed`, and the
+  invoke `siann:engine:state` for the current one) and runs `retryNow()` on
+  `siann:engine:retry`; both check that the sender is the window's own page, as every
+  project handler does. The preload bridge passes them as `window.siann.engine.state()`,
+  `onState` and `retry()`, checking each state's shape again.
+  The give-up has no native message box any more: the window's banner says it.
+- The close question (m5c-ui-feedback-window). While the renderer says it records
+  (`siann:power:recording`, the power-save signal), the window's close is held: the shell
+  sends `siann:window:close-asked`, and closes when the window answers
+  `siann:window:close-answer` with true (Stop and close, after the take has ended),
+  keeps the window on false (Keep recording), and closes anyway when no answer comes
+  within 5 s, so a wedged renderer never keeps the window open. The window sends
+  `siann:window:close-shown` as it shows the question: it is alive, so the bound is
+  lifted and the user answers in their own time. Quitting from the application menu
+  goes through the same close. The preload bridge's `window.siann.window` carries
+  them: `onCloseAsked`, `closeShown()` and `answerClose(close)`.
+- About's Copy diagnostics (m5c-ui-feedback-window; UI redesign 11.1). The renderer's
+  permission handlers refuse the clipboard, so the window hands the text its About panel
+  shows to the shell (`window.siann.copyDiagnostics(text)`, the invoke
+  `siann:diagnostics:copy`, the sender checked), which writes it and answers true or
+  false, as `copyAgentConnection()` does for the MCP connection settings. A text that is
+  not a string, is empty or is longer than 64 KiB is refused. Before it writes, the shell
+  replaces every occurrence of the running engine's token and MCP key with `[redacted]`,
+  so neither can reach the clipboard this way whatever the text held.
 - Ending the engine: the engine catches SIGTERM and only sets a flag its main
   thread polls, so neither stdin EOF nor SIGTERM ends a wedged engine. On quit the
   shell closes the engine's stdin and sends SIGKILL after 5 s. A launch that writes
@@ -533,8 +562,12 @@ years. Milestones are designed so that something useful exists at every stage.
   F5 (Ctrl/Cmd+Shift+R goes on to the renderer as Record's laptop fallback and,
   with no reload role, reloads nothing). This does not depend on `app.isPackaged`, so the e2e proves the packaged build's
   behaviour; `SIANN_SHELL_DEVTOOLS=1` re-enables devtools and the keys for
-  debugging. `setWindowOpenHandler` denies every `window.open`, and `will-navigate`
-  blocks any URL outside `siann://app/`.
+  debugging. `setWindowOpenHandler` denies every `window.open`: no second window
+  opens. One address is handed to the user's browser on the way (`shell.openExternal`):
+  the source link's, which is the running engine's `about.source.url` (the ready
+  line's `about`) or a path under it, over https and without credentials
+  (`app/src/main/source-link.ts`). Any other address, another https one included,
+  is handed to nothing. `will-navigate` blocks any URL outside `siann://app/`.
 - Crash: Electron restarts the engine with backoff; the engine recovers from the
   last checkpoint plus journal replay; the UI reconnects and resyncs. Exclusive-mode
   and ASIO devices may need a retry delay before reopening. The engine raises no
@@ -6534,6 +6567,21 @@ MySong.siann/                    a directory
 ## Frontend
 
 - TypeScript, one codebase for the Electron renderer and remote browsers.
+- Messages, the banner and the dialogs (m5c-ui-feedback-window; UI redesign 11.1).
+  Messages are at the lower edge of the project area in four kinds (assistant, done,
+  notice, error): what happened, what to do, then the code small; an error stays until
+  it is closed, and the last 50 of the run are in the status bar's Messages list. While
+  the engine is away the banner says "The audio engine stopped responding" with a
+  sentence built from what the window had at the loss (`model/loss-report.ts`: nothing
+  in flight is kept, since a revision seen in `session.changed` or a result is durable,
+  item 11; an unanswered request that commits a revision, or an open gesture, may be
+  missing; a recording is kept to the last checkpoint; a running export or import did
+  not finish), the countdown of the shell's
+  `siann:engine:state`, and Retry (`siann:engine:retry` in the shell,
+  `SessionClient.reconnectNow()` in a plain tab). What `session.undo` can take back is
+  never asked about: the done message offers Undo while that action's revision is the
+  head (`model/undo-offer.ts`); a question (`dialog.dlg.ask`) is asked only before what
+  cannot be undone, with the safe button the default and Enter never pressing the other.
 - Framework: React, decided at the start of M5 (ADR-0019, 2026-11-09). The read
   model is framework-free TypeScript that React reads through
   `useSyncExternalStore`; the Canvas/WebGL surfaces are imperative classes

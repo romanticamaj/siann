@@ -5,14 +5,14 @@
 // changes nothing; Loop Selection sends set_locators, set_cycle on, locate
 // to the left locator and play, in that order; the transport methods need a
 // device (the engine answers no_device), session.set_locators does not; a
-// refusal becomes a toast worded by refusalLine.
+// refusal becomes a toast worded by refusalText.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { refusalLine } from '../../src/renderer/i18n/errors';
+import { refusalText } from '../../src/renderer/i18n/errors';
 import { CommandRegistry, type CommandId } from '../../src/renderer/keys/commands';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
 import type { LocatorsEntity } from '../../src/renderer/model/document';
@@ -230,7 +230,7 @@ test('go to the left or right locator locates there, and does nothing without lo
   assert.equal(t.sent().length, 2);
 });
 
-test('a refusal becomes one toast worded by refusalLine', async () => {
+test('a refusal becomes one toast worded by refusalText', async () => {
   const t = setup({
     answer: (method) =>
       method === 'engine.status' ? STATUS : method === 'command.execute' ? new ProtocolError('invalid_locators', 'left must be before right') : new ProtocolError('no_device', 'no device runs'),
@@ -239,7 +239,7 @@ test('a refusal becomes one toast worded by refusalLine', async () => {
   await t.controller.setLocators({ left: 1n, right: 2n });
   t.controller.toggleCycle();
   await settle();
-  assert.deepEqual(t.toasts, [refusalLine('invalid_locators', 'left must be before right', 'en'), refusalLine('no_device', 'no device runs', 'en')]);
+  assert.deepEqual(t.toasts, [refusalText('invalid_locators', 'left must be before right', 'en'), refusalText('no_device', 'no device runs', 'en')]);
 });
 
 test('without the methods in engine.capabilities nothing is sent', async () => {

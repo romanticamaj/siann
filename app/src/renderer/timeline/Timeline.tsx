@@ -76,16 +76,17 @@ import type { ReviewStore } from '../model/review-store';
 import { ProtocolError, type SessionClient } from '../model/session-client';
 import { GUARD_REASON, isStructural, structuralBlocked } from '../model/edit-guard';
 import { useHeard, useHeardTake } from '../plans/heard-context';
-import { errorText } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import { stopRequest } from './take-audition';
 import { useStepNames } from '../plans/hooks';
 import { planNameParts } from '../plans/plan-name';
 import { useCapabilities } from '../shell/Capable';
-import { ConfirmDialog } from '../shell/ConfirmDialog';
 import { createLayoutStore, type LayoutStore } from '../shell/layout-store';
 import type { ToastStore } from '../shell/toast-store';
 import type { TimelineCommand } from './commands';
-import { recheckTrackRemoval, trackMuteCommand, trackRemoval, trackSoloCommand, type GlueRefusal, type TrackRemoval } from './edit-commands';
+import { removeTracksCommand, trackMuteCommand, trackRemoval, trackSoloCommand, type GlueRefusal } from './edit-commands';
+import { trackRemovalCounts, tracksRemovedWords } from '../model/removal-words';
+import { offerClipsRemoved, removeWithUndo, type UndoOffer } from '../model/undo-offer';
 import { infoLineEditCommand, type InfoField } from './info-line';
 import { InfoLine } from './InfoLine';
 import { RepeatDialog } from './RepeatDialog';
@@ -344,6 +345,8 @@ export interface TimelineProps {
   readonly onOpenEditor?: (clipId: string) => void;
   // engine.status (m6a-ui-tools): whether a device runs, for the Play tool; it may play when absent.
   readonly engineStatus?: EngineStatusSource;
+  // A removal is not asked (m5c-ui-feedback-window; UI redesign 11.1): its done message offers Undo.
+  readonly undoOffer?: UndoOffer | null;
 }
 
 const NO_STATUS: EngineStatusSource = { getSnapshot: () => null, subscribe: () => () => undefined };
@@ -416,6 +419,7 @@ export function Timeline({
   onOpenMedia,
   onOpenEditor,
   engineStatus,
+  undoOffer = null,
 }: TimelineProps) {
   const contentRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
@@ -427,11 +431,12 @@ export function Timeline({
   const layout = given ?? own!;
   const sessionId = useSessionId(client);
   const [timeline, setTimeline] = useState<TimelineCanvas | null>(null);
-  const [removing, setRemoving] = useState<TrackRemoval | null>(null);
   // Ctrl+K's count dialog (m5b-ui-edit-more).
   const [repeating, setRepeating] = useState(false);
   const toastsRef = useRef(toasts);
   toastsRef.current = toasts;
+  const undoOfferRef = useRef(undoOffer);
+  undoOfferRef.current = undoOffer;
   // The event display's menus (m5c-ui-clips-automation): the clip's or the
   // empty space's, at client coordinates; "here" is the snapped frame.
   // A clip's menu keeps the clicked clip (null for the menu key): it is not
@@ -466,8 +471,8 @@ export function Timeline({
   heardTakeRef.current = heardTake;
   const listenRefused = useCallback((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    const text = (locale: Parameters<typeof translator>[0]) => (error instanceof ProtocolError ? errorText(error.code, message, locale) : message);
-    toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+    const toasts = toastsRef.current;
+    if (toasts) pushRefusal(toasts, error instanceof ProtocolError ? error.code : null, message, localeStore().getSnapshot());
   }, []);
   // Whether `op` may be sent now: listed by the engine, and not held by the edit guard.
   const allowed = useCallback((op: string) => canRef.current.command(op) && !(isStructural(op) && structuralBlocked(heardRef.current)), []);
@@ -615,9 +620,11 @@ export function Timeline({
             onReveal: (listener) => review.onReveal((request) => listener(request.step)),
           }
         : undefined,
+      // Delete, Ctrl+X and the Erase tool: the one done message with Undo (11.1, "What is not asked").
+      onClipsRemoved: (removed) => offerClipsRemoved(undoOfferRef.current, removed),
       onRefuse: (reason) => {
         const key = GLUE_REFUSED[reason];
-        toastsRef.current?.push(translator(localeStore().getSnapshot())(key), (locale) => translator(locale)(key));
+        toastsRef.current?.push(translator(localeStore().getSnapshot())(key), (locale) => translator(locale)(key), { kind: 'notice' });
       },
       ...(feed ? { recording: feed } : {}),
       onOpenEditor: (clipId) => openEditorRef.current?.(clipId),
@@ -680,7 +687,7 @@ export function Timeline({
           if (tracks.length > 1) return said.take === null ? t('takes.openedOnNone', { track: name, n: said.n }) : t('takes.openedOn', { track: name, n: said.n, take: said.take });
           return said.take === null ? t('takes.openedNone', { n: said.n }) : t('takes.opened', { n: said.n, take: said.take });
         };
-        toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+        toastsRef.current?.push(text(localeStore().getSnapshot()), text, { kind: 'done' });
       }
     };
     const noted = () => {
@@ -823,7 +830,7 @@ export function Timeline({
       pendingTracks.current = addedTrackIds(command);
       if (duplicateLeavesOut(current, source.id)) {
         const text = (locale: Parameters<typeof translator>[0]) => translator(locale)('track.duplicateLeftOut', { name: source.name });
-        toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+        toastsRef.current?.push(text(localeStore().getSnapshot()), text, { kind: 'notice' });
       }
       send(client, command);
       return true;
@@ -841,7 +848,7 @@ export function Timeline({
     if (item === 'rename') startRename(trackId);
     else if (item === 'addBelow') openAdd(trackId);
     else if (item === 'duplicate') duplicateTrack(trackId);
-    else if (item === 'remove') setRemoving(current && allowed('track.remove') ? trackRemoval(current, [trackId]) : null);
+    else if (item === 'remove' && current && allowed('track.remove')) removeTracks(current, [trackId]);
     else if (sessionId !== null) layout.dispatch({ type: 'automationLanes', sessionId, trackId });
   };
   // A proposal becoming audible closes what would edit (the edit guard).
@@ -879,6 +886,7 @@ export function Timeline({
     };
     const tracks = () => tracksRef.current;
     const selection = () => ({ primary: primaryRef.current, ids: tracksRef.current });
+    // Deleting clips is not asked: its done message offers Undo (the canvas's onClipsRemoved; m5c-ui-feedback-window; 11.1).
     edit('edit.delete', () => void timeline.deleteSelected());
     edit('tool.select', () => timeline.setTool('select'));
     edit('tool.split', () => timeline.setTool('split'));
@@ -944,9 +952,7 @@ export function Timeline({
     edit('track.removeSelected', () => {
       const current = client.model.getSnapshot();
       const removal = current ? trackRemoval(current, tracks()) : null;
-      if (!removal) return false;
-      setRemoving(removal);
-      return true;
+      return removal !== null && current !== null && removeTracks(current, removal.trackIds);
     });
     // m5c-ui-add-track: T opens the add panel; rename and duplicate take the
     // primary track. Each declines while a proposal is heard.
@@ -962,16 +968,14 @@ export function Timeline({
     return () => offs.forEach((off) => off());
   }, [timeline, commands, gateKey, canAdd, client, layout, openAdd, startRename, duplicateTrack, takesGate]);
 
-  // Confirm rechecks the capability, the edit guard and the tracks
-  // (model/recheck.ts): a changed set is shown and asked again; a reconnect
-  // closes the dialog (below; an epoch remounts the timeline).
-  const confirmRemove = () => {
-    if (!removing) return;
-    const result = recheckTrackRemoval(removing, client.model.getSnapshot(), allowed('track.remove'));
-    if (result.kind === 'ask') return setRemoving(result.pending);
-    setRemoving(null);
-    if (result.kind === 'send') send(client, result.command);
-  };
+  // Remove Track is not asked (UI redesign 11.1, "What is not asked"): one
+  // track.remove per track, then a done message naming the tracks and what
+  // went with them, with Undo.
+  function removeTracks(current: Snapshot, trackIds: readonly string[]): boolean {
+    const names = trackIds.map((id) => (current.entities[`track:${id}`] as TrackEntity | undefined)?.name ?? id);
+    const counts = trackRemovalCounts(current, trackIds);
+    return removeWithUndo(client, undoOffer, removeTracksCommand(current, trackIds), (l) => tracksRemovedWords(names, counts, translator(l)));
+  }
 
   useEffect(() => {
     onSelect?.(state.selectedClipId);
@@ -1007,7 +1011,6 @@ export function Timeline({
     if (!timeline || reconnects === seenReconnects.current) return;
     seenReconnects.current = reconnects;
     timeline.clearSelection();
-    setRemoving(null);
     setAdding(null);
     setMenu(null);
     setTakeMenu(null);
@@ -1053,7 +1056,7 @@ export function Timeline({
     if (structuralBlocked(heardRef.current)) {
       // The edit guard (UI redesign 4.5 C5): nothing is imported or placed onto main while a proposal is heard.
       const text = (locale: Parameters<typeof translator>[0]) => translator(locale)(GUARD_REASON);
-      media.toasts.push(text(localeStore().getSnapshot()), text);
+      media.toasts.push(text(localeStore().getSnapshot()), text, { kind: 'notice' });
       return;
     }
     const current = client.model.getSnapshot();
@@ -1073,7 +1076,7 @@ export function Timeline({
     const { accepted, refused } = splitDrop(files, acceptedFormats(capabilities));
     for (const file of refused) {
       const text = (locale: Parameters<typeof translator>[0]) => refusedLine(file.name, acceptedFormats(capabilities), translator(locale));
-      media.toasts.push(text(localeStore().getSnapshot()), text);
+      media.toasts.push(text(localeStore().getSnapshot()), text, { kind: 'error' });
     }
     if (accepted.length === 0) return;
     const plan = caps.command('clip.place') && caps.command('track.add') ? timeline?.dropPlan(event.clientX, event.clientY, accepted.length) : null;
@@ -1426,19 +1429,13 @@ export function Timeline({
       ) : null}
       <RepeatDialog
         open={repeating}
+        snapshot={() => client.model.getSnapshot()}
+        clipIds={() => timeline?.getState().selectedClipIds ?? []}
         onConfirm={(count) => {
           setRepeating(false);
           void timeline?.repeat(count);
         }}
         onCancel={() => setRepeating(false)}
-      />
-      <ConfirmDialog
-        open={removing !== null}
-        message={t('confirm.removeTracks', { count: removing?.trackIds.length ?? 0 })}
-        confirmLabel={t('confirm.remove')}
-        cancelLabel={t('confirm.cancel')}
-        onConfirm={confirmRemove}
-        onCancel={() => setRemoving(null)}
       />
     </section>
   );

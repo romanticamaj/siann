@@ -18,7 +18,7 @@ import { exportRanges, formatLength, renderBytes, renderFolder, RENDER_SUFFIX, t
 import type { ExportController, ExportView } from '../model/export-controller';
 import type { SessionClient } from '../model/session-client';
 import { formatPosition } from '../timeline/transport-time';
-import { dialogKeyDown } from './dialog-keys';
+import { askKeyDown, dialogKeyDown } from './dialog-keys';
 
 export interface ExportDialogViewProps {
   readonly view: ExportView;
@@ -167,7 +167,9 @@ export interface ExistsDialogViewProps {
   readonly nextRef?: Ref<HTMLButtonElement>;
 }
 
-// The file exists: the title says so, the body what Replace would do, and the safe answer is the default.
+// The file exists: the title says so, the body what Replace would do, and the
+// safe answer is the default; Enter on Replace, which cannot be undone, does
+// nothing (askKeyDown, m5c-ui-feedback-window).
 export function ExistsDialogView({ asking, t, onCancel, onNext, onReplace, dialogRef, nextRef }: ExistsDialogViewProps) {
   return (
     <dialog
@@ -181,7 +183,7 @@ export function ExistsDialogView({ asking, t, onCancel, onNext, onReplace, dialo
         event.preventDefault();
         onCancel();
       }}
-      onKeyDown={(event) => dialogKeyDown(event, onCancel)}
+      onKeyDown={(event) => askKeyDown(event, onNext, onCancel)}
     >
       <h3 id="export-exists-title">{t('export.existsTitle', { name: asking.name })}</h3>
       <div className="bd">
@@ -194,7 +196,7 @@ export function ExistsDialogView({ asking, t, onCancel, onNext, onReplace, dialo
         <button type="button" ref={nextRef} className="btn primary" data-testid="export-next" onClick={onNext}>
           {t('export.saveAs', { name: asking.next })}
         </button>
-        <button type="button" className="btn danger" data-testid="export-replace" onClick={onReplace}>
+        <button type="button" className="btn danger" data-testid="export-replace" data-unsafe="true" onClick={onReplace}>
           {t('export.replace')}
         </button>
       </div>

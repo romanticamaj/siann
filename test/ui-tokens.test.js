@@ -95,8 +95,8 @@ test('the shared rules name tokens for every colour, font size and radius', () =
   }
   assert.ok(fonts >= 13, `${fonts} font shorthands`);
   for (const m of UI_CSS.matchAll(/var\(--([\w-]+)\)/g)) {
-    // --c is a track's colour, set on the element.
-    if (m[1] !== 'c') assert.ok(tokens.has(m[1]), `tokens.css has no --${m[1]}`);
+    // --c is a track's colour and --k a message's kind (m5c-ui-feedback-window), set on the element.
+    if (m[1] !== 'c' && m[1] !== 'k') assert.ok(tokens.has(m[1]), `tokens.css has no --${m[1]}`);
   }
 });
 
@@ -454,8 +454,12 @@ test('tokens.css declares the app-only tokens of the toasts, dialogs, drawer and
     assert.ok(!(name in before), `--${name} is new`);
     assert.equal(colour(value(name)) ?? value(name), want, `--${name}`);
     assert.ok(!new RegExp(`--${name}(?![\\w-])`).test(shared), `--${name} is app-only: no shared rule and not the mockup name it`);
-    // The shadow colour is named by the shadow tokens' rules; the rest by shell.css.
-    if (name !== 'black-a450') assert.ok(shell.includes(`var(--${name})`), `shell.css uses --${name}`);
+    // The shadow colour is named by the shadow tokens' rules; the rest by
+    // shell.css. The toast's shadow tokens were the old toast's: since
+    // m5c-ui-feedback-window (fix round 2) the shared .toast draws the mix-ai
+    // mockup's shadow and shell.css no longer restates it, so they are unused
+    // until the maintainer removes them (tokens.css is the maintainer's).
+    if (!['black-a450', 'toast-shadow-y', 'toast-shadow-blur'].includes(name)) assert.ok(shell.includes(`var(--${name})`), `shell.css uses --${name}`);
   }
   assert.ok(/box-shadow:[^;]*var\(--black-a450\)/.test(shell), 'the toast\'s and the drawer\'s shadows are black at 45 %');
   // --focus-ring is not added again (applied early in m5-ui-tokens-spacing, 10.7, 4a).
@@ -618,4 +622,184 @@ test('--channel-zone-w is 148 px and new, the Channel zone\'s default size equal
   assert.match(layout, /channel:\s*\{\s*min:\s*148,\s*max:\s*240\s*\}/, 'the drag range is 148 to 240 px');
   // The shared rules do not name it; the mockup of the mix-ai review does.
   assert.ok(!/--channel-zone-w/.test(UI_CSS), 'no shared rule names --channel-zone-w');
+});
+
+// m5c-ui-feedback-window (UI redesign 11.1 "Contrast and size"; the mix-ai
+// report's token list): --fs-cjk-min is 11 px and new, the four message kinds
+// name --ai, --ok, --warn and --err through --toast-info/-ok/-warn/-err, and
+// no earlier token changes. Text that means something reads at 4.5:1 or more
+// (WCAG 2.x relative luminance): --tx-hint on every background up to --bg-4,
+// --tx-2 on --bg-5 and --bg-selected; the app's own rules colour no text with
+// --tx-3 or --tx-4 outside the disabled and decorative ones listed here.
+// `.toast` is the one rule this feature adds to the shared stylesheets.
+function luminance(hex) {
+  const [r, g, b] = colour(hex).split(',').slice(0, 3).map(Number).map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test('the WCAG contrast of two colours', () => {
+  assert.equal(Math.round(contrast('#000000', '#FFFFFF') * 10) / 10, 21);
+  assert.equal(contrast('#777777', '#777777'), 1);
+});
+
+test('--fs-cjk-min is 11 px and new, the four message kinds alias the status colours, and no earlier token changed', () => {
+  const before = JSON.parse(read('test', 'fixtures', 'ui-tokens-before-cleanup.json')).tokens;
+  assert.match(TOKENS_CSS, /--fs-cjk-min:\s*calc\(11px \* var\(--scale\)\);/);
+  assert.ok(!('fs-cjk-min' in before), '--fs-cjk-min is new');
+  for (const [name, alias] of [['toast-info', 'ai'], ['toast-ok', 'ok'], ['toast-warn', 'warn'], ['toast-err', 'err']]) {
+    assert.match(TOKENS_CSS, new RegExp(`--${name}:\\s*var\\(--${alias}\\);`), `--${name} is var(--${alias})`);
+    assert.ok(!(name in before), `--${name} is new`);
+  }
+  assert.deepEqual(changedSince(before, tokens), []);
+});
+
+test('meaningful text reads at 4.5:1: --tx-hint on --bg-0 to --bg-4, --tx-2 on --bg-5 and --bg-selected', () => {
+  for (const bg of ['bg-0', 'bg-1', 'bg-2', 'bg-3', 'bg-4']) {
+    assert.ok(contrast(value('tx-hint'), value(bg)) >= 4.5, `--tx-hint on --${bg}: ${contrast(value('tx-hint'), value(bg)).toFixed(2)}`);
+  }
+  for (const bg of ['bg-5', 'bg-selected']) {
+    assert.ok(contrast(value('tx-2'), value(bg)) >= 4.5, `--tx-2 on --${bg}: ${contrast(value('tx-2'), value(bg)).toFixed(2)}`);
+  }
+});
+
+// The rules of shell.css that may still colour text --tx-3 or --tx-4: what is
+// disabled (WCAG's exception for inactive controls), a placeholder, and the
+// decorative units and separators the mockups draw in it. Each is a selector
+// fragment of the rule.
+const DIM_ALLOWED = [':disabled', '[aria-disabled="true"]', '::placeholder', '.off', '[readonly]', '.record-bars-unit', '.lcd .loc > em', '.muted .nametag'];
+
+test('no rule of shell.css nor renderer code colours text --tx-3 or --tx-4 outside the short list', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const found = [];
+  for (const m of shell.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const selector = m[1].trim();
+    if (!/(^|[;\s])color:\s*var\(--tx-[34]\)/.test(m[2])) continue;
+    const parts = selector.split(',').map((s) => s.trim());
+    const bad = parts.filter((s) => !DIM_ALLOWED.some((ok) => s.includes(ok)));
+    if (bad.length) found.push(bad.join(', '));
+  }
+  assert.deepEqual(found, [], 'shell.css colours meaningful text dimmer than 4.5:1');
+  const tsx = walk(path.join(ROOT, 'app', 'src', 'renderer'), (f) => /\.tsx$/.test(f));
+  const styled = tsx.filter((f) => /color:\s*'var\(--tx-[34]\)'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(ROOT, f));
+  assert.deepEqual(styled, [], 'no component colours its text --tx-3 or --tx-4 inline');
+});
+
+test('.toast is the one rule m5c-ui-feedback-window adds to the shared stylesheets, in base.css with the kind\'s colour', () => {
+  const base = noComments(read('app', 'renderer', 'ui', 'base.css'));
+  const rule = /(^|\n)\.toast\s*\{([^}]*)\}/.exec(base);
+  assert.ok(rule, 'base.css has a .toast rule');
+  assert.match(rule[2], /var\(--k\)/, 'the kind colours it through --k');
+  // The old names went with ConfirmDialog and the old toast.
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  for (const gone of ['.confirm-dialog', '.toast-text', '.toast-close', '.toast-action']) assert.ok(!shell.includes(gone), `shell.css has no ${gone}`);
+  // The rest lives in shell.css under the feature's roots.
+  for (const root of ['.toasts', '.message-list', '.shell-banner > .banner', '.repeat-dialog']) assert.ok(shell.includes(root), `shell.css styles ${root}`);
+});
+
+// m5c-ui-feedback-window, fix round 2. The message's shadow is the shared
+// rule's: base.css's .toast draws the mix-ai mockup's (`.toast{...box-shadow:
+// 0 6px 18px ...}`) beside the kind's bar, and no shell.css rule restates it
+// (agent rules, UI fidelity: no second rule for what the shared rules draw).
+test('the shared .toast draws the mockup\'s 0 6px 18px shadow and no shell.css rule restates a message\'s shadow', () => {
+  const base = noComments(read('app', 'renderer', 'ui', 'base.css'));
+  const rule = /(^|\n)\.toast\s*\{([^}]*)\}/.exec(base);
+  assert.ok(rule, 'base.css has a .toast rule');
+  assert.match(rule[2], /box-shadow:inset var\(--space-3q\) 0 0 var\(--k\),0 var\(--space-1h\) calc\(var\(--space\) \* 4\.5\) var\(--black-a550\)/);
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const restated = [...shell.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /\.toast(?![\w-])/.test(m[1]) && /(^|;)\s*(box-shadow|--k)\s*:/.test(m[2])).map((m) => m[1].trim());
+  assert.deepEqual(restated, [], 'shell.css restates the message\'s shadow or colour');
+});
+
+// The messages clear the event display's zoom control (base.css .zoomer: at
+// the zone's lower right, --scrollbar-h + --space-1h up, --control-h high):
+// their column's bottom padding is that, plus a gap.
+test('the messages sit above the event display\'s zoom control', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const rule = /\.center > \.toasts\s*\{([^}]*)\}/.exec(shell);
+  assert.ok(rule, 'shell.css places the messages');
+  assert.match(rule[1], /padding:\s*0 var\(--space-3\) calc\(var\(--scrollbar-h\) \+ var\(--space-1h\) \+ var\(--control-h\) \+ var\(--space-2\)\);/);
+});
+
+// The disconnect banner is the mix-ai mockup's div.banner (feedback-a); the
+// banner of a dialog (Studio Setup, audio-setup's .banner) keeps its rules
+// inside a dialog, so neither draws the other.
+test('the disconnect banner is the mockup\'s .banner and the dialog banner\'s rules stay inside a dialog', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  assert.ok(!shell.includes('.connection-banner'), 'no app-only .connection-banner');
+  const loose = [];
+  for (const m of shell.matchAll(/([^{}]+)\{/g)) {
+    for (const selector of m[1].split(',').map((s) => s.trim())) {
+      if (!/(^|[\s>])\.banner(?![\w-])/.test(selector)) continue;
+      if (!selector.startsWith('dialog .banner') && !selector.startsWith('.shell-banner > .banner')) loose.push(selector);
+    }
+  }
+  assert.deepEqual(loose, [], 'a .banner rule outside a dialog and the banner row');
+});
+
+// The Repeat dialog's row is the shared .frow as the arrange mockup draws it
+// (a label, then the stepper and the hint): shell.css does not redefine its
+// grid. A second quiet button of a question (the missing project's Cancel)
+// stays beside the primary: the shared .dlg.ask .btn.quiet pushes the first
+// one to the start of the row, as the mockup's margin-right:auto does.
+test('the Repeat dialog keeps the shared .frow grid; a question\'s second quiet button stays beside the primary', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  assert.ok(!/\.repeat-dialog \.frow\s*\{/.test(shell), 'no .repeat-dialog .frow grid of its own');
+  assert.match(shell, /\.missing-project \.ft > \.btn\.quiet \+ \.btn\.quiet\s*\{\s*margin-right:\s*0;\s*\}/);
+});
+
+test('a Chinese name on a canvas is drawn at --fs-cjk-min or more', () => {
+  assert.equal(value('fs-cjk-min'), '11px');
+  const timeline = read('app', 'src', 'renderer', 'timeline', 'TimelineCanvas.ts');
+  // The clip titles and the marker labels go through hanFont, which takes --fs-cjk-min for Han text.
+  assert.match(timeline, /import \{[^}]*\bhanFont\b[^}]*\} from '\.\.\/i18n\/han-font'/);
+  assert.ok(!timeline.includes("ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;"), 'no name font is a bare --fs-micro');
+});
+
+// m5c-ui-feedback-window, fix round 1 (UI redesign 11.1 "Contrast and size";
+// 11.2): text that carries meaning and that a shared rule of
+// app/renderer/ui/*.css draws in --tx-3 or --tx-4, or under 11 px in
+// Chinese, is set right by a shell.css rule under its module's root: the
+// colour --tx-hint in every locale, the size max(<its size>,
+// var(--fs-cjk-min)) under :lang(zh). The shared rules are not edited. Each
+// row: the shared rule's selector, what it draws, and the shell.css selector
+// that sets it right (a fragment of the rule's selector).
+const MEANING = [
+  { shared: '.lcd .lbl', what: 'the top bar display\'s labels', shell: '.topbar .lcd .lbl', size: 'fs-micro' },
+  { shared: '.z-head .k', what: 'the left zone\'s key hint', shell: '.zone-left .z-head .k' },
+  { shared: '.tabs kbd', what: 'the lower zone tabs\' key hints', shell: '.zone-lower .tabs kbd' },
+  { shared: '.tabs', what: 'the lower zone\'s tabs at rest', shell: '.zone-lower .tabs' },
+  { shared: '.p-head', what: 'the right zone\'s tabs at rest', shell: '.zone-right .p-head' },
+  { shared: '.corner .cnt', what: 'the track list\'s count', shell: '.zone-project .corner .cnt', size: 'fs-10h' },
+  { shared: '.th .idx', what: 'the track numbers', shell: '.zone-project .th .idx' },
+  { shared: '.th .r2', what: 'the track header\'s pan and channels', shell: '.zone-project .th .r2' },
+  { shared: '.statusbar', what: 'the status bar\'s words and figures', shell: '.app > .statusbar' },
+  { shared: '.devseg', what: 'the device segment', shell: '.statusbar .devseg' },
+];
+
+test('the shared rules\' dim or small meaningful text is set right in shell.css: --tx-hint, and --fs-cjk-min under :lang(zh)', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const rules = [...shell.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
+  for (const row of MEANING) {
+    // The shared rule still draws it dim, or small (else the row is stale).
+    const shared = new RegExp(`(^|[}\\s,])${row.shared.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(UI_CSS);
+    assert.ok(shared, `app/renderer/ui has ${row.shared}`);
+    assert.match(shared[2], /color:var\(--tx-[34]\)/, `${row.shared} draws ${row.what} in --tx-3 or --tx-4`);
+    const coloured = rules.some((r) => r.selector.split(',').some((s) => s.trim() === row.shell) && /(^|[;\s])color:\s*var\(--tx-hint\)/.test(r.body));
+    assert.ok(coloured, `shell.css sets ${row.what} (${row.shell}) in --tx-hint`);
+    if (row.size) {
+      const sized = rules.some(
+        (r) => r.selector.split(',').some((s) => s.trim() === `:lang(zh) ${row.shell}`) && new RegExp(`font-size:\\s*max\\(var\\(--${row.size}\\),\\s*var\\(--fs-cjk-min\\)\\)`).test(r.body),
+      );
+      assert.ok(sized, `shell.css sets ${row.what} at max(var(--${row.size}), var(--fs-cjk-min)) under :lang(zh)`);
+    }
+  }
+  // Every token under 11 px the rows name is under --fs-cjk-min, so the max() is what sets it.
+  for (const row of MEANING.filter((r) => r.size)) assert.ok(parseFloat(value(row.size)) < 11, `--${row.size} is under 11 px`);
 });

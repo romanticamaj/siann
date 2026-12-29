@@ -9,7 +9,7 @@
 // A write pass that ends without a revision (automation.pass_ended with
 // committed null) is reported once, for its toast. Framework-free.
 
-import { refusalLine } from '../i18n/errors';
+import { refusalText } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import { translator } from '../i18n/t';
 import { WRITE_MODES, type ArmedTarget, type AutomationTarget, type WriteMode } from './automation';
@@ -52,9 +52,14 @@ function parsePassEnded(event: EventMessage): (PassEnded & { readonly committed:
   return { target, error, committed: typeof raw.committed === 'string' };
 }
 
-// The toast of a pass that wrote nothing: the error's line, else the fact.
+// The toast of a pass that wrote nothing: the error's words, else the fact;
+// the code goes in the message's small line (passRefusalDetail).
 export function passRefusalLine(pass: PassEnded, locale: Locale): string {
-  return pass.error ? refusalLine(pass.error.code, pass.error.message, locale) : translator(locale)('automation.passEmpty');
+  return pass.error ? refusalText(pass.error.code, pass.error.message, locale) : translator(locale)('automation.passEmpty');
+}
+
+export function passRefusalDetail(pass: PassEnded): string | undefined {
+  return pass.error?.code;
 }
 
 type StoreClient = Pick<SessionClient, 'request' | 'subscribe' | 'getState' | 'onEvent'>;

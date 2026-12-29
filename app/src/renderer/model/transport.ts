@@ -12,14 +12,15 @@
 // transport is ready (capable and a device; otherwise they decline and the
 // key keeps its default), undo and redo only when the engine lists them.
 
-import { refusalLine } from '../i18n/errors';
+import type { ToastOptions } from '../shell/toast-store';
+import { pushRefusal } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { CommandRegistry } from '../keys/commands';
 import type { TimelineCommand } from '../timeline/commands';
 import type { SessionClient } from './session-client';
 
 export interface TransportToasts {
-  push(text: string, reword?: (locale: Locale) => string): number;
+  push(text: string, reword?: (locale: Locale) => string, options?: ToastOptions): number;
 }
 
 export interface TransportControllerOptions {
@@ -91,7 +92,7 @@ export class TransportController {
       if ((method === 'session.undo' && known === 'nothing_to_undo') || (method === 'session.redo' && known === 'nothing_to_redo')) {
         this.#options.onNothingLeft?.(method);
       }
-      this.#options.toasts.push(refusalLine(known, message, this.#options.locale()), (locale) => refusalLine(known, message, locale));
+      pushRefusal(this.#options.toasts, known, message, this.#options.locale());
     }
   }
 }

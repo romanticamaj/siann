@@ -6,10 +6,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import type { SyncChunk } from '../../src/renderer/model/document';
 import {
+  COMMITTING,
   ProtocolError,
+  REQUEST_KINDS,
   SessionClient,
   type AgentRequest,
   type ClientState,
@@ -1068,5 +1072,112 @@ test('(25) a lost session.create rejects as disconnected, and runs nothing, when
     await until(() => r.client.getState().status === 'connected', 'connected');
     await settle();
     assert.equal(r.last().requests('session.save').length, 0, 'a request that named the old session is never sent to the new one');
+  }
+});
+
+// The disconnect banner's witness (m5c-ui-feedback-window; UI redesign 11.1):
+// a command or a gesture unanswered at the loss may be missing. A gesture's
+// end commits a revision as command.execute does, so both are counted; a
+// request that commits nothing is not.
+test('(26) unansweredAtLoss counts command.execute and gesture.end unanswered when the connection is lost', async () => {
+  const r = rig();
+  const socket = await synced(r);
+  socket.handler = null;
+  const quiet = (p: Promise<unknown>) => p.catch(() => undefined);
+  void quiet(r.client.request('command.execute', { expectedRevision: 'r1', commands: [] }));
+  void quiet(r.client.request('gesture.end', { target: { ref: 'track:t1', param: 'gain' }, value: -3000 }));
+  void quiet(r.client.request('engine.status', {}));
+  socket.serverClose();
+  await settle();
+  assert.equal(r.client.unansweredAtLoss(), 2);
+});
+
+// Fix round 2 and the landing (UI redesign 11.1; acceptance 1: "nothing is
+// lost" only for what the engine confirmed): every request that commits a
+// revision counts, not only command.execute and gesture.end: Apply
+// (plan.apply), a merged proposal, an applied plan's Undo (plan.rollback),
+// Undo and Redo, an inserted plugin (plugin.instantiate commits plugin.insert
+// inside the request, Protocol plugins v0), a recovered take's Keep, and every
+// request that ends a recording or an automation write pass, which then
+// commits: transport.stop, transport.record, transport.locate ("ends it the
+// same way", Protocol engine v0), automation.arm (a disarm) and gesture.cancel
+// (Protocol automation v0, "Passes"), engine.select_device (it stops the
+// transport), session.open and session.create (they commit into the old
+// session first). Reads and the transport's other moves do not.
+test('(27) unansweredAtLoss counts every request that commits a revision, and no read', async () => {
+  const committing = [
+    'plan.apply',
+    'proposal.merge',
+    'plan.rollback',
+    'session.undo',
+    'session.redo',
+    'plugin.instantiate',
+    'record.recover_take',
+    'transport.stop',
+    'transport.record',
+    'transport.locate',
+    'automation.arm',
+    'gesture.cancel',
+    'engine.select_device',
+    'session.open',
+    'session.create',
+  ];
+  for (const method of committing) {
+    const r = rig();
+    const socket = await synced(r);
+    socket.handler = null;
+    void r.client.request(method, {}).catch(() => undefined);
+    void r.client.request('engine.status', {}).catch(() => undefined);
+    void r.client.request('transport.play', {}).catch(() => undefined);
+    void r.client.request('session.save', {}).catch(() => undefined);
+    void r.client.request('job.status', { jobId: 'job_1' }).catch(() => undefined);
+    socket.serverClose();
+    await settle();
+    assert.equal(r.client.unansweredAtLoss(), 1, method);
+  }
+});
+
+// Every request the app sends is classified (REQUEST_KINDS), from the
+// protocol documents (docs/schemas/protocol-*.md): the test reads the app's
+// sources for every protocol method they name (the methods of
+// engine.capabilities, fixtures/capabilities-full.json, which
+// test/protocol-parity.test.js keeps equal to the engine's table and the
+// documents), so a request added later fails here until it is classified.
+test('(28) every protocol method the app names is classified as committing, ending, a job or neither', () => {
+  const app = path.resolve(__dirname, '..', '..', '..');
+  const methods = new Set<string>((JSON.parse(fs.readFileSync(path.join(app, 'test', 'unit', 'fixtures', 'capabilities-full.json'), 'utf8')) as { methods: string[] }).methods);
+  const named = new Set<string>();
+  // model/lan-scopes.ts sends nothing: it is the engine's scope table (every method beside the
+  // scope that grants it, m7-lan-mode), which names methods the app never asks for.
+  const TABLES = new Set(['lan-scopes.ts']);
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(file);
+      else if (/\.tsx?$/.test(entry.name) && !TABLES.has(entry.name)) for (const match of fs.readFileSync(file, 'utf8').matchAll(/['"`]([a-z_]+\.[a-z_]+)['"`]/g)) if (methods.has(match[1]!)) named.add(match[1]!);
+    }
+  };
+  walk(path.join(app, 'src'));
+  assert.ok(named.size > 40, 'the sources were read');
+  const unclassified = [...named].filter((method) => !(method in REQUEST_KINDS)).sort();
+  assert.deepEqual(unclassified, [], 'classify each in REQUEST_KINDS (model/session-client.ts) from its protocol document');
+  const stale = Object.keys(REQUEST_KINDS).filter((method) => !methods.has(method)).sort();
+  assert.deepEqual(stale, [], 'only protocol methods are classified: a command goes through command.execute');
+});
+
+// The classification itself, listed: what the protocol documents say commits.
+test('(29) the requests that commit, that end a recording or a pass, and that answer with a job', () => {
+  const of = (kind: string) => Object.keys(REQUEST_KINDS).filter((method) => REQUEST_KINDS[method] === kind).sort();
+  // A revision inside the request (Protocol core v0; gestures v0; plugins v0, "plugin.instantiate").
+  assert.deepEqual(of('commits'), ['command.execute', 'gesture.end', 'plan.apply', 'plan.rollback', 'plugin.instantiate', 'proposal.merge', 'session.redo', 'session.undo']);
+  // What a running recording or write pass leaves is committed (Protocol engine v0, "Recording"; automation v0, "Passes").
+  assert.deepEqual(of('ends'), ['automation.arm', 'engine.select_device', 'gesture.cancel', 'session.create', 'session.open', 'transport.locate', 'transport.record', 'transport.stop']);
+  // The reply is a job, polled with job.status (Protocol core v0, "job.status"; engine v0, "media.import" and "record.recover_take").
+  assert.deepEqual(of('job'), ['media.import', 'record.recover_take', 'render.start']);
+  // Unanswered, a committing or ending request may be missing; so may a Keep, whose reply says whether its job was taken.
+  assert.deepEqual([...COMMITTING].sort(), [...of('commits'), ...of('ends'), 'record.recover_take'].sort());
+  for (const method of ['engine.status', 'session.save', 'session.sync', 'session.fetch', 'transport.play', 'plan.approve', 'plan.reject', 'proposal.discard', 'audition.preview', 'gesture.begin', 'gesture.update', 'job.status', 'plugin.approve']) {
+    assert.equal(REQUEST_KINDS[method], 'none', method);
+    assert.ok(!COMMITTING.has(method), method);
   }
 });

@@ -16,6 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { launchElectron } from './support/launch';
+import { en } from '../../src/renderer/i18n/en';
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const MAIN = path.join(APP_DIR, 'dist', 'src', 'main', 'main.js');
@@ -205,10 +206,12 @@ test('a plugin crash during playback restarts the engine and the renderer reconn
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const statuses = await page.evaluate(() => (window as unknown as { __statuses: string[] }).__statuses);
   expect(statuses.indexOf('disconnected')).toBeLessThan(statuses.lastIndexOf('connected'));
-  // The renderer shows the recovered head: the last durable revision, which a
-  // toast names (m5-ui-connection; UI redesign spec 4.5 C8).
+  // The renderer shows the recovered head: the last durable revision; the done
+  // message says the project is where it was left, never the revision number
+  // (UI redesign spec 4.5 C8; 11.1, m5c-ui-feedback-window).
   await expect(page.getByTestId('revision')).toHaveText(revision);
-  await expect(page.getByTestId('toast')).toContainText(revision);
+  await expect(page.getByTestId('toast-message')).toContainText(en['toast.engineBack']);
+  await expect(page.getByTestId('toast')).not.toContainText(revision);
 
   const recovered = await engineClient(page);
   try {

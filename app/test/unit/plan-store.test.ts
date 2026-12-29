@@ -311,6 +311,40 @@ test('arrivals: a new validated plan from plan.changed, not the first list, a su
   assert.deepEqual(arrived, [H2], 'a sub-plan and state changes raise none');
 });
 
+// A plan the list after session.changed answers with before its plan.changed
+// is read (the removal just before an agent's submission asks for that list)
+// is an arrival all the same; the list after a new connection never is.
+test('arrivals: a new plan first found by the list after session.changed arrives once; a reconnect\'s list raises none', async () => {
+  let clock = 1_000;
+  const store = new PlanStore({ now: () => clock });
+  const arrived: string[] = [];
+  store.onArrival((plan) => arrived.push(plan.hash));
+  let listed = [planObject(H1, 'validated')];
+  const client = await connected(store, () => listed, (hash) => planObject(hash, 'validated'));
+
+  clock = 2_500;
+  listed = [planObject(H1, 'validated'), planObject(H2, 'validated'), planObject(H3, 'approved', { parentPlan: H2 })];
+  client.emit({ schema: 'siann.event.v1', seq: '5', type: 'session.changed' });
+  await until(() => store.getSnapshot().byHash.has(H2), 'the list holds the new plan');
+  assert.deepEqual(arrived, [H2], 'the new validated plan, not the held one or the sub-plan');
+  assert.equal(store.getSnapshot().firstSeen.get(H2), 2_500);
+  // Its plan.changed, read after the list, raises no second arrival.
+  client.emit(changed(H2, 'validated'));
+  await settle();
+  assert.deepEqual(arrived, [H2]);
+
+  // A new connection: what its first list finds was not seen arriving.
+  const H4 = `sha256:${'4'.repeat(64)}`;
+  listed = [...listed, planObject(H4, 'validated')];
+  client.setState({ status: 'disconnected', sessionId: null, syncCount: 1 });
+  client.setState({ status: 'connected', sessionId: 'ses_1', syncCount: 2 });
+  // session.changed before that list is answered: its answer is still the connection's first.
+  client.emit({ schema: 'siann.event.v1', seq: '6', type: 'session.changed' });
+  await until(() => store.getSnapshot().byHash.has(H4), 'the list after the reconnect');
+  await settle();
+  assert.deepEqual(arrived, [H2], 'nothing for the list on a new connection');
+});
+
 test('a held plan that becomes rejected or approved is re-read with plan.status (note and times)', async () => {
   const store = new PlanStore({ now: () => 0 });
   const client = await connected(

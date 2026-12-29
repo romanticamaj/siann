@@ -520,7 +520,8 @@ test('the branch chip has the mockup\'s markup and reads Now r<head> while the p
     assert.equal(app.attrs['data-part'], 'branch-chip');
     assert.deepEqual(elements(app).map(sig), elements(mock).map(sig));
     assert.equal(elements(app)[0]!.attrs.class, elements(mock)[0]!.attrs.class, 'the small branch icon');
-    assert.equal(elements(app)[2]!.attrs.style?.replace(/\s/g, ''), elements(mock)[2]!.attrs.style?.replace(/\s/g, ''));
+    // The mockup's --tx-3 reads under 4.5:1: the head is --tx-hint (m5c-ui-feedback-window, 11.1 "Contrast and size").
+    assert.equal(elements(app)[2]!.attrs.style?.replace(/\s/g, ''), elements(mock)[2]!.attrs.style?.replace(/\s/g, '').replace('var(--tx-3)', 'var(--tx-hint)'));
     assert.equal(text(elements(app)[1]!), 'Now');
     assert.equal(text(elements(app)[2]!), planSnapshot().revision);
   }

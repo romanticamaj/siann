@@ -1,7 +1,7 @@
 // Locale detection, the manual switch and its persistence end to end
 // (m5-ui-i18n; UI redesign spec 6.1): with the system language reported as
 // zh-TW a first launch on a fresh profile renders in Traditional Chinese with
-// <html lang="zh-TW">; the switch (data-testid="locale-switch") changes every
+// <html lang="zh-TW">; the switch (Window > Language, since m5c-ui-feedback-window) changes every
 // visible string without a reload; the choice survives a restart that still
 // reports zh-TW. Expected strings come from the catalogs, never hard-coded
 // Chinese. Waits are Playwright condition waits, never sleeps.
@@ -107,16 +107,27 @@ function matchers(catalog: Catalog): Array<{ key: string; re: RegExp }> {
   return out;
 }
 
+// Window > Language's items (app-menu.ts), by the locale each sets.
+const LANGUAGE_ITEM: Record<Locale, string> = { en: 'locale.en', 'zh-Hant': 'locale.zhHant', 'zh-Hans': 'locale.zhHans' };
+
+// Chooses a language from Window > Language, clicked in the main process.
+async function chooseLanguage(locale: Locale): Promise<void> {
+  await app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), LANGUAGE_ITEM[locale]);
+}
+
 // No shown text is a chrome string of another locale (unless the current
 // catalog has the same text for it), and the strings the window must show in
 // `locale` are there.
 async function expectLocale(locale: Locale): Promise<void> {
   const catalog = CATALOGS[locale];
   await expect(page.locator('html')).toHaveAttribute('lang', locale === 'en' ? 'en' : locale === 'zh-Hant' ? 'zh-TW' : 'zh-CN');
-  await expect(page.getByTestId('locale-switch')).toHaveValue(locale);
+  // Window > Language checks the language in use (m5c-ui-feedback-window).
+  await expect.poll(() => app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.checked ?? null, LANGUAGE_ITEM[locale])).toBe(true);
   const t = translator(locale);
   await expect(page.getByTestId('status')).toHaveText(catalog['status.engineConnected']);
-  await expect(page.locator('[data-part="status-saved"]')).toContainText(catalog['status.saved']);
+  // A session never saved, as the project menu says it (11.1).
+  const unsaved = [catalog['savedBar.unchanged'], catalog['savedBar.changedSinceOpen'], ...[1, 2, 3, 4, 5].map((count) => catalog['savedBar.changesSinceOpen']({ count }))];
+  await expect.poll(() => page.locator('[data-part="status-saved"]').textContent()).toMatch(new RegExp(`^(${unsaved.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`));
   // The project zone toolbar's words (m5-ui-port-toolbar): Snap and its type, the grid type, the tools' names.
   await expect(page.getByTestId('snap-toggle')).toHaveText(catalog['snap.toggle']);
   await expect(page.getByTestId('snap-type')).toHaveText(catalog['snap.typeGrid']);
@@ -200,9 +211,9 @@ test('the system language decides the first launch, the switch is live, the choi
     (window as unknown as { __noReload: number }).__noReload = 42;
   });
   const url = page.url();
-  await page.getByTestId('locale-switch').selectOption('zh-Hans');
+  await chooseLanguage('zh-Hans');
   await expectLocale('zh-Hans');
-  await page.getByTestId('locale-switch').selectOption('en');
+  await chooseLanguage('en');
   await expectLocale('en');
   expect(await page.evaluate(() => (window as unknown as { __noReload?: number }).__noReload)).toBe(42);
   expect(page.url()).toBe(url);

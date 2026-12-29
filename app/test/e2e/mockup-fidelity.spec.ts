@@ -74,7 +74,7 @@ import {
 import { engineClient } from './support/engine-client';
 import { automationLaneId, BAR, eventDisplaySettled, hook, painted, prepareBundle, RATE, stageSession, TRACK_IDS } from './support/fidelity-session';
 import { launchElectron } from './support/launch';
-import { exeFromEnv } from './support/seed';
+import { agentFor, exeFromEnv } from './support/seed';
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const REPO = path.resolve(APP_DIR, '..');
@@ -375,8 +375,13 @@ function sideBySide(left: Image, right: Image): Image {
 // m5c-ui-start-projects' states, beside the arrange mockup's shots (the
 // mockup is Chinese only, 11.2): the project menu open on the session name
 // (transport-a state 3), then Close Project and the start view (start-a).
-// Last, as Close Project leaves the measured session.
-async function startProjectStates(page: Page, dir: string, locale: string, notes: string[]): Promise<void> {
+// Last, as Close Project leaves the measured session. With `leaving`
+// (m5c-ui-feedback-window), the menu is closed after its shot and `leaving`
+// closes the project instead: its states, the last of them the close
+// question while recording, answered Stop and close. On the start view, last
+// of all, the missing recent project's question beside the arrange review's
+// dialogs.
+async function startProjectStates(page: Page, dir: string, locale: string, notes: string[], leaving?: () => Promise<void>): Promise<void> {
   const shots = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'arrange', 'shots');
   const pair = async (file: string, mockup: string) => {
     await painted(page);
@@ -393,8 +398,14 @@ async function startProjectStates(page: Page, dir: string, locale: string, notes
   await expect(page.locator('[data-testid^="project-menu-recent-"]', { hasText: SEEDED_RECENT[0] })).toHaveCount(1);
   await pair('project-menu', 'transport-a-state3.png');
   notes.push(`The project menu open on the session name (the saved state in words, Save, Rename, Show in File Manager, Export Audio Mixdown, the recent projects, Close Project) is ${locale}/project-menu.app.png; ${locale}/project-menu.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/transport-a-state3.png (left).`);
-  await page.getByTestId('project-menu-project.close').click();
-  await expect(page.getByTestId('start-view')).toBeVisible();
+  if (leaving) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('project-menu')).toHaveCount(0);
+    await leaving();
+  } else {
+    await page.getByTestId('project-menu-project.close').click();
+  }
+  await expect(page.getByTestId('start-view')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('start-name')).not.toHaveValue('');
   // start-a's right half with rows: the seeded bundles, the missing one, and
   // the form in the scratch projects folder (seedProjects), whose path names no user.
@@ -404,6 +415,156 @@ async function startProjectStates(page: Page, dir: string, locale: string, notes
   await page.mouse.move(VIEW.width - 2, 1);
   await pair('start-view', 'start-a.png');
   notes.push(`The start view after Close Project (the new project form and the recent projects, the audio row under them; the top bar the brand, SIANN and the hint) is ${locale}/start-view.app.png, with seeded recent projects (three there, one missing) and the form in a scratch projects folder; ${locale}/start-view.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/start-a.png (left). The mockup has no audio row (m5c-ui-status-first-run's) and draws the time signature, which this version leaves out (11.3).`);
+
+  // The missing recent project (m5c-ui-feedback-window), from Enter on its row.
+  await page.locator('.start-view .rec-list li.missing', { hasText: 'Old laptop song' }).click();
+  await page.keyboard.press('Enter');
+  const missing = page.locator('dialog[open][data-testid="missing-project"]');
+  await expect(missing).toBeVisible();
+  await page.mouse.move(VIEW.width - 2, 1);
+  await pair('missing-project', 'dialogs.png');
+  notes.push(`The missing recent project's question (Enter on the row whose folder is gone: it names the project, says where it last was, and offers Remove from list at the row's start, Cancel and Locate folder… at its end) is ${locale}/missing-project.app.png; ${locale}/missing-project.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/dialogs.png (left; "找不到「舊筆電帶回來的歌」").`);
+  await missing.getByTestId('missing-project-1').click();
+  await expect(missing).toHaveCount(0);
+}
+
+// A WAV file cut short: its header promises a second of audio it does not hold.
+function writeCutWav(file: string): void {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + RATE * 2, 4);
+  header.write('WAVEfmt ', 8, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(RATE, 24);
+  header.writeUInt32LE(RATE * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(RATE * 2, 40);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.concat([header, Buffer.alloc(156)]));
+}
+
+// m5c-ui-feedback-window's states beside the accepted UX-review shots (UI
+// redesign 11.1; the review's mockups are Chinese only, 11.2), each the whole
+// window at the right of the shot: the four kinds of message at the project
+// zone's lower edge and the disconnect banner with its countdown (mix-ai
+// feedback-a), About (mix-ai dialogs), and the close question while Vox Lead
+// records (arrange dialogs). Run after the project menu's shot, as the last
+// state answers Stop and close and so leaves the session for the start view;
+// the Repeat dialog and the missing project's question are shot where their
+// states are (the gate's test, startProjectStates). The removed track is
+// brought back with the message's own Undo; the plan the agent submits and
+// the take that is recorded stay in the session, which is left right after.
+async function feedbackStates(page: Page, dir: string, locale: string, notes: string[]): Promise<void> {
+  const shot = (review: 'mix-ai' | 'arrange', mockup: string) => `docs/superpowers/specs/2026-12-20-siann-ux-review/${review}/shots/${mockup}`;
+  const pair = async (file: string, review: 'mix-ai' | 'arrange', mockup: string, what: string) => {
+    await page.mouse.move(VIEW.width - 2, 1);
+    await painted(page);
+    const whole = decodePng(await page.screenshot());
+    fs.writeFileSync(path.join(dir, `${file}.app.png`), encodePng(whole));
+    fs.writeFileSync(path.join(dir, `${file}.side-by-side.png`), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(UX_REVIEW, review, 'shots', mockup))), whole)));
+    notes.push(`${what} is ${locale}/${file}.app.png; ${locale}/${file}.side-by-side.png sets it beside ${shot(review, mockup)} (left).`);
+  };
+  const closeMessages = async () => {
+    while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
+  };
+  // The supervisor's first restart delay (its `backoff` is private to TypeScript only), and the engine's pid.
+  const restartDelay = (ms: number) =>
+    app!.evaluate((_electron, initialMs) => {
+      const supervisor = (globalThis as unknown as { __siannShell: { pid(): number | null; backoff: { initialMs: number } } }).__siannShell;
+      supervisor.backoff.initialMs = initialMs;
+      return supervisor.pid();
+    }, ms);
+  const vox = TRACK_IDS[4]!;
+  await closeMessages();
+
+  // The four kinds, the error first because it alone stays: a WAV cut short imported (error), a
+  // plan an agent submits (assistant, with View), a track removed without a question (done, with
+  // Undo) and Redo with nothing to redo (notice).
+  const cut = path.join(scratch, 'audio', 'demo-take.wav');
+  writeCutWav(cut);
+  await app!.evaluate(({ dialog }, files) => {
+    (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: files });
+  }, [cut]);
+  await page.getByTestId('tab-right-media').click();
+  await page.getByTestId('media-import').click();
+  await expect(page.getByTestId('import-dialog')).toBeVisible();
+  await page.getByTestId('import-mode-list').check();
+  await page.getByTestId('import-confirm').click();
+  await expect(page.locator('[data-testid="toast"][data-kind="error"]')).toContainText('demo-take.wav');
+  await page.getByTestId('tab-right-plans').click();
+  const agent = await agentFor(app!);
+  await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: TRACK_IDS[0]!, gainMilliDb: 3000 }], title: locale === 'en' ? 'Louder kick' : '大鼓大聲一點' });
+  await expect(page.locator('[data-testid="toast"][data-kind="assistant"]')).toBeVisible();
+  await page.getByTestId(`track-header-${TRACK_IDS[5]!}`).locator('.name').click();
+  await page.keyboard.press('Shift+Delete');
+  const removed = page.locator('[data-testid="toast"][data-kind="done"]').filter({ has: page.getByTestId('toast-action') });
+  await expect(removed).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+Shift+KeyZ');
+  await expect(page.locator('[data-testid="toast"][data-kind="notice"]')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations()).filter((a) => a.playState === 'running').length)).toBe(0);
+  await expect(page.locator('[data-testid="toast"]')).toHaveCount(4);
+  await pair('feedback-messages', 'mix-ai', 'feedback-a.png', 'The four kinds of message at the project zone\'s lower edge, above the zoom control (a WAV cut short imported: the error, which stays; an agent\'s plan: the assistant\'s, with View; a track removed without a question: done, with Undo; Redo with nothing to redo: the notice)');
+  await removed.getByTestId('toast-action').click();
+  await expect(page.getByTestId(`track-header-${TRACK_IDS[5]!}`)).toBeVisible();
+  await closeMessages();
+
+  // The disconnect banner: the engine is killed with nine seconds before the shell's next start
+  // (the mockup's countdown; the run's 50 ms would leave no banner to shoot), then Retry now.
+  const pid = await restartDelay(9000);
+  if (pid === null) throw new Error('the shell has no engine');
+  process.kill(pid);
+  await expect(page.getByTestId('connection-banner')).toBeVisible();
+  await expect(page.getByTestId('connection-banner-seconds')).toBeVisible();
+  await pair('feedback-banner', 'mix-ai', 'feedback-a.png', 'The disconnect banner (the engine process killed: the title, the countdown to the next start, what was kept, Retry now and Details; the status bar says the engine is not connected)');
+  await page.getByTestId('connection-retry').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: 60_000 });
+  await expect(page.getByTestId('connection-banner')).toHaveCount(0);
+  await restartDelay(50);
+  // The take the recording states left pending is offered again by the engine that is back: later.
+  const pending = page.getByTestId('pending-takes');
+  if (await pending.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) {
+    await page.getByTestId('pending-takes-later').click();
+    await expect(pending).toBeHidden();
+  }
+  await closeMessages();
+
+  // About: the mockup's panel, its diagnostics closed.
+  await page.getByTestId('about').click();
+  await expect(page.getByTestId('about-panel')).toBeVisible();
+  await expect(page.getByTestId('about-version')).not.toHaveText('');
+  await pair('about', 'mix-ai', 'dialogs.png', 'About SIANN (the app\'s version, the engine with the first 7 characters of its commit, the licence, the source link, the language, and the diagnostics closed)');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('about-panel')).toBeHidden();
+
+  // The close question: Vox Lead records on the fake input, then Project > Close.
+  const engine = await engineClient(page);
+  try {
+    await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+    await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+  } finally {
+    engine.close();
+  }
+  const arm = page.getByTestId(`track-record-${vox}`);
+  await expect(arm).not.toHaveAttribute('aria-disabled', 'true');
+  if ((await arm.getAttribute('aria-pressed')) !== 'true') await arm.click();
+  await expect(arm).toHaveAttribute('aria-pressed', 'true');
+  const record = page.getByTestId('transport-record');
+  await expect(record).not.toHaveAttribute('aria-disabled', 'true');
+  await record.click();
+  await expect(record).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('project.close')?.enabled ?? false)).toBe(true);
+  await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('project.close')!.click());
+  const leave = page.locator('dialog[open][data-testid="leave-dialog"]');
+  await expect(leave).toBeVisible();
+  // A few recorded seconds, as the body says them (the engine's durable frames).
+  await expect.poll(async () => Number(((await leave.locator('.bd p b.mono').textContent()) ?? '0:00').split(':')[1]), { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
+  await pair('close-question', 'arrange', 'dialogs.png', 'The close question while Vox Lead records (Project > Close: the title asks, the body names the track and how long it has recorded, Keep recording first and focused, then Stop and close)');
+  // Stop and close: the take is committed and the project closes, to the start view.
+  await leave.getByTestId('leave-dialog-stop').click();
 }
 
 // m5c-ui-clips-automation's states beside the arrange review's shots (UI
@@ -712,23 +873,25 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('output-menu')).toHaveCount(0);
 
-    // Remove Bus on the selected Delay, which has a send and a bus routed to it: the confirmation names them.
+    // Remove Bus on the selected Delay, which has a send and a bus routed to it: not asked
+    // (m5c-ui-feedback-window); the done message names them and offers Undo, pressed after the shot.
     await page.getByTestId('mixer-strip-bus-bus_fid_delay').locator('.scale').click();
     await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('mixer.bus.remove')!.click());
-    const confirm = page.locator('dialog[open][data-testid="confirm-dialog"]');
-    await expect(confirm).toBeVisible();
-    await shootWindow('bus-remove-confirm.app.png');
-    notes.push(`The confirmation of Remove Bus on Delay (Vox Lead's send goes, Verb is rerouted to the master) is ${locale}/bus-remove-confirm.app.png, the app's alone: the mockup has no such dialog.`);
-    await confirm.getByTestId('confirm-cancel').click();
-    await expect(confirm).toHaveCount(0);
+    const removed = page.locator('[data-testid="toast"][data-kind="done"]').filter({ has: page.getByTestId('toast-action') });
+    await expect(removed).toBeVisible();
+    await shootWindow('bus-remove-message.app.png');
+    fs.writeFileSync(path.join(dir, 'bus-remove-message.side-by-side.png'), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(UX_REVIEW, 'mix-ai', 'shots', 'feedback-a.png'))), decodePng(fs.readFileSync(path.join(dir, 'bus-remove-message.app.png'))))));
+    notes.push(`The message of Remove Bus on Delay (Vox Lead's send went, Verb now outputs to the master) with Undo, at the project zone's lower edge, is ${locale}/bus-remove-message.app.png; ${locale}/bus-remove-message.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/feedback-a.png (left), whose done message (the green one, with its Undo button) is this kind; the arrange review's dialogs.png draws a removal's own message ("已移除音軌「Vox Lead」", with what went and 復原). The mix-ai dialogs' question for removing a bus is not built (UI redesign 11.1, "What is not asked").`);
+    await removed.getByTestId('toast-action').click();
+    await expect(page.getByTestId('mixer-strip-bus-bus_fid_delay')).toBeVisible();
 
     // Back as before: Inserts lit alone (Inserts lit drops Sends, the earliest; Routing pressed again turns it off), the bus selection cleared, the five commands taken back.
     await racks.getByTestId('rack-inserts').click();
     await racks.getByTestId('rack-routing').click();
     await expect(racks.locator('button[aria-pressed="true"]')).toHaveCount(1);
     await page.keyboard.press('Escape');
-    // One command.execute was one revision; the disabled routing sent none.
-    expect((await engine.call('session.inspect')).revisions).toBe(before + 1);
+    // One command.execute was one revision, the removal and its Undo two more; the disabled routing sent none.
+    expect((await engine.call('session.inspect')).revisions).toBe(before + 3);
     await engine.call('session.undo');
     await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
   } finally {
@@ -1023,10 +1186,14 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
       await page.keyboard.press('ControlOrMeta+KeyK');
       await expect(page.getByTestId('repeat-dialog')).toBeVisible();
       await expect(page.getByTestId('repeat-count')).toBeFocused();
+      // Three copies, as the arrange review's dialog draws it.
+      await page.getByTestId('repeat-count').fill('3');
+      await expect(page.getByTestId('repeat-range')).toBeVisible();
       await page.mouse.move(VIEW.width - 2, 1);
       await painted(page);
       fs.writeFileSync(path.join(dir, 'repeat-dialog.app.png'), await page.screenshot());
-      notes.push(`The repeat dialog (Ctrl+K on the selected clip) is ${locale}/repeat-dialog.app.png, the app's alone: the mockup has no such dialog.`);
+      fs.writeFileSync(path.join(dir, 'repeat-dialog.side-by-side.png'), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(UX_REVIEW, 'arrange', 'shots', 'dialogs.png'))), decodePng(fs.readFileSync(path.join(dir, 'repeat-dialog.app.png'))))));
+      notes.push(`The repeat dialog (Ctrl+K on the selected clip, three copies: the stepper, the strip of the clip and its copies, where they go, and "Repeat 3 times") is ${locale}/repeat-dialog.app.png; ${locale}/repeat-dialog.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/dialogs.png (left; its first dialog, "重複「Chorus A · take 3」"). The redesign mockup has no such dialog, and the review's mockup is Chinese only.`);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('repeat-dialog')).toBeHidden();
 
@@ -1216,7 +1383,11 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // m5c-ui-start-projects' states beside the arrange mockup's shots: the
     // project menu, then Close Project and the start view (last, as it
     // leaves the session).
-    await startProjectStates(page, dir, locale, notes);
+    // Between the two, m5c-ui-feedback-window's states beside the mix-ai and
+    // arrange reviews' shots: the messages, the disconnect banner, About and
+    // the close question while recording, whose Stop and close leaves the
+    // session; then, on the start view, the missing project's question.
+    await startProjectStates(page, dir, locale, notes, () => feedbackStates(page, dir, locale, notes));
 
     const entry: LocaleReport = { locale, comparison, regions, extra, notes };
     report.locales.push(entry);

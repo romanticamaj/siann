@@ -419,11 +419,23 @@ test('no labelled control overflows or wraps its label in any locale at either w
     }, locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     // A toast in this locale (a toast keeps the locale it was raised in).
-    await page.evaluate((message) => {
-      const toasts = (window as unknown as { __siannToasts?: { push(m: string): number } }).__siannToasts;
+    // And the new kinds (m5c-ui-feedback-window): a removal's done message
+    // with Undo and an error with its detail, in this locale's words.
+    const tr = translator(locale as Locale);
+    await page.evaluate(({ message, removed, undo, error, detail }) => {
+      type Options = { kind?: string; detail?: string; action?: { label(locale: string): string; run(): void } };
+      const toasts = (window as unknown as { __siannToasts?: { push(m: string, reword?: undefined, options?: Options): number } }).__siannToasts;
       if (!toasts) throw new Error('window.__siannToasts is missing (SIANN_SHELL_TEST=1)');
-      toasts.push(message);
-    }, planArrivedMessage(locale as Locale, { steps: MIX_PASS.length }));
+      toasts.push(message, undefined, { kind: 'assistant' });
+      toasts.push(removed, undefined, { kind: 'done', action: { label: () => undo, run: () => undefined } });
+      toasts.push(error, undefined, { kind: 'error', detail });
+    }, {
+      message: planArrivedMessage(locale as Locale, { steps: MIX_PASS.length }),
+      removed: tr('removed.tracks', { count: 2 }),
+      undo: tr('toast.undo'),
+      error: tr('toast.engineBackMoved'),
+      detail: tr('toast.detailsInAbout'),
+    });
     await expect(page.getByTestId('toast').last()).toBeVisible();
     // The time format menu, open, in this locale.
     await page.getByTestId('position-display').click({ button: 'right' });
@@ -659,7 +671,7 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
     await locale(next);
     await check('recording question', next);
   }
-  await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+  await page.locator('.setup-confirm').getByTestId('setup-confirm-1').click();
   await page.getByTestId('setup-close').click();
   await page.getByTestId('transport-stop').click();
   await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
@@ -787,7 +799,7 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
       const segment = document.querySelector<HTMLElement>('[data-part=status-device]')!;
       const box = segment.getBoundingClientRect();
       const bar = segment.closest<HTMLElement>('.statusbar')!.getBoundingClientRect();
-      const parts = [...segment.querySelectorAll<HTMLElement>(figures ? '.tag, b, [data-testid=latency]' : '.tag'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns], .about-tail')];
+      const parts = [...segment.querySelectorAll<HTMLElement>(figures ? '.tag, b, [data-testid=latency]' : '.tag'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns], [data-testid=source-link], [data-testid=about]')];
       if (!segment.querySelector('.tag')) out.push('no tag');
       for (const el of parts) {
         const r = el.getBoundingClientRect();
@@ -919,7 +931,7 @@ test('the status bar with dropouts and the No input tag holds its parts and keep
           else if (r.left < within.left - 0.5 || r.right > within.right + 0.5) out.push(`the tag ${text(tag)} ${Math.round(r.left)}..${Math.round(r.right)} leaves the segment ${Math.round(within.left)}..${Math.round(within.right)}`);
           if (tag.scrollWidth > tag.clientWidth || range.getBoundingClientRect().width > r.width + 0.5 || range.getClientRects().length !== 1) out.push(`the tag ${text(tag)} is cut`);
         }
-        for (const el of bar.querySelectorAll<HTMLElement>('[data-testid=xruns], .about-tail')) {
+        for (const el of bar.querySelectorAll<HTMLElement>('[data-testid=xruns], [data-testid=source-link], [data-testid=about]')) {
           const r = el.getBoundingClientRect();
           const parent = el.parentElement!.getBoundingClientRect();
           if (r.width === 0) out.push(`${text(el)} has no width`);
@@ -928,7 +940,7 @@ test('the status bar with dropouts and the No input tag holds its parts and keep
         if (!bar.querySelector('.xruns-warn')) out.push('no dropouts');
         if (roomy) {
           // Whole: no text is wider than its box, and the kind is shown.
-          for (const el of bar.querySelectorAll<HTMLElement>('.about-summary, [data-part=status-device], [data-part=status-device] .lead, [data-part=status-xruns]')) {
+          for (const el of bar.querySelectorAll<HTMLElement>('[data-part=status-saved], [data-part=status-device], [data-part=status-device] .lead, [data-part=status-xruns]')) {
             const range = document.createRange();
             range.selectNodeContents(el);
             if (el.scrollWidth > el.clientWidth || range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.5) out.push(`${text(el)} is shortened with room in the bar`);
@@ -2320,6 +2332,21 @@ test('the pending takes dialog fits in every locale at either window size', asyn
       if (!inside) failures.push(`${locale} ${size.width}x${size.height}: the pending takes dialog leaves the window`);
     }
   }
+  // The question Discard asks (m5c-ui-feedback-window, fix round 2), in every locale at both sizes.
+  await page.locator('[data-testid^="pending-take-discard-"]').first().click();
+  const ask = page.locator('dialog[open][data-testid="discard-take"]');
+  await expect(ask).toBeVisible();
+  const ASK = 'dialog[open][data-testid="discard-take"] h3, dialog[open][data-testid="discard-take"] .ft .btn';
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await resize(size);
+      for (const entry of [...(await overflowing(ASK)), ...(await wrapped('dialog[open][data-testid="discard-take"] .ft .btn'))]) failures.push(`${locale} ${size.width}x${size.height} (discard question): ${entry}`);
+    }
+  }
+  await ask.getByTestId('discard-take-0').click();
+  await expect(ask).toHaveCount(0);
   expect(failures).toEqual([]);
 });
 
@@ -2447,10 +2474,10 @@ test('Record, the In row while a recording commits and the toast of a continued 
   await expect(page.getByTestId('inspector-input')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('toast')).toHaveCount(1);
   // The toast goes by itself: its text is raised again in each locale below.
-  const english = await page.getByTestId('toast').locator('.toast-text').textContent();
+  const english = await page.getByTestId('toast').getByTestId('toast-message').textContent();
   const gap = /(\d+) ms/.exec(english ?? '')?.[1];
   expect(gap, english ?? '').toBeTruthy();
-  const CONTROLS = '[data-part=transport-record], .irow .pick, .toast, .toast-text';
+  const CONTROLS = '[data-part=transport-record], .irow .pick, .toast, .toast .tx';
   const failures: string[] = [];
   for (const locale of LOCALES) {
     await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
@@ -3205,3 +3232,270 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
   expect(failures).toEqual([]);
 });
 
+
+// m5c-ui-feedback-window, fix round 1 (UI redesign 11.1 "Contrast and size",
+// 11.2; acceptance 3's e2e sample): in the fidelity session at 1440x900, with
+// every zone shown, the window's text that carries meaning reads at 4.5:1 or
+// more on what it is drawn on, and its Chinese text is at least 11 px. Left
+// out, as 11.1 lets them: what is disabled, a display value's separators and
+// an empty locator's dash (decoration), an empty insert slot's +, a strip's
+// name tag (on the track's colour, which the computed styles do not see), a
+// muted track's header and strip (the mute's dimming is its signal), and the
+// shared .msr rule of M, S, R and e, which shell.css never restates. The
+// sample names the rows the review measured, so the scan is never empty.
+test('the window\'s meaningful text reads at 4.5:1 and its Chinese text at 11 px or more (an e2e sample, en and zh-TW)', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-contrast-'));
+  const sessionDir = prepareBundle(scratch);
+  const SAMPLE = ['.lcd .lbl', '[data-testid=track-count]', '.th .idx', '.th .r2 .pan', '.zone-lower .tabs .tab:not(.on)', '.zone-right .p-head .tab:not(.on)', '.statusbar .devseg', '[data-part=status-xruns]', '.z-head .k', '.zone-lower .tabs kbd'];
+  const failures: string[] = [];
+  for (const language of ['zh-TW', 'en-US']) {
+    await app?.close().catch(() => undefined);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, `user-data-${language}`), languages: [language] });
+    page = await app.firstWindow();
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await layOut(SIZES[0]!, ['left', 'lower', 'right']);
+    await expect(page.getByTestId('xruns')).toBeVisible();
+    for (const selector of SAMPLE) await expect(page.locator(selector).first(), selector).toBeVisible();
+    const found = await page.evaluate((sample) => {
+      type Rgba = [number, number, number, number];
+      const parse = (value: string): Rgba => {
+        if (value === 'transparent') return [0, 0, 0, 0];
+        const [r = 0, g = 0, b = 0, a = 1] = (value.match(/[\d.]+/g) ?? []).map(Number);
+        return [(r / 255) * a, (g / 255) * a, (b / 255) * a, a];
+      };
+      const over = (src: Rgba, dst: Rgba): Rgba => src.map((c, i) => c + dst[i]! * (1 - src[3])) as Rgba;
+      const fade = (c: Rgba, o: number): Rgba => c.map((v) => v * o) as Rgba;
+      const ratio = (el: Element) => {
+        const chain: Element[] = [];
+        for (let at: Element | null = el; at; at = at.parentElement) chain.push(at);
+        const drawn = (withText: boolean): Rgba => {
+          let inside: Rgba = withText ? parse(getComputedStyle(el).color) : [0, 0, 0, 0];
+          for (const at of chain) {
+            const style = getComputedStyle(at);
+            inside = fade(over(inside, parse(style.backgroundColor)), Number(style.opacity));
+          }
+          return over(inside, [1, 1, 1, 1]);
+        };
+        const luminance = ([r, g, b]: Rgba) => {
+          const [lr, lg, lb] = [r, g, b].map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * lr! + 0.7152 * lg! + 0.0722 * lb!;
+        };
+        const [a, b] = [luminance(drawn(true)), luminance(drawn(false))];
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      };
+      const EXEMPT = '[disabled], [aria-disabled="true"], .lcd .val > em, .lcd .loc > em, .slot.empty, .nametag, .th.muted, .strip.muted, .msr';
+      const out: string[] = [];
+      const sampled = new Set<string>();
+      for (const el of document.querySelectorAll('body *')) {
+        const text = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? '').join('').trim();
+        if (!text || el.getClientRects().length === 0 || el.closest(EXEMPT)) continue;
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 || box.bottom < 0 || box.top > window.innerHeight || box.right < 0 || box.left > window.innerWidth) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility === 'hidden') continue;
+        for (const selector of sample) if (el.matches(selector)) sampled.add(selector);
+        const name = `${el.tagName.toLowerCase()}${(el as HTMLElement).dataset.testid ? `[data-testid=${(el as HTMLElement).dataset.testid}]` : ''}.${String(el.className).trim().split(/\s+/).join('.')} "${text.slice(0, 24)}"`;
+        const contrast = ratio(el);
+        if (contrast < 4.5) out.push(`${name}: contrast ${contrast.toFixed(2)} under 4.5`);
+        if (/[\u3400-\u9fff]/.test(text) && parseFloat(style.fontSize) < 11) out.push(`${name}: ${style.fontSize} under 11px`);
+      }
+      for (const selector of sample) if (!sampled.has(selector)) out.push(`the sample ${selector} was not measured`);
+      return out;
+    }, SAMPLE);
+    for (const entry of found) failures.push(`${language}: ${entry}`);
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-feedback-window, fix round 1 (UI redesign 11.1 "Messages", "The
+// disconnect banner", "What is asked", "The status bar and About"; agent
+// rules, test matrix rule 3): the feature's controls fit in en, zh-Hant,
+// zh-Hans and the pseudo-locale at 1440x900 and 1024x700: Recent messages,
+// About with its rows and its language select, the disconnect banner (its
+// title, sentence, Retry now and Details), the close question while
+// recording and the missing project's question. On the way, the user path of
+// closing a project while it records: Enter on Stop and close does nothing,
+// Escape keeps recording, Stop and close stops it and closes the project.
+test('Recent messages, About, the disconnect banner, the close question while recording and the missing project fit in every locale at either window size', async () => {
+  test.setTimeout(480_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-feedback-'));
+  const sessionDir = seedBundle(path.join(scratch, 'run'), [
+    { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+    { id: 'trk_keys', name: 'Keys' },
+  ]);
+  const userData = path.join(scratch, 'user-data');
+  fs.mkdirSync(userData, { recursive: true });
+  // A recent project whose folder is gone, for the missing project's question.
+  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(scratch, 'Gone', 'Gone Song.siann'), openedAt: null }] }));
+  // A long wait before the shell starts a stopped engine again, so the banner's countdown holds still.
+  app = await launchApp({ sessionDir, userData, languages: ['en-US'], audio: FAKE_INPUT, backoffMs: 600_000 });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const failures: string[] = [];
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const check = async (what: string, fits: string, lines: string) => {
+    for (const next of LOCALES) {
+      await locale(next);
+      for (const size of SIZES) {
+        await layOut(size);
+        for (const entry of [...(await overflowing(fits)), ...(await wrapped(lines))]) failures.push(`${what} ${next} ${size.width}x${size.height}: ${entry}`);
+        // Nothing of it leaves the window.
+        const out = await page.locator(fits).evaluateAll((els) =>
+          els.filter((el) => el.getClientRects().length > 0).flatMap((el) => {
+            const r = el.getBoundingClientRect();
+            return r.left < -0.5 || r.right > window.innerWidth + 0.5 || r.bottom > window.innerHeight + 0.5 ? [`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 30)}" leaves the window`] : [];
+          }),
+        );
+        for (const entry of out) failures.push(`${what} ${next} ${size.width}x${size.height}: ${entry}`);
+      }
+    }
+    await locale('en');
+    await layOut(SIZES[0]!);
+  };
+
+  // Recent messages, with a message of each kind and a detail.
+  await page.evaluate(({ removed, error, detail }) => {
+    const toasts = (window as unknown as { __siannToasts: { push(m: string, reword?: undefined, options?: { kind?: string; detail?: string }): number } }).__siannToasts;
+    toasts.push(removed, undefined, { kind: 'done' });
+    toasts.push(error, undefined, { kind: 'error', detail });
+  }, { removed: translator('en')('removed.tracks', { count: 2 }), error: translator('en')('toast.engineBackMoved'), detail: 'invalid_state' });
+  await page.getByTestId('messages-button').click();
+  await expect(page.getByTestId('message-list')).toBeVisible();
+  await check('Recent messages', '.message-list, .message-list .mh', '.message-list .mh, .message-list .mi > small');
+  // Escape closes it, whatever has the focus (fix round 2: the focus stays on the Messages button).
+  await page.getByTestId('messages-button').focus();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('message-list')).toHaveCount(0);
+
+  // The messages clear the event display's zoom control (fix round 2): no
+  // message's box meets the zoomer's, in any locale at either size.
+  await page.evaluate(({ removed, undo }) => {
+    type Options = { kind?: string; action?: { label(locale: string): string; run(): void } };
+    const toasts = (window as unknown as { __siannToasts: { push(m: string, reword?: undefined, options?: Options): number } }).__siannToasts;
+    toasts.push(removed, undefined, { kind: 'error', action: { label: () => undo, run: () => undefined } });
+  }, { removed: translator('en')('removed.tracks', { count: 2 }), undo: translator('en')('toast.undo') });
+  await expect(page.locator('.zone-project .zoomer')).toBeVisible();
+  // Measured at rest: a message slides in from below (1.6).
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations()).filter((a) => a.playState === 'running').length)).toBe(0);
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      await layOut(size);
+      const met = await page.evaluate(() => {
+        const zoomer = document.querySelector('.zone-project .zoomer')!.getBoundingClientRect();
+        const toasts = [...document.querySelectorAll<HTMLElement>('.toasts .toast')].filter((el) => el.getClientRects().length > 0);
+        if (toasts.length === 0) return ['no message shown'];
+        return toasts.flatMap((el) => {
+          const r = el.getBoundingClientRect();
+          const meets = r.left < zoomer.right && r.right > zoomer.left && r.top < zoomer.bottom && r.bottom > zoomer.top;
+          return meets ? [`the message "${(el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.left)},${Math.round(r.top)}..${Math.round(r.right)},${Math.round(r.bottom)} meets the zoomer ${Math.round(zoomer.left)},${Math.round(zoomer.top)}..${Math.round(zoomer.right)},${Math.round(zoomer.bottom)}`] : [];
+        });
+      });
+      for (const entry of met) failures.push(`the messages and the zoomer ${next} ${size.width}x${size.height}: ${entry}`);
+    }
+  }
+  await locale('en');
+  await layOut(SIZES[0]!);
+  while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
+
+  // About: the version, the engine with its short commit, the licence, the source, the language select; then the diagnostics, opened.
+  await page.getByTestId('about').click();
+  await expect(page.getByTestId('about-panel')).toBeVisible();
+  await check('About', '.about-panel h3, .about-panel .kv2 > span, .about-panel .kv2 > b, .about-panel select, .about-panel .about-diag > summary, .about-panel .ft .btn', '.about-panel h3, .about-panel .kv2 > span, .about-panel .about-diag > summary, .about-panel .ft .btn');
+  await page.locator('.about-panel .about-diag > summary').click();
+  await expect(page.getByTestId('about-copy')).toBeVisible();
+  await check('About\'s diagnostics', '.about-panel .about-diag .kv2 > span, .about-panel .about-diag .kv2 > b, .about-panel .about-diag .btn', '.about-panel .about-diag .kv2 > span, .about-panel .about-diag .btn');
+  await page.locator('.about-panel .about-diag > summary').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('about-panel')).toBeHidden();
+
+  // The disconnect banner: the engine stops; the shell waits before the next start.
+  const pid = await app.evaluate(() => (globalThis as unknown as { __siannShell: { pid(): number | null } }).__siannShell.pid());
+  process.kill(pid!);
+  await expect(page.getByTestId('connection-banner')).toBeVisible();
+  await expect(page.getByTestId('connection-banner-seconds')).toBeVisible();
+  await check('the disconnect banner', '.shell-banner > .banner, .shell-banner > .banner .btn, [data-testid=connection-banner-title]', '.shell-banner > .banner .btn, [data-testid=connection-banner-title]');
+  await page.getByTestId('connection-retry').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: 60_000 });
+  await expect(page.getByTestId('connection-banner')).toHaveCount(0);
+
+  // Closing while recording: the question, and its keys.
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
+  await page.getByTestId('track-record-trk_vox').click();
+  await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('transport-record').click();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  const closeProject = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('project.close')?.enabled ?? false)).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('project.close')!.click());
+  };
+  await closeProject();
+  const leave = page.locator('dialog[open][data-testid="leave-dialog"]');
+  await expect(leave).toBeVisible();
+  // The mockup's question: the body names the track that records and, in b.mono, how long it has
+  // recorded, in the language in use; Keep recording, the primary, comes first, then Stop and close.
+  for (const [next, said] of [['en', /^Vox Lead has recorded \d+:\d\d\. Closing stops the recording first/], ['zh-Hant', /^Vox Lead 已經錄了 \d+:\d\d。關閉前會先停止/]] as const) {
+    await locale(next);
+    await expect(leave.locator('.bd p').first()).toHaveText(said);
+    await expect(leave.locator('.bd p b.mono')).toHaveText(/^\d+:\d\d$/);
+  }
+  await locale('en');
+  // The time is the recording's, and goes on while the question is up.
+  await expect.poll(async () => Number((await leave.locator('.bd p b.mono').innerText()).split(':')[1]), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+  expect(await leave.locator('.ft .btn').evaluateAll((buttons) => buttons.map((b) => `${b.getAttribute('data-testid')}:${b.className}`))).toEqual(['leave-dialog-keep:btn primary', 'leave-dialog-stop:btn']);
+  const [keepBox, stopBox] = [await leave.getByTestId('leave-dialog-keep').boundingBox(), await leave.getByTestId('leave-dialog-stop').boundingBox()];
+  expect(keepBox!.x).toBeLessThan(stopBox!.x);
+  // Keep recording is the default and has the focus; Stop and close cannot be undone.
+  await expect(leave.getByTestId('leave-dialog-keep')).toBeFocused();
+  await expect(leave.getByTestId('leave-dialog-stop')).toHaveAttribute('data-unsafe', 'true');
+  await check('the close question', 'dialog[open].dlg.ask h3, dialog[open].dlg.ask .ft .btn', 'dialog[open].dlg.ask .ft .btn');
+  // Enter on Stop and close does nothing: the question stays and the recording goes on.
+  await leave.getByTestId('leave-dialog-stop').focus();
+  await page.keyboard.press('Enter');
+  await expect(leave).toBeVisible();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  // Escape is Keep recording.
+  await page.keyboard.press('Escape');
+  await expect(leave).toHaveCount(0);
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  // Stop and close, pressed: the recording stops, its take is kept, the project closes.
+  await closeProject();
+  await expect(leave).toBeVisible();
+  await leave.getByTestId('leave-dialog-stop').click();
+  await expect(page.getByTestId('start-view')).toBeVisible({ timeout: 30_000 });
+
+  // The missing project's question, from Enter on its row.
+  const missingRow = page.locator('[data-testid^="start-recent-"].missing').first();
+  await missingRow.click();
+  await page.keyboard.press('Enter');
+  const missing = page.locator('dialog[open][data-testid="missing-project"]');
+  await expect(missing).toBeVisible();
+  await check('the missing project', 'dialog[open].dlg.ask h3, dialog[open].dlg.ask .ft .btn', 'dialog[open].dlg.ask .ft .btn');
+  // As the arrange mockup's dialogs draw it (fix round 2): one row, Remove
+  // from list at its start, Cancel beside Locate folder… at its end; no
+  // button drawn as the start view's card. (The pseudo-locale's long words may
+  // wrap the row, which the fit check above allows.)
+  for (const next of ['en', 'zh-Hant', 'zh-Hans']) {
+    await locale(next);
+    const row = await missing.evaluate((dialog) => {
+      const [remove, cancel, locate] = [0, 1, 2].map((i) => dialog.querySelector<HTMLElement>(`[data-testid="missing-project-${i}"]`)!.getBoundingClientRect());
+      const ft = dialog.querySelector<HTMLElement>('.ft')!.getBoundingClientRect();
+      const gap = parseFloat(getComputedStyle(dialog.querySelector('.ft')!).columnGap) || 0;
+      const out: string[] = [];
+      if (Math.abs(remove!.top - cancel!.top) > 1 || Math.abs(cancel!.top - locate!.top) > 1) out.push(`not one row: ${Math.round(remove!.top)}, ${Math.round(cancel!.top)}, ${Math.round(locate!.top)}`);
+      if (remove!.width > ft.width / 2) out.push(`Remove from list is ${Math.round(remove!.width)} px wide`);
+      if (cancel!.left - remove!.right < gap + 8) out.push('Cancel sits by Remove from list');
+      if (locate!.left - cancel!.right > gap + 1) out.push(`Cancel is ${Math.round(locate!.left - cancel!.right)} px from Locate folder…`);
+      return out;
+    });
+    for (const entry of row) failures.push(`the missing project ${next}: ${entry}`);
+  }
+  await locale('en');
+  await missing.getByTestId('missing-project-1').click();
+  await expect(missing).toHaveCount(0);
+  expect(failures).toEqual([]);
+});

@@ -25,8 +25,10 @@ export function moveSelection(count: number, index: number, delta: 1 | -1): numb
   return Math.min(count - 1, Math.max(0, index + delta));
 }
 
-export function enterAction(row: RecentProject): 'open' | 'menu' {
-  return row.missing ? 'menu' : 'open';
+// Enter or a double click: a missing row opens the missing project's
+// question (m5c-ui-feedback-window), any other opens.
+export function enterAction(row: RecentProject): 'open' | 'missing' {
+  return row.missing ? 'missing' : 'open';
 }
 
 // Open and Show in File Manager where they can run; Remove from list always.
