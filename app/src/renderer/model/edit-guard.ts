@@ -25,8 +25,9 @@ const TRACK_OPS = new Set(['track.add', 'track.remove', 'track.rename', 'track.s
 // main too; a plugin's editor window, the registry and an approval do not.
 // A media's rename and removal (m5b-ui-media) commit onto main as
 // track.rename does.
-// So does the project's name (m5c-ui-export).
-const OTHER_OPS = new Set(['session.rename', 'media.import', 'media.rename', 'media.remove', 'transport.record', 'plugin.instantiate', 'plugin.insert', 'plugin.remove', 'plugin.set_bypass']);
+// So does the project's name (m5c-ui-export), and the master's M
+// (m6c-ui-master-channel); the master fader is a gesture and stays.
+const OTHER_OPS = new Set(['session.rename', 'media.import', 'media.rename', 'media.remove', 'transport.record', 'plugin.instantiate', 'plugin.insert', 'plugin.remove', 'plugin.set_bypass', 'master.set_mute']);
 
 // Automation's lane commands (m6a-ui-automation) commit onto main: R and every
 // edit of a lane. automation.arm commits nothing and stays.

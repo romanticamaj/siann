@@ -413,7 +413,9 @@ test('without features.masterGain, master.set_gain or the gesture methods the ma
     const [, column] = elements(find(master, byClass('fad')));
     assertEmptyBox(column!, 'the master fader column');
     assert.deepEqual(elements(find(master, byClass('readout'))).map(sig), ['button.pk']);
-    assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-buttons', 'strip-master-edit', 'strip-master-fader-area', 'strip-master-inserts', 'strip-master-loudness', 'strip-master-meter', 'strip-master-mute', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
+    // The no-master fixture is an engine before the master channel: no M and no rack either (m6c-ui-master-channel).
+    const channel = caps === noMaster ? [] : ['strip-master-inserts', 'strip-master-mute'];
+    assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-buttons', 'strip-master-edit', 'strip-master-fader-area', 'strip-master-loudness', 'strip-master-meter', 'strip-master-name', 'strip-master-readout', 'strip-master-scale', ...channel].sort());
   }
 });
 
@@ -731,7 +733,7 @@ test('the ids are the mockup\'s minus the pending parts\', and no pending id is 
   }
   const master = find(root, (el) => classes(el).includes('master'));
   assert.deepEqual(appIds(master, 'master'), mockupIds(mockupMaster()).filter((id) => !pending(id)));
-  assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-cap', 'strip-master-fader', 'strip-master-fader-area', 'strip-master-loudness', 'strip-master-meter', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
+  assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-buttons', 'strip-master-cap', 'strip-master-edit', 'strip-master-fader', 'strip-master-fader-area', 'strip-master-inserts', 'strip-master-loudness', 'strip-master-meter', 'strip-master-mute', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
   // The mixer itself.
   assert.equal(find(root, byClass('mixer')).attrs['data-part'], 'mixer');
   // Nothing else carries an id the manifest has pending.

@@ -14,7 +14,9 @@
 // under SIANN_SHELL_TEST=1) are handed to index.tsx through onMeterHooks.
 //
 // e on a track strip (m5b-ui-editor-channel) is lit while the Channel zone
-// shows its track (channelTrackId) and reports a press to onEditChannel. The
+// shows its track (channelTrackId) and reports a press to onEditChannel; the
+// master's e (m6c-ui-master-channel) is lit by masterEditLit and reports to
+// onEditMaster. The
 // Channel zone draws its strip's meter with a MeterBoard of its own over the
 // same MeterStore (ChannelZone.tsx); useMeterBoard mounts either.
 //
@@ -96,6 +98,9 @@ export interface MixerProps {
   // The track the Channel zone shows while it is shown (its strip's e is lit), and e's press.
   readonly channelTrackId?: string | null;
   readonly onEditChannel?: (trackId: string) => void;
+  // The master's e (m6c-ui-master-channel): lit while the zone shows the master, and its press.
+  readonly masterEditLit?: boolean;
+  readonly onEditMaster?: () => void;
 }
 
 // Mounts a meter board on its container and canvas while both exist, feeds it
@@ -148,7 +153,7 @@ function bothHooks(strips: MeterTestHooks, master: MeterTestHooks): MeterTestHoo
 }
 const NO_SELECTION = { subscribe: () => () => undefined, getSnapshot: () => null, set: () => undefined };
 
-export function Mixer({ client, gestures, realtime, selectedTrackId = null, selectedTrackIds, onSelectTrack, onMeterHooks, racks, meterStore, busSelection, channelTrackId = null, onEditChannel, onAddBus }: MixerProps) {
+export function Mixer({ client, gestures, realtime, selectedTrackId = null, selectedTrackIds, onSelectTrack, onMeterHooks, racks, meterStore, busSelection, channelTrackId = null, onEditChannel, masterEditLit = false, onEditMaster, onAddBus }: MixerProps) {
   const t = useT();
   const can = useCapabilities();
   const guard = useEditGuard();
@@ -259,7 +264,7 @@ export function Mixer({ client, gestures, realtime, selectedTrackId = null, sele
       </MetersContext.Provider>
       {hasMaster ? (
         <MetersContext.Provider value={masterBoard}>
-          <MasterStrip client={client} gestures={gestures} racks={shown} />
+          <MasterStrip client={client} gestures={gestures} racks={shown} editLit={masterEditLit} onEdit={onEditMaster} />
         </MetersContext.Provider>
       ) : null}
       <canvas className="master-meters" data-testid="master-meters" ref={masterCanvas} aria-hidden="true" />

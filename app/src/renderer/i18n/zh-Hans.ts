@@ -1082,6 +1082,8 @@ export const zhHans: Catalog = {
   'step.setBusPan': '将总线 {bus} 的声像设为 {pan}',
   'step.muteBus': '将总线 {bus} 静音',
   'step.unmuteBus': '取消总线 {bus} 的静音',
+  'step.muteMaster': '将主输出静音',
+  'step.unmuteMaster': '取消主输出的静音',
   'step.soloBus': '独奏总线 {bus}',
   'step.unsoloBus': '取消总线 {bus} 的独奏',
   'step.routeBus': '将总线 {bus} 输出到 {target}',

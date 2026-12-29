@@ -30,6 +30,7 @@ export function refsOf(step: Record<string, unknown>): string[] {
   if (op.startsWith('media.') && id('mediaId')) out.push(`media:${id('mediaId')}`);
   if (op.startsWith('plugin.') && id('slotId')) out.push(`plugin_slot:${id('slotId')}`);
   if (op === 'plugin.insert' && id('trackId')) out.push(`track:${id('trackId')}`);
+  if (op === 'plugin.insert' && step.master === true) out.push('master:master');
   if (op.startsWith('bus.') && id('busId')) out.push(`bus:${id('busId')}`);
   if (op.startsWith('send.') && id('sendId')) out.push(`send:${id('sendId')}`);
   if (op.startsWith('master.')) out.push('master:master');
