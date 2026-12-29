@@ -73,12 +73,20 @@ export type PairingError = 'pairing_failed' | 'rate_limited' | 'lan_client_limit
 
 export type PairingResult =
   | { readonly ok: true; readonly token: string; readonly scope: string }
-  | { readonly ok: false; readonly code: PairingError };
+  // retryAfterSeconds: the Retry-After of a rate_limited answer, when it names whole seconds.
+  | { readonly ok: false; readonly code: PairingError; readonly retryAfterSeconds?: number };
 
 export type PairFetch = (
   url: string,
   init: { method: string; headers: Record<string, string>; body: string },
-) => Promise<{ status: number; json(): Promise<unknown> }>;
+) => Promise<{ status: number; json(): Promise<unknown>; headers?: { get(name: string): string | null } }>;
+
+// Retry-After as delay seconds (the engine sends no date): 1 to an hour, or nothing.
+function retryAfterSeconds(header: string | null | undefined): number | null {
+  if (typeof header !== 'string' || !/^\d{1,4}$/.test(header)) return null;
+  const seconds = Number(header);
+  return seconds >= 1 && seconds <= 3600 ? seconds : null;
+}
 
 const KNOWN: readonly PairingError[] = ['pairing_failed', 'rate_limited', 'lan_client_limit', 'bad_request'];
 
@@ -89,6 +97,7 @@ export async function pairWithEngine(fetch: PairFetch, page: PageLocation, code:
   if (name.trim() !== '') body.name = name.trim();
   let answer: unknown;
   let status: number;
+  let wait: number | null = null;
   try {
     const response = await fetch(`https://${page.host}/v0/pair`, {
       method: 'POST',
@@ -96,6 +105,7 @@ export async function pairWithEngine(fetch: PairFetch, page: PageLocation, code:
       body: JSON.stringify(body),
     });
     status = response.status;
+    wait = retryAfterSeconds(response.headers?.get('Retry-After'));
     answer = await response.json().catch(() => null);
   } catch {
     return { ok: false, code: 'unreachable' };
@@ -105,5 +115,6 @@ export async function pairWithEngine(fetch: PairFetch, page: PageLocation, code:
     return { ok: true, token: reply.token, scope: reply.scope };
   }
   const code_ = reply.error?.code;
-  return { ok: false, code: KNOWN.find((known) => known === code_) ?? 'pairing_failed' };
+  const failed = KNOWN.find((known) => known === code_) ?? 'pairing_failed';
+  return failed === 'rate_limited' && wait !== null ? { ok: false, code: failed, retryAfterSeconds: wait } : { ok: false, code: failed };
 }
