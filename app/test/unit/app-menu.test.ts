@@ -25,7 +25,7 @@ import { chordsOf } from '../../src/renderer/keys/chord-label';
 import { COMMAND_IDS, CommandRegistry, type CommandId } from '../../src/renderer/keys/commands';
 import { CUBASE_PRESET } from '../../src/renderer/keys/preset-cubase';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
-import { MENU_IDS, appMenuModel, menuScope, runMenuCommand } from '../../src/renderer/shell/app-menu';
+import { MENU_IDS, appMenuModel, localeOfMenuCommand, menuScope, runMenuCommand } from '../../src/renderer/shell/app-menu';
 
 // A catalog key this feature adds, read without the typed signature.
 const say = (t: unknown, key: string): string => (t as (k: string) => string)(key);
@@ -469,4 +469,46 @@ test('no menu item carries the Pool\'s command (m5b-ui-media: the Media tab repl
   for (const shell of [true, false]) {
     for (const menu of model('en', shell).menus) assert.ok(!commands(menu.items).some((item) => item.command === 'pool.open'), menu.id);
   }
+});
+
+// m5c-ui-feedback-window (UI redesign 11.1 "The status bar and About"; the
+// mix-ai `dialogs` mockup, "語言也在應用程式選單"): the language leaves the
+// status bar for About and a Language submenu of the application menu, a
+// radio item per language, effective at once. Cubase has no View menu, so it
+// is the Window menu's, before Minimize.
+test('Window > Language: a radio item per language, the current one checked, each named in its own language', () => {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const t = translator(locale);
+    const m = appMenuModel({ t, recent: RECENT, shell: true, can: capabilitySelector(FULL), locale });
+    const windowItems = m.menus.find((x) => x.id === 'window')!.items;
+    const language = windowItems.find((item) => item.type === 'submenu' && item.label === say(t, 'menu.language'));
+    assert.ok(language && language.type === 'submenu', locale);
+    assert.deepEqual(language.items, [
+      { type: 'radio', command: 'locale.zhHant', label: '繁體中文', checked: locale === 'zh-Hant' },
+      { type: 'radio', command: 'locale.zhHans', label: '简体中文', checked: locale === 'zh-Hans' },
+      { type: 'radio', command: 'locale.en', label: 'English', checked: locale === 'en' },
+    ]);
+    assert.deepEqual(windowItems.at(-1), { type: 'role', role: 'minimize', label: say(t, 'menu.minimize') });
+  }
+  assert.deepEqual(localeOfMenuCommand('locale.zhHans'), 'zh-Hans');
+  assert.deepEqual(localeOfMenuCommand('locale.en'), 'en');
+  assert.equal(localeOfMenuCommand('edit.undo'), null);
+});
+
+test('the shell builds a radio item for a language and accepts only well-formed ones', () => {
+  const sent: string[] = [];
+  const m = appMenuModel({ t: translator('en'), recent: RECENT, shell: true, can: capabilitySelector(FULL), locale: 'zh-Hant' });
+  const parsed = parseMenuModel(JSON.parse(JSON.stringify(m)));
+  assert.ok(parsed, 'the model with radio items parses');
+  const template = menuTemplate(parsed, { platform: 'win32', devtools: false, send: (command) => sent.push(command) }) as Array<Item & { type?: string; checked?: boolean }>;
+  const all = walk(template) as Array<Item & { type?: string; checked?: boolean }>;
+  const zh = all.find((i) => i.id === 'locale.zhHant')!;
+  assert.equal(zh.type, 'radio');
+  assert.equal(zh.checked, true);
+  assert.equal(all.find((i) => i.id === 'locale.en')!.checked, false);
+  all.find((i) => i.id === 'locale.en')!.click!(null, null, undefined);
+  assert.deepEqual(sent, ['locale.en']);
+  // A radio item with a checked flag that is not a boolean is refused.
+  const bad = { menus: [{ id: 'window', label: 'Window', items: [{ type: 'submenu', label: 'Language', items: [{ type: 'radio', command: 'locale.en', label: 'English', checked: 'yes' }] }] }] };
+  assert.equal(parseMenuModel(bad), null);
 });

@@ -619,3 +619,90 @@ test('--channel-zone-w is 148 px and new, the Channel zone\'s default size equal
   // The shared rules do not name it; the mockup of the mix-ai review does.
   assert.ok(!/--channel-zone-w/.test(UI_CSS), 'no shared rule names --channel-zone-w');
 });
+
+// m5c-ui-feedback-window (UI redesign 11.1 "Contrast and size"; the mix-ai
+// report's token list): --fs-cjk-min is 11 px and new, the four message kinds
+// name --ai, --ok, --warn and --err through --toast-info/-ok/-warn/-err, and
+// no earlier token changes. Text that means something reads at 4.5:1 or more
+// (WCAG 2.x relative luminance): --tx-hint on every background up to --bg-4,
+// --tx-2 on --bg-5 and --bg-selected; the app's own rules colour no text with
+// --tx-3 or --tx-4 outside the disabled and decorative ones listed here.
+// `.toast` is the one rule this feature adds to the shared stylesheets.
+function luminance(hex) {
+  const [r, g, b] = colour(hex).split(',').slice(0, 3).map(Number).map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test('the WCAG contrast of two colours', () => {
+  assert.equal(Math.round(contrast('#000000', '#FFFFFF') * 10) / 10, 21);
+  assert.equal(contrast('#777777', '#777777'), 1);
+});
+
+test('--fs-cjk-min is 11 px and new, the four message kinds alias the status colours, and no earlier token changed', () => {
+  const before = JSON.parse(read('test', 'fixtures', 'ui-tokens-before-cleanup.json')).tokens;
+  assert.match(TOKENS_CSS, /--fs-cjk-min:\s*calc\(11px \* var\(--scale\)\);/);
+  assert.ok(!('fs-cjk-min' in before), '--fs-cjk-min is new');
+  for (const [name, alias] of [['toast-info', 'ai'], ['toast-ok', 'ok'], ['toast-warn', 'warn'], ['toast-err', 'err']]) {
+    assert.match(TOKENS_CSS, new RegExp(`--${name}:\\s*var\\(--${alias}\\);`), `--${name} is var(--${alias})`);
+    assert.ok(!(name in before), `--${name} is new`);
+  }
+  assert.deepEqual(changedSince(before, tokens), []);
+});
+
+test('meaningful text reads at 4.5:1: --tx-hint on --bg-0 to --bg-4, --tx-2 on --bg-5 and --bg-selected', () => {
+  for (const bg of ['bg-0', 'bg-1', 'bg-2', 'bg-3', 'bg-4']) {
+    assert.ok(contrast(value('tx-hint'), value(bg)) >= 4.5, `--tx-hint on --${bg}: ${contrast(value('tx-hint'), value(bg)).toFixed(2)}`);
+  }
+  for (const bg of ['bg-5', 'bg-selected']) {
+    assert.ok(contrast(value('tx-2'), value(bg)) >= 4.5, `--tx-2 on --${bg}: ${contrast(value('tx-2'), value(bg)).toFixed(2)}`);
+  }
+});
+
+// The rules of shell.css that may still colour text --tx-3 or --tx-4: what is
+// disabled (WCAG's exception for inactive controls), a placeholder, and the
+// decorative units and separators the mockups draw in it. Each is a selector
+// fragment of the rule.
+const DIM_ALLOWED = [':disabled', '[aria-disabled="true"]', '::placeholder', '.off', '[readonly]', '.record-bars-unit', '.lcd .loc > em', '.lcd .cell.static .val', '.muted .nametag'];
+
+test('no rule of shell.css nor renderer code colours text --tx-3 or --tx-4 outside the short list', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const found = [];
+  for (const m of shell.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const selector = m[1].trim();
+    if (!/(^|[;\s])color:\s*var\(--tx-[34]\)/.test(m[2])) continue;
+    const parts = selector.split(',').map((s) => s.trim());
+    const bad = parts.filter((s) => !DIM_ALLOWED.some((ok) => s.includes(ok)));
+    if (bad.length) found.push(bad.join(', '));
+  }
+  assert.deepEqual(found, [], 'shell.css colours meaningful text dimmer than 4.5:1');
+  const tsx = walk(path.join(ROOT, 'app', 'src', 'renderer'), (f) => /\.tsx$/.test(f));
+  const styled = tsx.filter((f) => /color:\s*'var\(--tx-[34]\)'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(ROOT, f));
+  assert.deepEqual(styled, [], 'no component colours its text --tx-3 or --tx-4 inline');
+});
+
+test('.toast is the one rule m5c-ui-feedback-window adds to the shared stylesheets, in base.css with the kind\'s colour', () => {
+  const base = noComments(read('app', 'renderer', 'ui', 'base.css'));
+  const rule = /(^|\n)\.toast\s*\{([^}]*)\}/.exec(base);
+  assert.ok(rule, 'base.css has a .toast rule');
+  assert.match(rule[2], /var\(--k\)/, 'the kind colours it through --k');
+  // The old names went with ConfirmDialog and the old toast.
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  for (const gone of ['.confirm-dialog', '.toast-text', '.toast-close', '.toast-action']) assert.ok(!shell.includes(gone), `shell.css has no ${gone}`);
+  // The rest lives in shell.css under the feature's roots.
+  for (const root of ['.toasts', '.message-list', '.connection-banner', '.repeat-dialog']) assert.ok(shell.includes(root), `shell.css styles ${root}`);
+});
+
+test('a Chinese name on a canvas is drawn at --fs-cjk-min or more', () => {
+  assert.equal(value('fs-cjk-min').replace(/\s/g, ''), 'calc(11px*var(--scale))');
+  const timeline = read('app', 'src', 'renderer', 'timeline', 'TimelineCanvas.ts');
+  // The clip titles and the marker labels go through hanFont, which takes --fs-cjk-min for Han text.
+  assert.match(timeline, /import \{[^}]*\bhanFont\b[^}]*\} from '\.\.\/i18n\/han-font'/);
+  assert.ok(!timeline.includes("ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;"), 'no name font is a bare --fs-micro');
+});
