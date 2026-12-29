@@ -117,3 +117,22 @@ test('each message is a polite status (an error an alert) and never takes the fo
   assert.ok(!/autoFocus/.test(source), 'Toasts.tsx never auto-focuses');
   assert.equal(renderToStaticMarkup(<Toasts store={new ToastStore({ schedule: () => () => undefined })} />).includes('data-testid="toast"'), false);
 });
+
+// The assistant message has View (m5c-ui-feedback-window; the mix-ai mockup
+// feedback-a's "查看"): it opens the plan on the Plans tab.
+test('an arrival message has View, which shows that plan', () => {
+  const toasts = new ToastStore({ schedule: new FakeScheduler().schedule });
+  const plans = new PlanStore({ now: () => 0 });
+  const viewed: string[] = [];
+  announceArrivals(plans, toasts, () => 'en', undefined, (hash) => viewed.push(hash));
+  const hash = 'sha256:' + '7'.repeat(64);
+  plans.applyChanged({ schema: 'siann.event.v1', seq: '1', type: 'plan.changed', plan: hash, state: 'validated' });
+  plans.setStatus(planObject(hash, 'validated'));
+  const shown = toasts.getSnapshot()[0]!;
+  assert.equal(shown.kind, 'assistant');
+  assert.equal(shown.action?.label('en'), 'View');
+  assert.equal(shown.action?.label('zh-Hant'), '查看');
+  toasts.act(shown.id);
+  assert.deepEqual(viewed, [hash]);
+});
+

@@ -56,6 +56,8 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
 const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   // m5c-ui-feedback-window: the folded errors, the removals' counts, Repeat's range and button, the bar's saved words.
   'toast.fold': { count: 7 },
+  'toast.planApplied': { count: 7, title: '\u2068Lift\u2069' },
+  'toast.planAppliedSteps': { count: 7 },
   'removed.tracks': { count: 7 },
   'removed.clipCount': { count: 7 },
   'removed.laneCount': { count: 7 },

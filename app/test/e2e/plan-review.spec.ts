@@ -437,6 +437,32 @@ test('a partial apply says what happens to the rest, lands one history row "Appl
   await expect(page.getByTestId(`plan-undo-${hash8(sub.hash as string)}`)).toHaveCount(0);
 });
 
+// m5c-ui-feedback-window (UI redesign 11.1, "What is not asked"; feedback-a):
+// the assistant's message has View, which opens the plan on the Plans tab;
+// Apply is not asked about and raises one done message naming the plan and
+// its changes, whose Undo is the plan card's undo (plan.rollback).
+test('the arrival\'s View opens the plan; Apply raises a done message whose Undo rolls the plan back', async () => {
+  if ((await page.getByTestId('zone-right').getAttribute('data-visible')) === 'true') await page.getByTestId('zone-button-right').click();
+  await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'false');
+  const before = (await inspect()).documentHash as string;
+  const hash = (await (await agent('mix-assistant')).tool('submit_plan', { steps: STEPS, title: 'Lift the chorus' })).hash as string;
+  const arrived = page.getByTestId('toast').filter({ hasText: planArrivedTitledMessage('en', { title: isolateName('Lift the chorus') }) });
+  await expect(arrived.getByTestId('toast-action')).toHaveText(t('toast.view'));
+  await arrived.getByTestId('toast-action').click();
+  await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'true');
+  await expect(card(hash)).toBeVisible();
+  await page.getByTestId('plan-approve-apply').click();
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.applied'));
+  const done = page.getByTestId('toast').filter({ hasText: t('toast.planApplied', { count: STEPS.length, title: isolateName('Lift the chorus') }) });
+  await expect(done).toHaveAttribute('data-kind', 'done');
+  await expect(done).toHaveAttribute('role', 'status');
+  await expect(done.getByTestId('toast-action')).toHaveText(t('toast.undo'));
+  await done.getByTestId('toast-action').click();
+  await expect.poll(async () => (await inspect()).documentHash).toBe(before);
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.undone'));
+  expect((await status(hash)).state).toBe('rolled_back');
+});
+
 test('a refused apply after the approval leaves the plan approved and shows the refusal', async () => {
   const hash = await submitted(await agent());
   // Hold the renderer's plan.apply until another client has committed to an
