@@ -90,3 +90,23 @@ test('UI redesign 11.2 names every property the dialog rules add to the mockup\'
   const text = section(read(SPECS, REDESIGN), '### 11.2 ');
   assert.deepEqual([...differing].filter((property) => !text.includes(`\`${property}`)), []);
 });
+
+// m6c-ui-master-channel (fix round 2 of its review): a ghost the window does
+// not draw is a narrowing of UI redesign 4.2 ("Everything proposed is violet,
+// dashed and hatched"), so it is stated in 4.2 and in the decision that took
+// it, not in docs/harness/follow-ups.md alone, as the bus and send steps are.
+test('UI redesign 4.2 and decision 28 state that the master\'s M and rack draw no ghost yet', () => {
+  const spec = read(SPECS, REDESIGN);
+  const ghosts = section(spec, '### 4.2 ');
+  const line = ghosts.split('\n').find((l) => l.includes('`master.set_mute`'));
+  assert.ok(line, '4.2 names no master.set_mute');
+  for (const op of ['`plugin.insert`', '`plugin.remove`', '`plugin.set_bypass`', 'docs/harness/follow-ups.md', 'm6c-ui-master-channel']) assert.ok(line.includes(op), `${op} in: ${line}`);
+  const decision = spec.slice(spec.indexOf('**28. The master as a channel, in the window.**'));
+  const bullets = decision.slice(0, decision.indexOf('\n## ')).split('\n').filter((l) => l.startsWith('- '));
+  const ghost = bullets.find((l) => /ghost/.test(l));
+  assert.ok(ghost, 'decision 28 says nothing of ghosts');
+  assert.ok(ghost.includes('`master.set_mute`') && ghost.includes('4.2') && ghost.includes('follow-ups'), ghost);
+  const followUps = read(ROOT, 'docs', 'harness', 'follow-ups.md');
+  const entry = followUps.slice(followUps.indexOf('## After m6c-ui-master-channel'));
+  assert.ok(entry.slice(0, entry.indexOf('\n## ', 1)).includes('10.11, 28'));
+});
