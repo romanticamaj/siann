@@ -223,22 +223,111 @@ std::uint16_t parsePort(const std::string& option, const std::string& text) {
     return static_cast<std::uint16_t>(parsed);
 }
 
-// True when `inner`, made absolute and normal, is `outer` or inside it.
-bool lexicallyInside(const fs::path& inner, const fs::path& outer) {
-    std::error_code ec;
-    const fs::path a = fs::absolute(inner, ec).lexically_normal();
-    const fs::path b = fs::absolute(outer, ec).lexically_normal();
-    auto ai = a.begin();
-    for (auto bi = b.begin(); bi != b.end(); ++bi, ++ai) {
-        if (bi->empty() && std::next(bi) == b.end()) {
-            break;  // a trailing separator
+// A path's components as the platform's file systems compare names: ASCII case
+// folded on Windows and macOS (as model::pluginPathRefusal compares them), as
+// written elsewhere. Empty names (a trailing separator) are left out.
+std::vector<fs::path::string_type> comparableParts(const fs::path& path) {
+    std::vector<fs::path::string_type> out;
+    for (const fs::path& part : path) {
+        fs::path::string_type name = part.native();
+        if (name.empty()) {
+            continue;
         }
-        if (ai == a.end() || *ai != *bi) {
-            return false;
+#if defined(_WIN32) || defined(__APPLE__)
+        for (auto& c : name) {
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<fs::path::value_type>(c - 'A' + 'a');
+            }
+#if defined(_WIN32)
+            if (c == L'/') {
+                c = L'\\';
+            }
+#endif
+        }
+#endif
+        out.push_back(std::move(name));
+    }
+    return out;
+}
+
+// True when `inner` is `outer` or inside it, and when that cannot be ruled
+// out: the check fails closed. Both paths are resolved first (links followed,
+// "..", case where the file system folds it), so a path that only looks
+// different is caught:
+//   - a link in `inner` that has no target resolves to nothing now and to
+//     anywhere later: refused;
+//   - the resolved components of `outer` are a prefix of `inner`'s;
+//   - an existing parent of `inner` is the same directory as `outer`
+//     (fs::equivalent: another name the comparison of names cannot see).
+// Any file system error is "inside".
+bool insideOrUnresolved(const fs::path& inner, const fs::path& outer) {
+    std::error_code ec;
+    const fs::path innerAbsolute = fs::absolute(inner, ec);
+    if (ec || innerAbsolute.empty()) {
+        return true;
+    }
+    const fs::path outerAbsolute = fs::absolute(outer, ec);
+    if (ec || outerAbsolute.empty()) {
+        return true;
+    }
+    // Each prefix of the path as written: one that is there as a link (or a
+    // junction) and leads nowhere cannot be resolved.
+    fs::path prefix;
+    for (const fs::path& part : innerAbsolute) {
+        prefix /= part;
+        const fs::file_status own = fs::symlink_status(prefix, ec);
+        if (own.type() == fs::file_type::not_found) {
+            break;  // nothing from here on exists yet
+        }
+        if (ec) {
+            return true;
+        }
+        const bool reached = fs::exists(prefix, ec);
+        if (ec || !reached) {
+            return true;
         }
     }
-    return true;
+    const fs::path a = fs::weakly_canonical(innerAbsolute, ec);
+    if (ec || a.empty()) {
+        return true;
+    }
+    const fs::path b = fs::weakly_canonical(outerAbsolute, ec);
+    if (ec || b.empty()) {
+        return true;
+    }
+    const auto innerParts = comparableParts(a.lexically_normal());
+    const auto outerParts = comparableParts(b.lexically_normal());
+    if (outerParts.empty() || (innerParts.size() >= outerParts.size() &&
+                               std::equal(outerParts.begin(), outerParts.end(), innerParts.begin()))) {
+        return true;
+    }
+    const bool outerExists = fs::exists(b, ec);
+    if (ec) {
+        return true;
+    }
+    if (outerExists) {
+        for (fs::path parent = a;; parent = parent.parent_path()) {
+            const bool exists = fs::exists(parent, ec);
+            if (ec) {
+                return true;
+            }
+            if (exists) {
+                const bool same = fs::equivalent(parent, b, ec);
+                if (ec || same) {
+                    return true;
+                }
+            }
+            if (!parent.has_relative_path() || parent == parent.parent_path()) {
+                break;
+            }
+        }
+    }
+    return false;
 }
+
+constexpr const char* kLanStateInBundle =
+    "--lan-state must not be inside the session bundle (both paths are resolved first; one that cannot be "
+    "resolved is refused)";
 
 // --test-midi-script: a JSON list of {nanos, bytes}, nanos a non-negative integer
 // (or its decimal string) in non-decreasing order, bytes one to three of 0..255.
@@ -609,8 +698,8 @@ Options parseOptions(const std::vector<std::string>& args) {
         if (!options.lanState || options.lanState->empty()) {
             throw LaunchError("usage", "--lan needs --lan-state <dir>");
         }
-        if (lexicallyInside(*options.lanState, options.session)) {
-            throw LaunchError("usage", "--lan-state must not be inside the session bundle");
+        if (insideOrUnresolved(*options.lanState, options.session)) {
+            throw LaunchError("usage", kLanStateInBundle);
         }
     }
     if (options.fakeCallbackNanos && options.device != kFakeDevice) {
@@ -942,6 +1031,12 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
         // LAN mode: the second, TLS listener (docs/schemas/protocol-lan-v0.md).
         protocol::IxTransport lanTransport;
         if (options.lan) {
+            // Again now that the bundle exists and its real name is known: what
+            // the launch check could only compare by name it compares as a
+            // directory here, before anything is written to the state.
+            if (insideOrUnresolved(*options.lanState, served->bundlePath())) {
+                throw LaunchError("usage", kLanStateInBundle);
+            }
             protocol::LanOptions lan;
             lan.transport = &lanTransport;
             lan.stateDir = *options.lanState;
