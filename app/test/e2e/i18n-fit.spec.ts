@@ -3129,7 +3129,9 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
         return {
           text: value.textContent ?? '',
           zone: document.querySelector('[data-zone=left]')!.getBoundingClientRect().width,
-          lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,
+          // The pre mark and the figures differ in face and size, so their boxes' tops differ on one
+          // line: a second line is a box that starts at or under the first one's bottom.
+          lines: [...range.getClientRects()].some((r, _, all) => r.width > 0 && r.top >= all[0]!.bottom - 0.5) ? 2 : 1,
           cut: value.scrollWidth > value.clientWidth,
           inside: v.left >= box.left - 0.5 && v.right <= box.right - pad + 0.5,
           over: name.getBoundingClientRect().right > v.left + 0.5,

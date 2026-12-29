@@ -290,6 +290,14 @@ async function launch(sessionDir: string, extraEnv: Record<string, string> = {},
   page = await app.firstWindow();}
 
 // The window's content area at `size` (what a screenshot captures).
+// The Inspector's Routing is shut until its head is pressed (m5c-ui-channel-inspector,
+// 11.1 (f)): a state that shows its rows opens it first.
+async function openRouting(): Promise<void> {
+  const head = page.getByTestId('inspector-routing-toggle');
+  if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+  await expect(head).toHaveAttribute('aria-expanded', 'true');
+}
+
 async function resize(size: { width: number; height: number }): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, { width, height }) => {
     const win = BrowserWindow.getAllWindows()[0]!;
@@ -1207,7 +1215,8 @@ test('UX screenshot tour', async () => {
   );
   await page.getByTestId('zone-button-channel').click();
   await expect(page.getByTestId('zone-channel')).toBeVisible();
-  await expect(page.getByTestId('zone-channel').locator('.strip')).toHaveCount(1);
+  // channel-a's column (.cz), no longer a mixer strip (m5c-ui-channel-inspector).
+  await expect(page.getByTestId('zone-channel').locator('.cz')).toHaveCount(1);
   // The zone's opening animates the columns: the editor has followed the last size and drawn at it.
   await expect
     .poll(() =>
@@ -2276,6 +2285,7 @@ test('Record path tour (m5c-ui-record-path)', async () => {
     await expect(page.getByTestId('monitor-notice')).toBeVisible();
     await shoot(page, 'Record path: the feedback notice', 'The first turn-on in a run: a notice under the monitor about feedback through speakers, with Got it and Don\'t remind again. Reference: audio-setup/shots/record-path.step3-monitor-notice.png.', { number: next(), ...feature });
     await page.getByTestId('monitor-notice-ok').click();
+    await openRouting();
     await expect(page.getByTestId('monitor-latency')).toBeVisible();
     await shoot(page, 'Record path: monitoring with its latency', `Vox Lead monitors its input: the Routing section's last row shows the engine's round trip as the monitoring latency (${(await page.getByTestId('monitor-latency').locator('b.num').textContent()) ?? ''}) with Adjust buffer, which opens Studio Setup.`, { number: next(), ...feature });
     await record.click();
@@ -2510,6 +2520,7 @@ test('Inputs and outputs tour (m5c-ui-io-names)', async () => {
 
     await start({ output: 'fake', input: null });
     await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await openRouting();
     await expect(page.getByTestId('inspector-input')).toHaveClass(/unset/);
     await shoot(page, 'Inspector: no input device open', `No input is open: the In row reads "${t('io.unset')}" and opens Studio Setup; the line under it keeps the track's own setting, which nothing changed.`, { number: next(), ...feature });
   } finally {
