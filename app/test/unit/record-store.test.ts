@@ -564,6 +564,41 @@ test('Keep follows the job: the take stays listed while job.status says queued o
   assert.equal(r.toasts.length, 0);
 });
 
+// The disconnect banner's witness (m5c-ui-feedback-window; UI redesign 11.1):
+// an accepted Keep is a job (Protocol engine v0, "record.recover_take": "An
+// accept is a job, as media.import is"), in flight from the reply that names
+// it until job.status says it ended. Unanswered it is not one yet (the
+// client counts it, COMMITTING), and a Discard never is.
+test('recovering counts an accepted Keep as a job in flight until its job ends, done or failed', async () => {
+  for (const end of ['done', 'failed']) {
+    const states = ['running', end];
+    let reply: (() => void) | null = null;
+    const r = rig({
+      pending: PENDING,
+      answer: (method, params) => {
+        if (method === 'record.recover_take' && params.accept === false) return { takeId: params.takeId, trashed: true };
+        if (method === 'record.recover_take') return new Promise((resolve) => (reply = () => resolve({ jobId: 'job_4', kind: 'record.recover_take', state: 'queued' })));
+        return { jobId: 'job_4', kind: 'record.recover_take', state: states.shift(), error: { code: 'io_error', message: 'x' } };
+      },
+    });
+    assert.equal(r.controller.recovering, 0);
+    void r.controller.recoverTake('take_a1', true);
+    await settle();
+    assert.equal(r.controller.recovering, 0, 'unanswered: not a job yet');
+    reply!();
+    await settle();
+    assert.equal(r.controller.recovering, 1, 'accepted: a job in flight');
+    assert.equal(await r.controller.recoverTake('take_b2', false), true);
+    assert.equal(r.controller.recovering, 1, 'a Discard is answered at once and is no job');
+    r.scheduler.fire(100);
+    await settle();
+    assert.equal(r.controller.recovering, 1, 'still running');
+    r.scheduler.fire(100);
+    await settle();
+    assert.equal(r.controller.recovering, 0, `ended ${end}`);
+  }
+});
+
 test('a Keep whose job fails keeps the take listed and says why once; so does a job.status that is refused', async () => {
   const reply = { jobId: 'job_4', kind: 'record.recover_take', state: 'queued' };
   const failed = rig({

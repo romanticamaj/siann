@@ -105,7 +105,7 @@ export async function launchElectron(options: LaunchOptions): Promise<ElectronAp
     const page = app.windows()[0];
     const closing = close();
     if (page && !page.isClosed()) {
-      const answered = page.getByTestId('leave-dialog-0').click({ timeout: 15_000 }).catch(() => undefined);
+      const answered = page.getByTestId('leave-dialog-stop').click({ timeout: 15_000 }).catch(() => undefined);
       await Promise.race([closing, answered]);
     }
     await closing;

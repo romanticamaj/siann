@@ -50,10 +50,42 @@ test('Stop and close, in the question while recording, cannot be undone: data-un
     const question = new LeaveQuestion();
     void question.ask(action);
     const html = renderToStaticMarkup(<LeaveDialog question={question} />);
-    assert.ok(button(html, 'leave-dialog-0').includes('data-unsafe="true"'), action);
-    assert.ok(!button(html, 'leave-dialog-1').includes('data-unsafe'), action);
-    assert.ok(button(html, 'leave-dialog-1').includes('data-default="true"'), action);
+    assert.ok(button(html, 'leave-dialog-stop').includes('data-unsafe="true"'), action);
+    assert.ok(!button(html, 'leave-dialog-keep').includes('data-unsafe'), action);
+    assert.ok(button(html, 'leave-dialog-keep').includes('data-default="true"'), action);
   }
+});
+
+// The arrange mockup's question (dialogs.png): div.ft > button.btn.primary
+// "繼續錄音", then button.btn "停止並關閉"; the body names the track and, in
+// b.mono, how long it has recorded.
+test('the close question is the mockup\'s: Keep recording (primary) first, then Stop and close; the body names the track and the time in b.mono', () => {
+  const recorded = { getSnapshot: () => ({ names: 'Vox Lead', count: 1, time: '0:42' }), subscribe: () => () => undefined };
+  const expected = {
+    en: { title: 'Recording: close the project?', body: 'Vox Lead has recorded <b class="mono">0:42</b>. Closing stops the recording first, and what was recorded is kept in the project.', keep: 'Keep recording', stop: 'Stop and close' },
+    'zh-Hant': { title: '正在錄音，要關閉專案嗎？', body: 'Vox Lead 已經錄了 <b class="mono">0:42</b>。關閉前會先停止，這一段錄音會保留在專案裡。', keep: '繼續錄音', stop: '停止並關閉' },
+  } as const;
+  for (const [locale, words] of Object.entries(expected) as Array<[Locale, (typeof expected)['en']]>) {
+    installLocaleStore(fixedLocale(locale));
+    try {
+      const question = new LeaveQuestion();
+      void question.ask('close');
+      const html = renderToStaticMarkup(<LeaveDialog question={question} recorded={recorded} />);
+      assert.ok(html.includes(`<h3 id="leave-dialog-title">${words.title}</h3><div class="bd"><p id="leave-dialog-body">${words.body}</p></div>`), html);
+      assert.ok(
+        html.includes(`<div class="ft"><button type="button" class="btn primary" data-testid="leave-dialog-keep" data-default="true">${words.keep}</button><button type="button" class="btn" data-testid="leave-dialog-stop" data-unsafe="true">${words.stop}</button></div>`),
+        html,
+      );
+    } finally {
+      installLocaleStore(fixedLocale('en'));
+    }
+  }
+  // Nothing to name (a take being committed): the plain sentence, no b.
+  installLocaleStore(fixedLocale('en'));
+  const question = new LeaveQuestion();
+  void question.ask('close');
+  const plain = renderToStaticMarkup(<LeaveDialog question={question} />);
+  assert.ok(plain.includes('<p id="leave-dialog-body">The recording stops first, and what was recorded so far is kept in the project.</p>'), plain);
 });
 
 test('the device choice while recording cannot be undone; Keep recording is the safe one', () => {

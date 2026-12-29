@@ -98,14 +98,14 @@ test('in the app, weight 500 of JetBrains Mono is the Medium face, 400 the Regul
   const page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('position-primary')).not.toHaveText('');
-  // About's source URL (m5c-ui-feedback-window), opened.
+  // About's figures (m5c-ui-feedback-window: the engine's row, a b.num), opened.
   await page.getByTestId('about').click();
-  await expect(page.locator('.about-panel .mono')).not.toHaveText('');
+  await expect(page.locator('.about-panel [data-testid=about-engine]')).not.toHaveText('');
   await addRegularProbe(page);
   await page.evaluate(() => document.fonts.ready);
   const cdp = await cdpFor(page);
   expect(await monoFaces(cdp, '.lcd .val')).toEqual(['JetBrainsMono-Medium']);
-  expect(await monoFaces(cdp, '.about-panel .mono')).toEqual(['JetBrainsMono-Medium']);
+  expect(await monoFaces(cdp, '.about-panel [data-testid=about-engine]')).toEqual(['JetBrainsMono-Medium']);
   expect(await monoFaces(cdp, '#font-probe-400')).toEqual(['JetBrainsMono-Regular']);
   for (const font of await facesOf(cdp, '.lcd .val')) if (font.familyName.startsWith('JetBrains Mono')) expect(font.isCustomFont).toBe(true);
   expect(await monoWeights(page)).toEqual([]);

@@ -76,7 +76,7 @@ test('the watch freezes what was in flight at the moment the connection was lost
 // Fix round 2: the witness the window builds counts a running import as an
 // unfinished job, beside a queued or running export.
 test('liveWitness: an export queued or running and each file still importing are unfinished jobs', () => {
-  const idle = { unanswered: 0, gestureActive: false, gestureOpenAtLoss: false, recording: false, exportState: null, importing: 0 };
+  const idle = { unanswered: 0, gestureActive: false, gestureOpenAtLoss: false, recording: false, committing: false, exportState: null, importing: 0, recovering: 0 };
   assert.deepEqual(liveWitness(idle), NOTHING_IN_FLIGHT);
   assert.equal(liveWitness({ ...idle, importing: 2 }).jobs, 2);
   assert.equal(liveWitness({ ...idle, exportState: 'running', importing: 1 }).jobs, 2);
@@ -87,4 +87,20 @@ test('liveWitness: an export queued or running and each file still importing are
   assert.equal(liveWitness({ ...idle, recording: true }).recording, true);
   const t = translator('en');
   assert.equal(lossSentence(liveWitness({ ...idle, importing: 1 }), t), t('banner.lost.job'));
+});
+
+// The landing: an accepted Keep of a pending take is a job until it ends
+// (Protocol engine v0, "record.recover_take"), and takes being committed are
+// still the recording's: an engine that dies while `committing` leaves them
+// pending, offered when it is back (Protocol engine v0, "Recording").
+test('liveWitness: an accepted Keep is an unfinished job; takes being committed count as the recording', () => {
+  const idle = { unanswered: 0, gestureActive: false, gestureOpenAtLoss: false, recording: false, committing: false, exportState: null, importing: 0, recovering: 0 };
+  assert.equal(liveWitness({ ...idle, recovering: 1 }).jobs, 1);
+  assert.equal(liveWitness({ ...idle, exportState: 'running', importing: 1, recovering: 2 }).jobs, 4);
+  assert.equal(liveWitness({ ...idle, committing: true }).recording, true);
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    assert.equal(lossSentence(liveWitness({ ...idle, recovering: 1 }), t), t('banner.lost.job'));
+    assert.equal(lossSentence(liveWitness({ ...idle, committing: true }), t), t('banner.lost.recording'));
+  }
 });

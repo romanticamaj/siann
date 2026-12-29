@@ -14,7 +14,7 @@ import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
 import { installLocaleStore, translator } from '../../src/renderer/i18n/t';
 import type { AboutInfo } from '../../src/renderer/model/session-client';
 import { SessionClient } from '../../src/renderer/model/session-client';
-import { AboutButton, AboutDiagnostics, AboutPanel, DeviceSegmentView, SourceLink, StatusBar } from '../../src/renderer/shell/StatusBar';
+import { AboutButton, AboutDiagnostics, aboutDiagnosticsText, AboutPanel, DeviceSegmentView, SourceLink, StatusBar } from '../../src/renderer/shell/StatusBar';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import { parseEngineStatus, type EngineStatus, type EngineStatusSource } from '../../src/renderer/model/engine-status';
@@ -94,18 +94,61 @@ test('the About button names SIANN and opens the panel; no version, commit or li
   }
 });
 
-test('the About panel shows name, version, the whole commit, licence, the source link and the language', () => {
-  const panel = renderToStaticMarkup(<AboutPanel about={DESKTOP} open onClose={() => undefined} />);
-  assert.match(panel, /^<dialog[^>]*data-testid="about-panel"/);
-  const shown = text(panel);
-  for (const part of [DESKTOP.name!, DESKTOP.version!, `${DESKTOP.source!.commit!}+dirty`, DESKTOP.license!, DESKTOP.source!.url!]) {
-    assert.ok(shown.includes(part), `${JSON.stringify(shown)} lacks ${part}`);
+// About (the mix-ai dialogs mockup's "關於 SIANN"; UI redesign 11.1, "The
+// status bar and About"): the mockup's markup, div.kv2 with a span per label
+// and a b per value, b.num for the figures alone, so only they are in the
+// monospaced face; no dl, dt or dd (the shell's `code, dd` rule is
+// monospaced). Version is the app's; the engine's row carries the first 7
+// characters of its commit; the whole commit is a diagnostic.
+function kv(markup: string): Array<[string, string]> {
+  return [...markup.matchAll(/<span>([^<]*)<\/span><b([^>]*)>(.*?)<\/b>/g)].map((m) => [m[1]!, `<b${m[2]}>${m[3]}</b>`]);
+}
+
+test('the About panel is the mockup\'s markup: h3, then div.kv2 of span labels and b values, b.num for figures only', () => {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    installLocaleStore(fixedLocale(locale));
+    try {
+      const t = translator(locale);
+      const panel = renderToStaticMarkup(<AboutPanel about={DESKTOP} appVersion="0.1.0" open onClose={() => undefined} />);
+      assert.match(panel, /^<dialog[^>]*class="dlg about-panel"[^>]*data-testid="about-panel"[^>]*><h3 id="about-panel-title">SIANN<\/h3><div class="bd"><div class="kv2" data-testid="about-panel-line">/, panel);
+      assert.ok(!/<d[ldt][ >]/.test(panel), `no dl, dt or dd: ${panel}`);
+      const rows = kv(panel.slice(0, panel.indexOf('<details')));
+      assert.deepEqual(
+        rows.slice(0, 3),
+        [
+          [t('about.version'), '<b class="num" data-testid="about-version">0.1.0</b>'],
+          [t('about.engine'), `<b class="num" data-testid="about-engine">${locale === 'en' ? 'siann-engine 0.4.2 (abcdef0)' : 'siann-engine 0.4.2（abcdef0）'}</b>`],
+          [t('about.license'), '<b data-testid="about-license">AGPL-3.0-or-later</b>'],
+        ],
+        locale,
+      );
+      // The source is a link (shell.css underlines it), its tooltip the URL; the URL is not drawn.
+      assert.ok(panel.includes(`<span>${t('about.sourceLabel')}</span><b><a data-testid="about-source" href="${DESKTOP.source!.url!}" target="_blank" rel="noreferrer" title="${DESKTOP.source!.url!}">${t('about.sourceLink')}</a></b>`), panel);
+      // The language: a select in a plain b, not a figure.
+      assert.match(panel, new RegExp(`<span>${t('about.language')}</span><b><select class="input" data-testid="locale-switch"`));
+      assert.match(panel, /<div class="ft"><button type="button" class="btn" data-testid="about-close">/);
+    } finally {
+      installLocaleStore(fixedLocale('en'));
+    }
   }
-  assert.match(panel, /<select[^>]*data-testid="locale-switch"/);
-  assert.match(panel, /data-testid="about-close"/);
+});
+
+test('About\'s Version is the app\'s version, never the commit; the engine\'s row has the commit\'s first 7 characters only', () => {
+  const panel = renderToStaticMarkup(<AboutPanel about={DESKTOP} appVersion="0.1.0" open onClose={() => undefined} />);
+  const outside = panel.slice(0, panel.indexOf('<details') >= 0 ? panel.indexOf('<details') : panel.length);
+  assert.ok(outside.includes('data-testid="about-version">0.1.0</b>'), outside);
+  assert.ok(outside.includes('siann-engine 0.4.2 (abcdef0)'), outside);
+  assert.ok(!outside.includes(DESKTOP.source!.commit!) && !outside.includes('abcdef01'), `the whole commit is a diagnostic: ${outside}`);
+  assert.ok(!outside.includes('+dirty'), outside);
+  // An engine that reports no commit: its name and version alone.
+  const bare = renderToStaticMarkup(<AboutPanel about={{ name: 'siann-engine', version: '0.4.2', license: 'GPL-2.0-or-later' }} appVersion="0.1.0" open onClose={() => undefined} />);
+  assert.ok(bare.includes('data-testid="about-engine">siann-engine 0.4.2</b>'), bare);
   // Each licence only where the engine reported it.
-  const plain = text(renderToStaticMarkup(<AboutPanel about={PLAIN} open onClose={() => undefined} />));
-  assert.ok(!plain.includes('AGPL') && !plain.includes('+dirty'), plain);
+  const plain = text(renderToStaticMarkup(<AboutPanel about={PLAIN} appVersion="0.1.0" open onClose={() => undefined} />));
+  assert.ok(plain.includes('siann-engine-headless 1.0.0-rc.1 (9876543)') && plain.includes('GPL-2.0-or-later') && !plain.includes('AGPL'), plain);
+  // No app version known (a bar without one): no Version row, and nothing stands in for it.
+  const unknown = renderToStaticMarkup(<AboutPanel about={DESKTOP} open onClose={() => undefined} />);
+  assert.ok(!unknown.includes('about-version'), unknown);
   // No about: the language is still there, and no licence.
   const none = renderToStaticMarkup(<AboutPanel about={null} open onClose={() => undefined} />);
   assert.match(none, /data-testid="locale-switch"/);
@@ -266,18 +309,91 @@ test('the bar says the saved state in words with its time, and no revision; the 
   assert.ok(!empty.includes('saved-state'), empty);
 });
 
-test('About\'s diagnostics hold the session, the head revision, the counts, and the engine\'s last exit with its last stderr lines', () => {
+const DIAG = { sessionId: 'ses_1', revision: 'r42', tracks: 3, clips: 7, syncs: 2, connections: 1 } as const;
+
+test('About\'s diagnostics are a closed details: summary, div.kv2 of the session, the head, the counts, the whole commit and the last exit, then its last lines', () => {
   const t = translator('en');
   const panel = renderToStaticMarkup(
-    <AboutPanel about={DESKTOP} open onClose={() => undefined}>
-      <AboutDiagnostics sessionId="ses_1" revision="r42" tracks={3} clips={7} syncs={2} connections={1} exit={{ code: 3, signal: null, stderr: 'boom\nlast line' }} />
+    <AboutPanel about={DESKTOP} appVersion="0.1.0" open onClose={() => undefined}>
+      <AboutDiagnostics about={DESKTOP} appVersion="0.1.0" {...DIAG} exit={{ code: 3, signal: null, stderr: 'boom\nlast line' }} />
     </AboutPanel>,
   );
-  assert.ok(panel.includes(`<dt>${t('status.head')}</dt><dd data-testid="revision">r42</dd>`), panel);
-  assert.ok(panel.includes(`<dt>${t('about.diag.lastExit')}</dt><dd data-testid="about-last-exit">${t('about.diag.exitCode', { code: 3 })}</dd>`), panel);
-  assert.ok(panel.includes('<pre data-testid="about-stderr">boom\nlast line</pre>'), panel);
-  const clean = renderToStaticMarkup(<AboutDiagnostics sessionId={null} revision="" tracks={null} clips={null} syncs={0} connections={0} exit={null} />);
-  assert.ok(!clean.includes('about-last-exit') && !clean.includes('about-stderr'));
+  const details = panel.slice(panel.indexOf('<details'), panel.indexOf('</details>'));
+  // Closed: no `open` attribute.
+  assert.match(details, new RegExp(`^<details class="about-diag" data-testid="about-diagnostics"><summary>${t('about.diagnostics').replace(/[()]/g, '\\$&')}</summary><div class="kv2">`), details);
+  assert.deepEqual(kv(details), [
+    [t('status.session'), '<b class="num" data-testid="session-id">ses_1</b>'],
+    [t('status.head'), '<b class="num" data-testid="revision">r42</b>'],
+    [t('status.tracks'), '<b class="num" data-testid="about-track-count">3</b>'],
+    [t('status.clips'), '<b class="num" data-testid="clip-count">7</b>'],
+    [t('status.syncs'), '<b class="num" data-testid="sync-count">2</b>'],
+    [t('status.connections'), '<b class="num" data-testid="connections">1</b>'],
+    [t('about.diag.commit'), `<b class="num" data-testid="about-commit">${DESKTOP.source!.commit!}+dirty</b>`],
+    // Words, so not a figure: no .num.
+    [t('about.diag.lastExit'), `<b data-testid="about-last-exit">${t('about.diag.exitCode', { code: 3 })}</b>`],
+  ]);
+  assert.ok(details.includes('<pre data-testid="about-stderr">boom\nlast line</pre>'), details);
+  assert.ok(!/<d[ldt][ >]/.test(details), details);
+  const clean = renderToStaticMarkup(<AboutDiagnostics about={null} sessionId={null} revision="" tracks={null} clips={null} syncs={0} connections={0} exit={null} />);
+  assert.ok(!clean.includes('about-last-exit') && !clean.includes('about-stderr') && !clean.includes('about-commit'));
+  // Without a way to copy there is no button.
+  assert.ok(!clean.includes('about-copy'), clean);
+});
+
+test('Copy diagnostics is the mockup\'s button.btn.small inside the details, in each language', () => {
+  const words = { en: 'Copy diagnostics', 'zh-Hant': '複製診斷資料', 'zh-Hans': '复制诊断数据' } as const;
+  for (const [locale, word] of Object.entries(words) as Array<[Locale, string]>) {
+    installLocaleStore(fixedLocale(locale));
+    try {
+      const markup = renderToStaticMarkup(<AboutDiagnostics about={DESKTOP} appVersion="0.1.0" {...DIAG} exit={null} copy={async () => true} />);
+      assert.ok(markup.includes(`<button type="button" class="btn small" data-testid="about-copy">${word}</button></details>`), markup);
+    } finally {
+      installLocaleStore(fixedLocale('en'));
+    }
+  }
+});
+
+test('the copied diagnostics are what the panel shows: its rows and the last lines, the whole commit, and never a token', () => {
+  const t = translator('en');
+  const secret = 'c2VjcmV0LXRva2VuLTEyMzQ1Njc4';
+  const copied = aboutDiagnosticsText({ about: DESKTOP, appVersion: '0.1.0', ...DIAG, exit: { code: null, signal: 'SIGKILL', stderr: `ready {"token":"${secret}"}\nlast line` } }, t);
+  const panel = renderToStaticMarkup(
+    <AboutPanel about={DESKTOP} appVersion="0.1.0" open onClose={() => undefined}>
+      <AboutDiagnostics about={DESKTOP} appVersion="0.1.0" {...DIAG} exit={{ code: null, signal: 'SIGKILL', stderr: `ready {"token":"${secret}"}\nlast line` }} />
+    </AboutPanel>,
+  );
+  // Every line of the copy but the source's URL and the last lines is a row of the panel.
+  const rows = new Map(kv(panel).map(([label, value]) => [label, value.replace(/<[^>]+>/g, '')]));
+  const lines = copied.split('\n\n')[0]!.split('\n');
+  assert.deepEqual(lines, [
+    `${t('about.version')}: 0.1.0`,
+    `${t('about.engine')}: siann-engine 0.4.2 (abcdef0)`,
+    `${t('about.license')}: AGPL-3.0-or-later`,
+    `${t('about.sourceLabel')}: ${DESKTOP.source!.url!}`,
+    `${t('status.session')}: ses_1`,
+    `${t('status.head')}: r42`,
+    `${t('status.tracks')}: 3`,
+    `${t('status.clips')}: 7`,
+    `${t('status.syncs')}: 2`,
+    `${t('status.connections')}: 1`,
+    `${t('about.diag.commit')}: ${DESKTOP.source!.commit!}+dirty`,
+    `${t('about.diag.lastExit')}: ${t('about.diag.exitSignal', { signal: 'SIGKILL' })}`,
+  ]);
+  for (const line of lines) {
+    const [label, value] = [line.slice(0, line.indexOf(': ')), line.slice(line.indexOf(': ') + 2)];
+    if (label === t('about.sourceLabel')) continue;
+    assert.equal(rows.get(label), value, line);
+  }
+  assert.ok(copied.endsWith('\nlast line\n'), copied);
+  // The token is in neither: the panel's last lines are scrubbed as the copy is.
+  assert.ok(!copied.includes(secret), copied);
+  assert.ok(!panel.includes(secret), panel);
+});
+
+test('the status bar hands About the app\'s version and the copy', () => {
+  const bar = renderToStaticMarkup(<StatusBar client={disconnectedClient()} plans={new PlanStore()} engineStatus={statusSource(null)} appVersion="0.1.0" copyText={async () => true} />);
+  assert.ok(bar.includes('data-testid="about-version">0.1.0</b>'), bar);
+  assert.ok(bar.includes('data-testid="about-copy"'), bar);
 });
 
 // m5c-ui-status-first-run (UI redesign 11.1; audio-setup mockup `status-bar`):

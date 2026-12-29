@@ -3402,10 +3402,14 @@ test('Recent messages, About, the disconnect banner, the close question while re
   await layOut(SIZES[0]!);
   while ((await page.getByTestId('toast').count()) > 0) await page.getByTestId('toast-close').first().click();
 
-  // About: the engine, its version and whole commit, the licence, the source, the language select.
+  // About: the version, the engine with its short commit, the licence, the source, the language select; then the diagnostics, opened.
   await page.getByTestId('about').click();
   await expect(page.getByTestId('about-panel')).toBeVisible();
-  await check('About', '.about-panel h3, .about-panel dt, .about-panel select, .about-panel .ft .btn', '.about-panel h3, .about-panel dt, .about-panel .ft .btn');
+  await check('About', '.about-panel h3, .about-panel .kv2 > span, .about-panel .kv2 > b, .about-panel select, .about-panel .about-diag > summary, .about-panel .ft .btn', '.about-panel h3, .about-panel .kv2 > span, .about-panel .about-diag > summary, .about-panel .ft .btn');
+  await page.locator('.about-panel .about-diag > summary').click();
+  await expect(page.getByTestId('about-copy')).toBeVisible();
+  await check('About\'s diagnostics', '.about-panel .about-diag .kv2 > span, .about-panel .about-diag .kv2 > b, .about-panel .about-diag .btn', '.about-panel .about-diag .kv2 > span, .about-panel .about-diag .btn');
+  await page.locator('.about-panel .about-diag > summary').click();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('about-panel')).toBeHidden();
 
@@ -3432,12 +3436,25 @@ test('Recent messages, About, the disconnect banner, the close question while re
   await closeProject();
   const leave = page.locator('dialog[open][data-testid="leave-dialog"]');
   await expect(leave).toBeVisible();
+  // The mockup's question: the body names the track that records and, in b.mono, how long it has
+  // recorded, in the language in use; Keep recording, the primary, comes first, then Stop and close.
+  for (const [next, said] of [['en', /^Vox Lead has recorded \d+:\d\d\. Closing stops the recording first/], ['zh-Hant', /^Vox Lead 已經錄了 \d+:\d\d。關閉前會先停止/]] as const) {
+    await locale(next);
+    await expect(leave.locator('.bd p').first()).toHaveText(said);
+    await expect(leave.locator('.bd p b.mono')).toHaveText(/^\d+:\d\d$/);
+  }
+  await locale('en');
+  // The time is the recording's, and goes on while the question is up.
+  await expect.poll(async () => Number((await leave.locator('.bd p b.mono').innerText()).split(':')[1]), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+  expect(await leave.locator('.ft .btn').evaluateAll((buttons) => buttons.map((b) => `${b.getAttribute('data-testid')}:${b.className}`))).toEqual(['leave-dialog-keep:btn primary', 'leave-dialog-stop:btn']);
+  const [keepBox, stopBox] = [await leave.getByTestId('leave-dialog-keep').boundingBox(), await leave.getByTestId('leave-dialog-stop').boundingBox()];
+  expect(keepBox!.x).toBeLessThan(stopBox!.x);
   // Keep recording is the default and has the focus; Stop and close cannot be undone.
-  await expect(leave.getByTestId('leave-dialog-1')).toBeFocused();
-  await expect(leave.getByTestId('leave-dialog-0')).toHaveAttribute('data-unsafe', 'true');
+  await expect(leave.getByTestId('leave-dialog-keep')).toBeFocused();
+  await expect(leave.getByTestId('leave-dialog-stop')).toHaveAttribute('data-unsafe', 'true');
   await check('the close question', 'dialog[open].dlg.ask h3, dialog[open].dlg.ask .ft .btn', 'dialog[open].dlg.ask .ft .btn');
   // Enter on Stop and close does nothing: the question stays and the recording goes on.
-  await leave.getByTestId('leave-dialog-0').focus();
+  await leave.getByTestId('leave-dialog-stop').focus();
   await page.keyboard.press('Enter');
   await expect(leave).toBeVisible();
   await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
@@ -3448,7 +3465,7 @@ test('Recent messages, About, the disconnect banner, the close question while re
   // Stop and close, pressed: the recording stops, its take is kept, the project closes.
   await closeProject();
   await expect(leave).toBeVisible();
-  await leave.getByTestId('leave-dialog-0').click();
+  await leave.getByTestId('leave-dialog-stop').click();
   await expect(page.getByTestId('start-view')).toBeVisible({ timeout: 30_000 });
 
   // The missing project's question, from Enter on its row.

@@ -21,6 +21,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { translator } from '../../src/renderer/i18n/t';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { exeFromEnv, launchApp } from './support/seed';
 import { chooseGrid, chooseSnapType } from './support/toolbar';
@@ -366,15 +367,29 @@ test('a refused glue shows a toast and sends nothing; Alt-click glues the run; a
   );
 });
 
-test('Erase removes the clicked clip; Ctrl+X cuts the selection', async () => {
+test('Erase removes the clicked clip; Ctrl+X cuts the selection; each raises the one done message with Undo', async () => {
   test.setTimeout(150_000);
   await launchWith(PIECES);
+  const t = translator('en');
+  // m5c-ui-feedback-window (UI redesign 11.1, "What is not asked"): like
+  // Delete, the removal is not asked and its done message offers Undo; the
+  // engine's undo that follows (operation) drops the button and keeps the sentence.
+  const done = page.locator('[data-testid="toast"][data-kind="done"]');
+  const offered = async (count: number) => {
+    await expect(done.last().getByTestId('toast-message')).toContainText(t('removed.clips', { count }));
+    await expect(done.last().getByTestId('toast-action')).toHaveText(t('toast.undo'));
+    await expect(done.getByTestId('toast-action'), 'at most one message offers Undo').toHaveCount(1);
+  };
   await tool(5, 'tool-erase', 'erase');
   await operation(
     'erase',
     async () => click(await middle('clp_q2')),
-    async () => expect(await fetchClip('clp_q2')).toBeNull(),
+    async () => {
+      expect(await fetchClip('clp_q2')).toBeNull();
+      await offered(1);
+    },
   );
+  await expect(done.getByTestId('toast-action')).toHaveCount(0);
   await tool(1, 'tool-select', 'select');
   await expect.poll(async () => (await hook<Rect[]>('clips')).length).toBe(5);
   await select('clp_p1', 'clp_q1');
@@ -385,8 +400,15 @@ test('Erase removes the clicked clip; Ctrl+X cuts the selection', async () => {
       expect(await fetchClip('clp_p1')).toBeNull();
       expect(await fetchClip('clp_q1')).toBeNull();
       expect(await clips()).toHaveLength(3);
+      await offered(2);
     },
+    false,
   );
+  // Undo on the message: one undo, and both clips are back.
+  await done.last().getByTestId('toast-action').click();
+  await expect.poll(async () => (await clips()).length).toBe(5);
+  expect(await fetchClip('clp_p1')).not.toBeNull();
+  expect(await fetchClip('clp_q1')).not.toBeNull();
 });
 
 test('Ctrl+C then Ctrl+V pastes at the cursor with relative positions and tracks; Alt+V at the origin', async () => {

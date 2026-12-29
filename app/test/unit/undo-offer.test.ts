@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
-import { removeWithUndo, UndoOffer } from '../../src/renderer/model/undo-offer';
+import { offerClipsRemoved, removeWithUndo, UndoOffer } from '../../src/renderer/model/undo-offer';
 
 class Head {
   revision: string | null = 'r10';
@@ -141,4 +141,20 @@ test('removeWithUndo sends the command and offers Undo on the revision the resul
     assert.deepEqual(r.shown(), [['Removed track “Vox”', 'done', 'Undo']], JSON.stringify(revision));
   }
   assert.equal(removeWithUndo({ execute: async () => ({}) }, null, null, () => ({ text: '', detail: '' })), false);
+});
+
+// Delete, Ctrl+X and the Erase tool all end here (the event display's onClipsRemoved).
+test('clips removed by Delete, Cut or the Erase tool raise the one done message with Undo', () => {
+  const r = rig();
+  offerClipsRemoved(r.offer, { count: 1, revision: 'r11' });
+  r.head.set('r11');
+  assert.deepEqual(r.shown(), [['Deleted 1 clip', 'done', 'Undo']]);
+  // A second removal (an Erase click after a Cut): the first keeps its sentence, only the last offers Undo.
+  offerClipsRemoved(r.offer, { count: 3, revision: 'r12' });
+  r.head.set('r12');
+  assert.deepEqual(r.shown(), [['Deleted 1 clip', 'done', null], ['Deleted 3 clips', 'done', 'Undo']]);
+  r.toasts.act(r.toasts.getSnapshot()[1]!.id);
+  assert.equal(r.undos(), 1);
+  // Without an offer (a test's timeline) nothing is raised.
+  offerClipsRemoved(null, { count: 1, revision: 'r13' });
 });

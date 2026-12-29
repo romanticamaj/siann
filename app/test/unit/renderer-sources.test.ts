@@ -75,6 +75,24 @@ test('no renderer source names the MCP key, and the preload bridge only answers 
   assert.match(main, /copyConnectionHandler\(/);
 });
 
+// m5c-ui-feedback-window (UI redesign 11.1, "The status bar and About"):
+// About's Copy diagnostics goes the same way. The renderer never writes the
+// clipboard itself inside the shell (its permission handlers refuse it): the
+// preload bridge hands the panel's text to siann:diagnostics:copy and hears a
+// boolean, and the shell's handler takes the engine's token and MCP key out.
+test('Copy diagnostics goes through the shell: one preload call that answers a boolean, and the handler that takes the tokens out', () => {
+  const preload = fs.readFileSync(PRELOAD, 'utf8');
+  assert.match(preload, /copyDiagnostics: async \(text: string\): Promise<boolean> => \(await ipcRenderer\.invoke\('siann:diagnostics:copy', text\)\) === true/);
+  const main = fs.readFileSync(path.resolve(RENDERER, '..', 'main', 'main.ts'), 'utf8');
+  assert.match(main, /'siann:diagnostics:copy'/);
+  assert.match(main, /copyDiagnosticsHandler\(/);
+  // No renderer source but the entry reaches for the page's clipboard, and that one only outside the shell.
+  assert.deepEqual(
+    matches(/navigator\.clipboard/, (file) => file === path.join(RENDERER, 'index.tsx')),
+    [],
+  );
+});
+
 // m5-ui-loop-click's renderer additions name tokens (docs/harness/agent-rules.md,
 // "UI fidelity": no colour or size literal in renderer CSS or TypeScript).
 // test/ui-tokens.test.js counts px, em, rem and pt only, and in code only px

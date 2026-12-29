@@ -3540,7 +3540,7 @@ test('Messages, disconnection and About tour (m5c-ui-feedback-window)', async ()
     await expect(leave).toBeVisible();
     await page.mouse.move(WIDE.width - 2, 1);
     await shoot(page, 'Closing while recording: the question', 'Project > Close while Vox Lead records: what cannot be undone is asked, in the shared question. The title asks, the body says the recording stops first and what was recorded stays in the project; Keep recording is the default and has the focus, Stop and close cannot be undone, so Enter never presses it; Esc keeps recording. Reference: arrange/shots/dialogs.png.', { number: next(), ...feature });
-    await leave.getByTestId('leave-dialog-0').click();
+    await leave.getByTestId('leave-dialog-stop').click();
     await expect(page.getByTestId('start-view')).toBeVisible({ timeout: 30_000 });
 
     // The missing recent project, from Enter on its row.
