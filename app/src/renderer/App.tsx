@@ -47,7 +47,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { EditorTab } from './editor/EditorTab';
 import type { EditorTestHooks } from './editor/SampleEditorCanvas';
-import { editChannel, editMaster, masterLit, type ChannelSubject } from './mixer/channel-edit';
+import { channelSubject as subjectWhen, editChannel, editMaster, masterLit, type ChannelSubject } from './mixer/channel-edit';
 import { ChannelZone } from './mixer/ChannelZone';
 import { effectiveLayout, type InspectorSection } from './shell/layout';
 
@@ -615,6 +615,8 @@ export function App({
   const subjectRef = useRef(channelSubject);
   subjectRef.current = channelSubject;
   useEffect(() => setChannelSubject('track'), [tracks]);
+  // Hidden any way (a key, the zone button, a small window): back to the track.
+  useEffect(() => setChannelSubject((subject) => subjectWhen({ subject, channelVisible })), [channelVisible]);
   const onEditChannel = useCallback(
     (trackId: string) => {
       const size = { width: window.innerWidth, height: window.innerHeight };
