@@ -157,8 +157,8 @@ struct LanFixture : SessionHolder, LanRig, Harness {
         : SessionHolder(), LanRig(nullptr, {}, {}, port.port), Harness(session, options()) {}
 
     // A LAN server with its own pre-authentication limits.
-    explicit LanFixture(LanLimits limits)
-        : SessionHolder(), LanRig(nullptr, {}, {}, 0, limits), Harness(session, options()) {}
+    explicit LanFixture(LanLimits preAuth)
+        : SessionHolder(), LanRig(nullptr, {}, {}, 0, preAuth), Harness(session, options()) {}
 
     const command::Revision& head() { return server.session().history().head(); }
 
