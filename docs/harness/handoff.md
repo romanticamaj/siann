@@ -4,6 +4,16 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ---
 
+## 2026-12-30: M6c exit check, exit_pending (main `4437a98a`)
+
+- **M6c:** all five features are merged (#228, #229, #230, #239). `.claude/milestones/M6c.json` is `exit_pending`. The evidence table is in the architecture spec, under "M6c exit check".
+- **Met by tests:** PDC null tests across direct, send, aux and sidechain paths; plugin crash recovery; offline equals realtime (bounce, stems, render.start).
+- **Waiting for the maintainer:**
+  - gate `reference-machines`: name the reference machine per platform, then run `siann-cli bench <bundle> --tracks 64 --buffer 128 --seconds 1800` on each and keep the JSON
+  - the one-hour 16-track recording run (M6b's gate `long-run`); the 10-minute CI run is green
+
+---
+
 ## 2026-12-30: M5c exit check, exit_pending (main `9104b4f3`)
 
 - **M5c:** all 22 features are merged. `.claude/milestones/M5c.json` is `exit_pending`. The evidence table is in the architecture spec, under "M5c exit check".

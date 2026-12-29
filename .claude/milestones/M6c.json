@@ -4,8 +4,14 @@
   "title": "Mixing structure",
   "goal": "Groups, VCAs, sidechain and bounce/stems in the document on top of M5b's buses and sends, meeting the production-level criteria list. The master becomes a full channel: mute and an insert rack (decided by Fable, delegated by the maintainer, 2026-11-18; UI redesign 10.11).",
   "specSections": ["siann-model (pure C++)", "Latency model", "Channels and I/O", "Master path", "Production-level criteria", "Milestones", "UI redesign: 3.4", "UI redesign: 10. Mockup fidelity"],
-  "status": "not_started",
-  "done": ["Graph-level PDC across send, aux and sidechain paths (M1)."],
+  "status": "exit_pending",
+  "done": [
+    "Graph-level PDC across send, aux and sidechain paths (M1).",
+    "m6c-groups-vca, m6c-engine-master-channel: groups and VCAs; the master's mute and plugin slots (#228)",
+    "m6c-sidechain: sidechain inputs for plugin inserts, from the document (#229)",
+    "m6c-bounce: render.bounce, the mix and stems per track or bus (#230)",
+    "m6c-ui-master-channel: the master's M, insert rack and e in the MixConsole (#239)"
+  ],
   "prerequisites": [
     "M2, M4, M6a: their features are merged (M2's owed device benches block exits only: M6b, prerequisites).",
     "M5b: m5b-engine-master and m5b-engine-buses-sends are merged. Buses and sends in the document moved there on 2026-11-14 (they were m6c-buses-sends) because the usable release (GitHub #83) needs sends and bus faders in the MixConsole."
