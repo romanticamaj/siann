@@ -1,0 +1,74 @@
+// What the disconnect banner says was lost (m5c-ui-feedback-window; UI
+// redesign 11.1): built from what the window had at the loss. With nothing in
+// flight every change is kept (a revision the window saw in session.changed or
+// a command's result is durable, Protocol v0 item 11); an unanswered
+// command.execute or an open gesture may be missing; a recording is kept up to
+// the engine's last checkpoint; a running job did not finish. Never a revision
+// number, in any locale.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { translator } from '../../src/renderer/i18n/t';
+import { lossSentence, NOTHING_IN_FLIGHT, LossWatch, type LossWitness } from '../../src/renderer/model/loss-report';
+
+const LOCALES = ['en', 'zh-Hant', 'zh-Hans'] as const;
+
+test('nothing in flight: every change up to now is kept', () => {
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    assert.equal(lossSentence(NOTHING_IN_FLIGHT, t), t('banner.lost.kept'));
+  }
+  assert.equal(translator('en')('banner.lost.kept'), 'Every change up to now is kept; nothing is lost.');
+});
+
+test('an unanswered command.execute or an open gesture: the last change was not confirmed', () => {
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    const unconfirmed = t('banner.lost.unconfirmed');
+    assert.equal(lossSentence({ ...NOTHING_IN_FLIGHT, commands: 1 }, t), unconfirmed);
+    assert.equal(lossSentence({ ...NOTHING_IN_FLIGHT, gesture: true }, t), unconfirmed);
+    assert.ok(!lossSentence({ ...NOTHING_IN_FLIGHT, commands: 2 }, t).includes(t('banner.lost.kept')), 'never "nothing is lost" then');
+  }
+});
+
+test('recording: the take is kept to the last checkpoint and is offered when the engine is back', () => {
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    assert.equal(lossSentence({ ...NOTHING_IN_FLIGHT, recording: true }, t), t('banner.lost.recording'));
+  }
+  assert.match(translator('en')('banner.lost.recording'), /checkpoint/);
+});
+
+test('a running job did not finish', () => {
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    assert.equal(lossSentence({ ...NOTHING_IN_FLIGHT, jobs: 1 }, t), t('banner.lost.job'));
+  }
+});
+
+test('several at once are said in one line, recording first; never a revision number', () => {
+  const witness: LossWitness = { commands: 1, gesture: true, recording: true, jobs: 2 };
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    const line = lossSentence(witness, t);
+    assert.ok(line.startsWith(t('banner.lost.recording')));
+    assert.ok(line.includes(t('banner.lost.unconfirmed')));
+    assert.ok(line.includes(t('banner.lost.job')));
+    for (const w of [witness, NOTHING_IN_FLIGHT]) assert.doesNotMatch(lossSentence(w, t), /\br\d+|\d{2,}|版本 \d|revision/i);
+  }
+});
+
+test('the watch freezes what was in flight at the moment the connection was lost', () => {
+  let live: LossWitness = { ...NOTHING_IN_FLIGHT, commands: 1 };
+  const watch = new LossWatch(() => live);
+  assert.equal(watch.atLoss(), null, 'nothing before a loss');
+  watch.lost();
+  live = NOTHING_IN_FLIGHT;
+  assert.deepEqual(watch.atLoss(), { ...NOTHING_IN_FLIGHT, commands: 1 }, 'what the window had at the loss, not after');
+  // A second notice of the same loss keeps the first witness.
+  watch.lost();
+  assert.equal(watch.atLoss()!.commands, 1);
+  watch.back();
+  assert.equal(watch.atLoss(), null);
+});

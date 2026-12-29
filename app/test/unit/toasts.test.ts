@@ -6,13 +6,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { reconnectedMessage } from '../../src/renderer/i18n/messages';
 import type { Locale } from '../../src/renderer/i18n/locale';
 import type { PhaseState } from '../../src/renderer/model/connection-phase';
 import { translator } from '../../src/renderer/i18n/t';
 import { parseDevices } from '../../src/renderer/model/device-groups';
 import { parseEngineStatus } from '../../src/renderer/model/engine-status';
-import { announceDeviceChanges, announceReconnects, TOAST_MS, ToastStore } from '../../src/renderer/shell/toast-store';
+import { announceDeviceChanges, announceReconnects, HISTORY_MAX, MAX_TOASTS, TOAST_MS, ToastStore } from '../../src/renderer/shell/toast-store';
 
 class FakeScheduler {
   readonly timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
@@ -76,7 +75,7 @@ test('a toast can carry one action, which runs and dismisses it', () => {
   const store = new ToastStore({ schedule: scheduler.schedule });
   let ran = 0;
   store.push('plain');
-  const id = store.push('missing', undefined, { label: () => 'Studio Setup', run: () => (ran += 1) });
+  const id = store.push('missing', undefined, { action: { label: () => 'Studio Setup', run: () => (ran += 1) } });
   assert.deepEqual(store.getSnapshot().map((t) => t.action?.label('en')), [undefined, 'Studio Setup']);
   store.act(id);
   assert.equal(ran, 1);
@@ -99,30 +98,54 @@ class FakePhases {
   }
 }
 
-for (const [locale, expected] of [
-  ['en', 'Reconnected at r42'],
-  ['zh-Hant', '已在 r42 重新連線'],
-  ['zh-Hans', '已在 r42 重新连接'],
-] as const) {
-  test(`a reconnect pushes the reconnected message with the recovered revision (${locale})`, () => {
+// m5c-ui-feedback-window (UI redesign 11.1, 4.5 C8): a reconnect raises one
+// done message that says the engine is back and whether the project is where
+// the window last saw it, in the UI locale, reworded on a language switch,
+// and never with a revision number (that is in About's diagnostics).
+class FakeModel {
+  revision: string | null = null;
+  readonly listeners = new Set<() => void>();
+  getSnapshot = () => (this.revision === null ? null : { revision: this.revision });
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  set(revision: string): void {
+    this.revision = revision;
+    for (const l of [...this.listeners]) l();
+  }
+}
+
+for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+  test(`a reconnect raises a done message: back where it was, or back with the last change missing (${locale})`, () => {
     const scheduler = new FakeScheduler();
     const store = new ToastStore({ schedule: scheduler.schedule });
     const phases = new FakePhases();
-    const off = announceReconnects(phases, store, (revision) => reconnectedMessage(locale as Locale, { revision }));
+    const model = new FakeModel();
+    const t = translator(locale);
+    const off = announceReconnects(phases, store, { model, locale: () => locale });
     // The first connection announces nothing.
     phases.set({ phase: 'online', connectedBefore: true, pending: null, reconnect: null });
+    model.set('r41');
+    model.set('r42');
     assert.deepEqual(store.getSnapshot(), []);
     phases.set({ phase: 'offline', connectedBefore: true, pending: null, reconnect: null });
     phases.set({ phase: 'online', connectedBefore: true, pending: null, reconnect: { revision: 'r42', count: 1 } });
-    assert.deepEqual(
-      store.getSnapshot().map((t) => t.text),
-      [expected],
-    );
+    assert.deepEqual(store.getSnapshot().map((m) => [m.kind, m.text]), [['done', t('toast.engineBack')]]);
+    assert.equal(store.getSnapshot()[0]!.reword?.('en'), translator('en')('toast.engineBack'));
+    assert.ok(!/r42/.test(store.getSnapshot()[0]!.text), 'no revision number');
     // The same reconnect seen again (another phase notification) is not repeated.
     phases.set({ ...phases.state });
     assert.equal(store.getSnapshot().length, 1);
+    // The window had seen r43, the engine came back at r42: the last change may be missing.
+    model.set('r43');
+    phases.set({ phase: 'offline', connectedBefore: true, pending: null, reconnect: phases.state.reconnect });
+    model.set('r42');
+    phases.set({ phase: 'online', connectedBefore: true, pending: null, reconnect: { revision: 'r42', count: 2 } });
+    assert.deepEqual(store.getSnapshot().map((m) => [m.kind, m.text]).at(-1), ['notice', t('toast.engineBackMoved')]);
     off();
     assert.equal(phases.listeners.size, 0);
+    assert.equal(model.listeners.size, 0);
   });
 }
 
@@ -166,4 +189,130 @@ test('a device lost while it ran and its return each raise one toast with a Stud
   snapshot = null;
   for (const listener of [...listeners]) listener();
   assert.equal(toasts.getSnapshot().length, 1);
+});
+
+// m5c-ui-feedback-window (UI redesign 11.1; mix-ai report, section 8, 8A):
+// four kinds; an error has no timer and stays until it is closed; the others
+// leave after 8 s; at most four show, the oldest that is not an error leaving
+// first and errors past four folded into one line; every message goes to the
+// history (the last 50, newest first, with its kind and time); the history's
+// unread count resets when the list opens.
+
+class Clock {
+  ms = Date.UTC(2026, 11, 29, 6, 30, 0);
+  now = () => this.ms;
+}
+
+test('a message has one of four kinds, notice when none is given', () => {
+  const store = new ToastStore({ schedule: new FakeScheduler().schedule });
+  store.push('plain');
+  for (const kind of ['assistant', 'done', 'notice', 'error'] as const) store.push(kind, undefined, { kind });
+  assert.deepEqual(store.getSnapshot().map((m) => m.kind).slice(-4), ['assistant', 'done', 'notice', 'error']);
+  assert.equal(store.getHistory().entries.at(-1)!.kind, 'notice');
+});
+
+test('an error has no timer and survives durationMs; the other kinds leave after 8 s', () => {
+  const scheduler = new FakeScheduler();
+  const store = new ToastStore({ schedule: scheduler.schedule });
+  assert.equal(TOAST_MS, 8000);
+  store.push('refused', undefined, { kind: 'error', detail: 'invalid_params' });
+  assert.equal(scheduler.live().length, 0, 'no timer for an error');
+  store.push('done', undefined, { kind: 'done' });
+  store.push('heads up', undefined, { kind: 'notice' });
+  store.push('a plan', undefined, { kind: 'assistant' });
+  assert.deepEqual(scheduler.live().map((s) => s.ms), [8000, 8000, 8000]);
+  scheduler.fireAll();
+  assert.deepEqual(store.getSnapshot().map((m) => m.text), ['refused']);
+  assert.equal(store.getSnapshot()[0]!.detail, 'invalid_params');
+  store.dismiss(store.getSnapshot()[0]!.id);
+  assert.deepEqual(store.getSnapshot(), []);
+});
+
+test('at most four show: the oldest that is not an error leaves first', () => {
+  assert.equal(MAX_TOASTS, 4);
+  const scheduler = new FakeScheduler();
+  const store = new ToastStore({ schedule: scheduler.schedule });
+  store.push('e1', undefined, { kind: 'error' });
+  store.push('d1', undefined, { kind: 'done' });
+  store.push('e2', undefined, { kind: 'error' });
+  store.push('n1', undefined, { kind: 'notice' });
+  store.push('d2', undefined, { kind: 'done' });
+  assert.deepEqual(store.getSnapshot().map((m) => m.text), ['e1', 'e2', 'n1', 'd2']);
+  assert.equal(store.getFolded(), 0);
+  store.push('a1', undefined, { kind: 'assistant' });
+  assert.deepEqual(store.getSnapshot().map((m) => m.text), ['e1', 'e2', 'd2', 'a1']);
+  // The timers of the messages that left are cancelled.
+  assert.equal(scheduler.live().length, 2);
+});
+
+test('errors past four fold into one line; a closed one lets the next show', () => {
+  const store = new ToastStore({ schedule: new FakeScheduler().schedule });
+  for (const n of [1, 2, 3, 4, 5, 6]) store.push(`e${n}`, undefined, { kind: 'error' });
+  assert.deepEqual(store.getSnapshot().map((m) => m.text), ['e3', 'e4', 'e5', 'e6']);
+  assert.equal(store.getFolded(), 2);
+  // A done message still shows (it is newest), and one more error folds.
+  store.push('d', undefined, { kind: 'done' });
+  assert.deepEqual(store.getSnapshot().map((m) => m.text), ['e4', 'e5', 'e6', 'd']);
+  assert.equal(store.getFolded(), 3);
+  store.dismiss(store.getSnapshot()[0]!.id);
+  assert.deepEqual(store.getSnapshot().map((m) => m.text), ['e3', 'e5', 'e6', 'd']);
+  assert.equal(store.getFolded(), 2);
+});
+
+test('every message lands in the history: the last 50, newest first, with its kind and the injected time', () => {
+  const clock = new Clock();
+  const scheduler = new FakeScheduler();
+  const store = new ToastStore({ schedule: scheduler.schedule, now: clock.now });
+  assert.equal(HISTORY_MAX, 50);
+  store.push('first', undefined, { kind: 'done' });
+  clock.ms += 60_000;
+  store.push('second', undefined, { kind: 'error' });
+  scheduler.fireAll();
+  store.dismiss(store.getSnapshot()[0]!.id);
+  const history = store.getHistory();
+  assert.deepEqual(history.entries.map((e) => [e.text, e.kind, e.at]), [
+    ['second', 'error', clock.ms],
+    ['first', 'done', clock.ms - 60_000],
+  ]);
+  for (let n = 0; n < 60; n += 1) store.push(`m${n}`);
+  assert.equal(store.getHistory().entries.length, 50);
+  assert.equal(store.getHistory().entries[0]!.text, 'm59');
+  assert.equal(store.getHistory().entries.at(-1)!.text, 'm10');
+});
+
+test('the history keeps the reword, so a language switch rewords it', () => {
+  const store = new ToastStore({ schedule: new FakeScheduler().schedule });
+  const line = (locale: Locale) => translator(locale)('toast.engineBack');
+  store.push(line('en'), line, { kind: 'done', detail: (locale: Locale) => translator(locale)('toast.detailsInAbout') });
+  const entry = store.getHistory().entries[0]!;
+  assert.equal(entry.reword?.('zh-Hant'), translator('zh-Hant')('toast.engineBack'));
+  assert.equal(typeof entry.detail === 'function' ? entry.detail('zh-Hans') : entry.detail, translator('zh-Hans')('toast.detailsInAbout'));
+});
+
+test("the history's unread count counts the messages since the list was last opened, and opening resets it", () => {
+  const store = new ToastStore({ schedule: new FakeScheduler().schedule });
+  assert.equal(store.getHistory().unread, 0);
+  store.push('a');
+  store.push('b', undefined, { kind: 'error' });
+  assert.equal(store.getHistory().unread, 2);
+  const before = store.getHistory();
+  assert.equal(store.getHistory(), before, 'the history snapshot is stable between changes');
+  store.openList();
+  assert.equal(store.isListOpen(), true);
+  assert.equal(store.getHistory().unread, 0);
+  // A message raised while the list is open is read.
+  store.push('c');
+  assert.equal(store.getHistory().unread, 0);
+  store.closeList();
+  assert.equal(store.isListOpen(), false);
+  store.push('d');
+  assert.equal(store.getHistory().unread, 1);
+});
+
+test('an action can be dropped from a message that keeps its sentence', () => {
+  const store = new ToastStore({ schedule: new FakeScheduler().schedule });
+  const id = store.push('Removed', undefined, { kind: 'done', action: { label: () => 'Undo', run: () => undefined } });
+  store.dropAction(id);
+  assert.equal(store.getSnapshot()[0]!.action, undefined);
+  assert.equal(store.getSnapshot()[0]!.text, 'Removed');
 });
