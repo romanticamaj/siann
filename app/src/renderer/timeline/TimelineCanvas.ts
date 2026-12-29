@@ -154,6 +154,7 @@ import { nudgeCursorTarget, windTarget } from './wind';
 import { formatDb } from '../format';
 import type { Ghost } from '../plans/ghosts';
 import { hanFont } from '../i18n/han-font';
+import { revisionOf } from '../model/undo-offer';
 import { TOKENS } from '../tokens';
 import { translator, type T } from '../i18n/t';
 import { formatModifier } from '../keys/chord-label';
@@ -1207,8 +1208,8 @@ export class TimelineCanvas {
       count = commands.length;
       return commands.length > 0 ? { expectedRevision: snapshot.revision, commands } : null;
     });
-    const revision = (result as { revision?: unknown } | null)?.revision;
-    return typeof revision === 'string' && count > 0 ? { count, revision } : null;
+    const revision = revisionOf(result);
+    return revision !== null && count > 0 ? { count, revision } : null;
   }
 
   // Insert (m5b-ui-markers): a position marker at the project cursor, as it

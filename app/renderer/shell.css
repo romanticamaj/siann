@@ -113,7 +113,9 @@ code, dd { font-family: var(--font-mono); }
 .app > .zone-channel ~ .leftzone { margin-left: var(--channel-zone-w); }
 .app > .center { grid-column: 2; grid-row: -3 / -2; position: relative; }
 .app > .plans { grid-column: 3; grid-row: -3 / -2; }
-.center > .zone-project { grid-row: 1; }
+/* Column 1 explicitly: the messages share the project zone's cell
+   (m5c-ui-feedback-window), and an auto-placed zone would move beside them. */
+.center > .zone-project { grid-row: 1; grid-column: 1; }
 .center > .zone-lower { grid-row: 2; }
 /* The banner row under the top bar (shell-banner): the connection banner and
    the audition banner; no row at all when neither shows. */
@@ -151,7 +153,9 @@ code, dd { font-family: var(--font-mono); }
   grid-row: 1;
   grid-column: 1;
   align-self: end;
-  justify-self: center;
+  /* The zone's width, so a message's max-width (100%) is the zone's and not a
+     shrink-to-fit width's; the messages are centred in it. */
+  justify-self: stretch;
   z-index: 20;
   display: flex;
   flex-direction: column;

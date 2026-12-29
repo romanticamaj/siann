@@ -16,7 +16,7 @@
 //                name over its folder and when it was opened (the full date
 //                in the tooltip), a missing one "Folder not found"; the
 //                first live row selected; Up and Down, Enter to open (the
-//                menu on a missing row), a double click, the "⋯" button or
+//                missing project's question on a missing row), a double click, the "⋯" button or
 //                a right-click for the row menu (Open, Show in File Manager,
 //                Remove from list); Open Other Project… and the count.
 //   div.audio-row  the first-run audio row of m5c-ui-status-first-run.

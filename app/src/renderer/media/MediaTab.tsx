@@ -32,7 +32,7 @@
 // with the guard's reason; the search, the filter and the selection stay.
 
 import { mediaRemovedWords } from '../model/removal-words';
-import type { UndoOffer } from '../model/undo-offer';
+import { revisionOf, type UndoOffer } from '../model/undo-offer';
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from 'react';
 
 import type { Locale } from '../i18n/locale';
@@ -181,8 +181,8 @@ export class MediaActions {
     const entity = snapshot?.media.find((m) => m.id === mediaId);
     const name = entity?.name ? entity.name : mediaId;
     const result = await this.#send(removeMediaCommand(snapshot, mediaId));
-    const revision = (result as { revision?: unknown } | null)?.revision;
-    if (this.#options.undoOffer && typeof revision === 'string') {
+    const revision = revisionOf(result);
+    if (this.#options.undoOffer && revision !== null) {
       this.#options.undoOffer.offer(revision, (l) => mediaRemovedWords(name, translator(l)).text, (l) => mediaRemovedWords(name, translator(l)).detail);
     }
   }

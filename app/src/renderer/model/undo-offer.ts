@@ -88,6 +88,13 @@ export class UndoOffer {
 
 // Sends a removal and, once the engine answers with its revision, offers
 // Undo with the removal's words. False when there is nothing to send.
+// The revision a command.execute result names: {id} (protocol-v1), or a bare string.
+export function revisionOf(result: unknown): string | null {
+  const named = (result as { revision?: unknown } | null | undefined)?.revision;
+  const id = typeof named === 'string' ? named : (named as { id?: unknown } | null | undefined)?.id;
+  return typeof id === 'string' ? id : null;
+}
+
 export function removeWithUndo(
   client: { execute(commands: readonly unknown[], expectedRevision?: string): Promise<unknown> },
   offer: UndoOffer | null | undefined,
@@ -97,8 +104,8 @@ export function removeWithUndo(
   if (!command) return false;
   void client.execute(command.commands, command.expectedRevision).then(
     (result) => {
-      const revision = (result as { revision?: unknown } | null)?.revision;
-      if (offer && typeof revision === 'string') offer.offer(revision, (locale) => words(locale).text, (locale) => words(locale).detail);
+      const revision = revisionOf(result);
+      if (offer && revision !== null) offer.offer(revision, (locale) => words(locale).text, (locale) => words(locale).detail);
     },
     () => undefined,
   );
