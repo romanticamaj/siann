@@ -67,11 +67,11 @@ std::optional<std::string> normalizePairingCode(std::string_view typed) {
 
 LanPairing::LanPairing(SteadyClock clock, RandomSource random) : clock_(std::move(clock)), random_(std::move(random)) {}
 
-LanPairing::Code LanPairing::start(LanScope scope, std::optional<std::string> name) {
+LanPairing::Code LanPairing::start(LanScope scope, std::optional<std::string> name, std::string madeBy) {
     std::array<std::uint8_t, 5> bits{};
     random_(bits.data(), bits.size());
     std::lock_guard lock(mutex_);
-    current_ = Code{formatPairingCode(bits), scope, std::move(name), kPairingCodeLifetime};
+    current_ = Code{formatPairingCode(bits), scope, std::move(name), kPairingCodeLifetime, std::move(madeBy)};
     symbols_ = normalizePairingCode(current_.code);
     madeAt_ = clock_();
     failures_ = 0;
@@ -81,6 +81,15 @@ LanPairing::Code LanPairing::start(LanScope scope, std::optional<std::string> na
 void LanPairing::cancel() {
     std::lock_guard lock(mutex_);
     symbols_.reset();
+}
+
+bool LanPairing::cancelMadeBy(std::string_view clientId) {
+    std::lock_guard lock(mutex_);
+    if (!symbols_ || clientId.empty() || current_.madeBy != clientId) {
+        return false;
+    }
+    symbols_.reset();
+    return true;
 }
 
 std::optional<LanPairing::Code> LanPairing::live() const {

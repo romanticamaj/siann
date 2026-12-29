@@ -1071,7 +1071,9 @@ struct ProtocolServer::Impl {
         std::mutex mutex;  // guards origins and port, written once start() bound
         std::vector<std::string> origins;
         std::uint16_t port = 0;
-        std::mutex pairMutex;  // one POST /v0/pair from match to use
+        // One POST /v0/pair from match to use, and a revocation with the voiding
+        // of the revoked client's code. Never taken under `Impl::mutex` or with it.
+        std::mutex pairMutex;
     };
     std::unique_ptr<LanMode> lan;
 
@@ -1525,7 +1527,13 @@ struct ProtocolServer::Impl {
         }
         std::lock_guard lock(lan->pairMutex);
         const std::optional<detail::LanPairing::Code> code = lan->pairing.attempt(body->code);
-        if (!code) {
+        // A code does not outlive the LAN client that made it: revoked (voided
+        // with the removal, under pairMutex) or expired since.
+        const bool orphaned = code && !code->madeBy.empty() && !lan->clients.find(code->madeBy);
+        if (orphaned) {
+            lan->pairing.cancel();
+        }
+        if (!code || orphaned) {
             // The peer's address and never the code.
             std::cerr << "siann-engine: lan: failed pairing attempt from "
                       << (request.remoteAddress.empty() ? std::string("an unknown peer") : request.remoteAddress)
@@ -1565,12 +1573,27 @@ struct ProtocolServer::Impl {
         if (removed.empty()) {
             return;
         }
+        {
+            // A code does not outlive its maker (an expired one: lan.revoke voided
+            // a revoked one's with the removal).
+            std::lock_guard lock(lan->pairMutex);
+            for (const std::string& clientId : removed) {
+                lan->pairing.cancelMadeBy(clientId);
+            }
+        }
         std::vector<ConnectionId> doomed;
         {
             std::lock_guard lock(mutex);
-            for (const auto& [id, connection] : connections) {
+            for (auto& [id, connection] : connections) {
                 if (connection.lanClient &&
                     std::find(removed.begin(), removed.end(), connection.lanClient->clientId) != removed.end()) {
+                    // The close below only starts: until it completes the socket is
+                    // no longer the client's. A frame it still sends is
+                    // unauthenticated, and no event or realtime frame goes to it.
+                    connection.authenticated = false;
+                    connection.lanClient.reset();
+                    events.unsubscribe(id);
+                    realtime.remove(id);
                     doomed.push_back(id);
                 }
             }
@@ -1617,7 +1640,8 @@ struct ProtocolServer::Impl {
             if (lan->clients.size() >= detail::kMaxLanClients) {
                 throw ProtocolError("lan_client_limit", "lan.pairing_start: 16 clients are paired; revoke one first");
             }
-            const detail::LanPairing::Code code = lan->pairing.start(*scope, std::move(name));
+            const detail::LanPairing::Code code =
+                lan->pairing.start(*scope, std::move(name), request.lan ? request.lan->clientId : std::string());
             return success(request.requestId,
                            Value(Object{{"code", Value(code.code)},
                                         {"expiresInMs", Value(static_cast<double>(code.expiresIn.count()))}}));
@@ -1643,8 +1667,15 @@ struct ProtocolServer::Impl {
         // lan.revoke
         onlyParams(request.params, {"clientId"}, method);
         const std::string& clientId = requireString(request.params, "clientId", method);
-        if (!lan->clients.revoke(clientId)) {
-            throw ProtocolError("not_found", "lan.revoke: no paired client " + clientId);
+        {
+            // One step for POST /v0/pair, which holds pairMutex from the match to
+            // the new client: it cannot use this client's code between the
+            // removal and the voiding.
+            std::lock_guard lock(lan->pairMutex);
+            if (!lan->clients.revoke(clientId)) {
+                throw ProtocolError("not_found", "lan.revoke: no paired client " + clientId);
+            }
+            lan->pairing.cancelMadeBy(clientId);
         }
         closeRemovedLanClients();
         return success(request.requestId, Value(Object{}));
@@ -1707,14 +1738,30 @@ struct ProtocolServer::Impl {
             transport.close(connection, kClosePolicy, "invalid_token");
             return;
         }
-        std::lock_guard lock(mutex);
-        auto it = connections.find(connection);
-        if (it == connections.end()) {
-            return;
+        {
+            std::lock_guard lock(mutex);
+            auto it = connections.find(connection);
+            if (it == connections.end()) {
+                return;
+            }
+            if (!lanClientGone(client)) {
+                it->second.authenticated = true;
+                it->second.lanClient = client;
+                realtime.add(connection);
+                return;
+            }
         }
-        it->second.authenticated = true;
-        it->second.lanClient = client;
-        realtime.add(connection);
+        // Revoked between its token's acceptance and here: no connection.
+        transport.close(connection, kClosePolicy, "invalid_token");
+    }
+
+    // Under `mutex`: the client a token was accepted for a moment ago is paired
+    // no longer. A revocation removes the client first and then, under `mutex`,
+    // closes the connections registered as its own; this check, under the same
+    // lock, is for the connection that was not registered yet, so one of the two
+    // always sees the other. Lock order: `mutex`, then the clients' own lock.
+    bool lanClientGone(const std::optional<LanCredential>& client) {
+        return client && !lan->clients.find(client->clientId).has_value();
     }
 
     void reject(ConnectionId connection, const std::string& text, const std::string& code) {
@@ -1763,12 +1810,15 @@ struct ProtocolServer::Impl {
                 given != nullptr && state.lan ? lanSocketCredential(given->asString()) : std::nullopt;
             const bool valid =
                 given != nullptr && (state.lan ? lanClient.has_value() : sameSecret(given->asString(), token));
-            if (!valid) {
+            const auto refuse = [this, connection] {
                 reject(connection,
                        jcs::canonicalize(Value(Object{{"type", Value("auth")},
                                                       {"ok", Value(false)},
                                                       {"error", errorValue("invalid_token", "wrong token")}})),
                        "invalid_token");
+            };
+            if (!valid) {
+                refuse();
                 return;
             }
             const Value* wantsEvents = parsed->find("events");
@@ -1800,21 +1850,29 @@ struct ProtocolServer::Impl {
                 }
                 return jcs::canonicalize(Value(std::move(out)));
             };
-            std::lock_guard lock(mutex);
-            auto it = connections.find(connection);
-            if (it == connections.end()) {
-                return;
+            {
+                std::lock_guard lock(mutex);
+                auto it = connections.find(connection);
+                if (it == connections.end()) {
+                    return;
+                }
+                if (!lanClientGone(lanClient)) {
+                    it->second.authenticated = true;
+                    it->second.clientName = std::move(name);
+                    it->second.lanClient = lanClient;
+                    // Under the connection lock, so a close cannot leave an outbox
+                    // behind; the stream sends the reply before any event.
+                    if (subscribe) {
+                        events.subscribe(connection, reply);
+                    } else {
+                        transport.send(connection, reply(events.position()));
+                    }
+                    return;
+                }
             }
-            it->second.authenticated = true;
-            it->second.clientName = std::move(name);
-            it->second.lanClient = lanClient;
-            // Under the connection lock, so a close cannot leave an outbox
-            // behind; the stream sends the reply before any event.
-            if (subscribe) {
-                events.subscribe(connection, reply);
-            } else {
-                transport.send(connection, reply(events.position()));
-            }
+            // Revoked between its token's acceptance and here: neither
+            // registered nor subscribed. Outside the lock: a close may call onClose.
+            refuse();
             return;
         }
 
@@ -4463,7 +4521,7 @@ struct ProtocolServer::Impl {
     // does not cover its method (spec, Scopes v0). The scope comes from the
     // credential (Pending::scope), so the check holds whatever the adapter
     // sent; a method no tool maps is denied too.
-    std::optional<std::string> scopeDenied(const Pending& request) const {
+    std::optional<std::string> scopeDenied(Pending& request) const {
         const Value id(request.requestId);
         // m7-lan-mode: who controls the engine from the network is the user's
         // decision, never an agent's, whatever the MCP scope.
@@ -4472,6 +4530,16 @@ struct ProtocolServer::Impl {
         }
         // A LAN credential is checked against the scope table, and only there.
         if (request.lan) {
+            // request.lan is what the connection authenticated as when the frame
+            // arrived. The client may have been revoked, or have expired, since:
+            // it is looked up again here, on the command thread, and the stored
+            // scope is the one checked and used from here on.
+            const std::optional<detail::LanClient> stored =
+                lan ? lan->clients.find(request.lan->clientId) : std::nullopt;
+            if (!stored) {
+                return failure(id, "invalid_token", "this client is no longer paired");
+            }
+            request.lan = LanCredential{stored->clientId, stored->name, stored->scope};
             if (auto denied = detail::lanScopeDenied(request.lan->scope, request.method, recordingNow())) {
                 return failure(id, "scope_denied", *denied);
             }
@@ -4552,7 +4620,7 @@ struct ProtocolServer::Impl {
         expireRequestsOfGoneAgents();
         endPreviewOfGoneAgent();
         publishPreviewEnded();
-        for (const auto& request : requests) {
+        for (auto& request : requests) {
             if (request.closed) {
                 endConnection(request.connection);
                 continue;

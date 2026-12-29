@@ -67,11 +67,17 @@ public:
         LanScope scope = LanScope::read_only;
         std::optional<std::string> name;
         std::chrono::milliseconds expiresIn{0};
+        // The clientId of the LAN client that made it; empty for the bootstrap
+        // code and a code the UI token made.
+        std::string madeBy{};
     };
 
     // A new code; the outstanding one, if any, is void.
-    Code start(LanScope scope, std::optional<std::string> name);
+    Code start(LanScope scope, std::optional<std::string> name, std::string madeBy = {});
     void cancel();
+    // Voids the outstanding code when the LAN client `clientId` made it (the
+    // client was revoked or expired); true when it did.
+    bool cancelMadeBy(std::string_view clientId);
     // The outstanding code with its remaining lifetime; nullopt when there is
     // none or it expired, was used or was voided.
     std::optional<Code> outstanding() const;
