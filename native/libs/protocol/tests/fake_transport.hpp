@@ -48,6 +48,16 @@ public:
 
     void stop() override { listening_ = false; }
 
+    // The connections the server reported as authenticated, in order.
+    void authenticated(ConnectionId connection) override {
+        std::lock_guard lock(mutex_);
+        authenticated_.push_back(connection);
+    }
+    std::vector<ConnectionId> authenticatedConnections() const {
+        std::lock_guard lock(mutex_);
+        return authenticated_;
+    }
+
     void send(ConnectionId connection, const std::string& text) override {
         std::lock_guard lock(mutex_);
         auto it = connections_.find(connection);
@@ -221,6 +231,7 @@ private:
     mutable std::mutex mutex_;
     mutable std::condition_variable sentChanged_;
     std::map<ConnectionId, Connection> connections_;
+    std::vector<ConnectionId> authenticated_;
     ConnectionId nextId_ = 1;
     bool listening_ = false;
     std::string host_;

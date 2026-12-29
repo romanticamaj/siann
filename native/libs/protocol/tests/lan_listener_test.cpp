@@ -477,3 +477,48 @@ TEST_CASE("a deadline that passes between a token's acceptance and its registrat
         }
     }
 }
+
+// The reserve of the listener itself (security review of m7-lan-mode, finding 2):
+// the transport counts every connection from accept, and the server tells it
+// which ones authenticated.
+
+TEST_CASE("the LAN listener is given a reserve of unauthenticated connections below its connections",
+          "[lan][preauth][admission]") {
+    LanFixture f;
+    REQUIRE(f.lanTransport.tls().has_value());
+    const TlsListenOptions& tls = *f.lanTransport.tls();
+    CHECK(tls.maxConnections == 32);
+    CHECK(tls.maxUnauthenticated == 16);
+    CHECK(tls.maxUnauthenticatedPerAddress == 8);
+    CHECK(tls.handshakeTimeout == std::chrono::seconds(10));
+    CHECK(tls.requestTimeout == std::chrono::seconds(5));
+    CHECK(tls.responseTimeout == std::chrono::seconds(10));
+    CHECK(tls.responseBytesPerSecond == 32u * 1024);
+}
+
+TEST_CASE("the server tells the LAN listener when a socket authenticates, and only then",
+          "[lan][preauth][admission]") {
+    LanFixture f;
+    const PairedClient tablet = f.pair(f.bootstrapCode());
+
+    // Open, and a wrong token: nothing reported.
+    const ConnectionId stranger = lanOpen(f);
+    f.lanTransport.deliver(stranger, f.lanAuthFrame("0000"));
+    const ConnectionId waiting = lanOpen(f);
+    CHECK(f.lanTransport.authenticatedConnections().empty());
+
+    // A paired token on the command socket, then on the realtime socket.
+    const ConnectionId command = f.lanAuthed(tablet.token);
+    CHECK(f.lanTransport.authenticatedConnections() == std::vector<ConnectionId>{command});
+    const ConnectionId realtime = f.lanAuthed(tablet.token, "/v1/realtime");
+    CHECK(f.lanTransport.authenticatedConnections() == std::vector<ConnectionId>{command, realtime});
+
+    // Past its deadline a valid token authenticates nothing.
+    f.world->advance(std::chrono::seconds(10));
+    f.lanTransport.deliver(waiting, f.lanAuthFrame(tablet.token));
+    CHECK(f.lanTransport.authenticatedConnections() == std::vector<ConnectionId>{command, realtime});
+
+    // The loopback listener has no reserve to report to.
+    (void)f.authed();
+    CHECK(f.transport.authenticatedConnections().empty());
+}
