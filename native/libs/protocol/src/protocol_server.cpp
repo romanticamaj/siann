@@ -352,6 +352,12 @@ struct Connection {
     std::string clientName{};  // the auth frame's client.name, sanitised
     bool lan = false;  // opened on the LAN listener (m7-lan-mode)
     std::optional<LanCredential> lanClient{};  // once authenticated there
+    // A LAN connection: since when it is unauthenticated (its opening, or its
+    // client's revocation). It has LanOptions::authDeadline from then.
+    std::chrono::steady_clock::time_point unauthenticatedSince{};
+    // Its deadline passed and its close was asked for: no frame of it is read
+    // any more, and it counts for nothing until the close completes.
+    bool expired = false;
 };
 
 // m7-lan-mode: a LAN connection's id carries this bit, so the two listeners'
@@ -1601,6 +1607,7 @@ struct ProtocolServer::Impl {
                     // unauthenticated, and no event or realtime frame goes to it.
                     connection.authenticated = false;
                     connection.lanClient.reset();
+                    connection.unauthenticatedSince = steadyNow();
                     events.unsubscribe(id);
                     realtime.remove(id);
                     doomed.push_back(id);
@@ -1702,10 +1709,96 @@ struct ProtocolServer::Impl {
     }
 
     void onOpen(ConnectionId connection, const std::string& path) {
-        std::lock_guard lock(mutex);
-        Connection opened{false, path == kRealtimePath};
-        opened.lan = lanConnection(connection);
-        connections[connection] = std::move(opened);
+        std::vector<ConnectionId> late;
+        {
+            std::lock_guard lock(mutex);
+            Connection opened{false, path == kRealtimePath};
+            opened.lan = lanConnection(connection);
+            if (opened.lan && lan) {
+                // A peer that is not paired can open sockets too: the ones past
+                // their deadline go first, so this open is counted without them.
+                const auto now = steadyNow();
+                late = expireLanSockets(now);
+                opened.unauthenticatedSince = now;
+                if (unauthenticatedLanSockets() < lanUnauthenticatedCap()) {
+                    connections[connection] = std::move(opened);
+                    connection = 0;
+                }
+                // Over the cap it is never registered: its frames find no
+                // connection, and its close ends nothing.
+            } else {
+                connections[connection] = std::move(opened);
+                connection = 0;
+            }
+        }
+        // Outside the lock: a close may call onClose.
+        closeLate(late);
+        if (connection != 0) {
+            transport.close(connection, kClosePolicy, "too_many_unauthenticated");
+        }
+    }
+
+    // Before authentication on the LAN listener (protocol-lan-v0.md, Opt-in).
+    // These run under `mutex`.
+    bool lanAuthLate(const Connection& connection, std::chrono::steady_clock::time_point now) const {
+        return connection.lan && !connection.authenticated && !connection.expired &&
+               now - connection.unauthenticatedSince >= lan->options.authDeadline;
+    }
+
+    bool lanAuthOverdue(const Connection& connection) const {
+        return lan && lanAuthLate(connection, steadyNow());
+    }
+
+    // Marks every LAN connection past its deadline and returns them, to close
+    // outside the lock.
+    std::vector<ConnectionId> expireLanSockets(std::chrono::steady_clock::time_point now) {
+        std::vector<ConnectionId> late;
+        for (auto& [id, connection] : connections) {
+            if (lanAuthLate(connection, now)) {
+                connection.expired = true;
+                events.unsubscribe(id);
+                realtime.remove(id);
+                late.push_back(id);
+            }
+        }
+        return late;
+    }
+
+    std::size_t unauthenticatedLanSockets() const {
+        std::size_t count = 0;
+        for (const auto& [id, connection] : connections) {
+            (void)id;
+            if (connection.lan && !connection.authenticated && !connection.expired) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    // Below the listener's connections, whatever the options ask for: a peer
+    // that holds no token never takes the last one.
+    std::size_t lanUnauthenticatedCap() const {
+        const std::size_t listener = TlsListenOptions{}.maxConnections;
+        return std::min(lan->options.maxUnauthenticated, listener - 1);
+    }
+
+    void closeLate(const std::vector<ConnectionId>& late) {
+        for (const ConnectionId id : late) {
+            transport.close(id, kClosePolicy, "auth_timeout");
+        }
+    }
+
+    // The command thread, each pump: the LAN sockets past their deadline.
+    void closeLateLanSockets() {
+        if (!lan) {
+            return;
+        }
+        std::vector<ConnectionId> late;
+        {
+            std::lock_guard lock(mutex);
+            late = expireLanSockets(steadyNow());
+        }
+        closeLate(late);
     }
 
     void onClose(ConnectionId connection) {
@@ -1747,21 +1840,30 @@ struct ProtocolServer::Impl {
             transport.close(connection, kClosePolicy, "invalid_token");
             return;
         }
+        const char* reason = "invalid_token";
         {
             std::lock_guard lock(mutex);
             auto it = connections.find(connection);
             if (it == connections.end()) {
                 return;
             }
-            if (!lanClientGone(client)) {
+            // Swept between its frame's arrival and here: its close was asked for.
+            if (it->second.expired) {
+                return;
+            }
+            if (lanAuthOverdue(it->second)) {
+                it->second.expired = true;
+                reason = "auth_timeout";
+            } else if (!lanClientGone(client)) {
                 it->second.authenticated = true;
                 it->second.lanClient = client;
                 realtime.add(connection);
                 return;
             }
         }
-        // Revoked between its token's acceptance and here: no connection.
-        transport.close(connection, kClosePolicy, "invalid_token");
+        // Past its deadline, or revoked between its token's acceptance and here:
+        // no connection.
+        transport.close(connection, kClosePolicy, reason);
     }
 
     // Under `mutex`: the client a token was accepted for a moment ago is paired
@@ -1781,14 +1883,24 @@ struct ProtocolServer::Impl {
     void onMessage(ConnectionId connection, const std::string& text) {
         Connection state;
         std::string served;
+        bool late = false;
         {
             std::lock_guard lock(mutex);
             auto it = connections.find(connection);
-            if (it == connections.end()) {
+            if (it == connections.end() || it->second.expired) {
                 return;
+            }
+            // Past its deadline and not swept yet: its auth frame comes too late.
+            if (lanAuthOverdue(it->second)) {
+                it->second.expired = true;
+                late = true;
             }
             state = it->second;
             served = sessionId;
+        }
+        if (late) {
+            transport.close(connection, kClosePolicy, "auth_timeout");
+            return;
         }
         const bool authenticated = state.authenticated;
 
@@ -1859,13 +1971,22 @@ struct ProtocolServer::Impl {
                 }
                 return jcs::canonicalize(Value(std::move(out)));
             };
+            bool overdue = false;
             {
                 std::lock_guard lock(mutex);
                 auto it = connections.find(connection);
                 if (it == connections.end()) {
                     return;
                 }
-                if (!lanClientGone(lanClient)) {
+                // Swept between its frame's arrival and here: its close was
+                // asked for.
+                if (it->second.expired) {
+                    return;
+                }
+                if (lanAuthOverdue(it->second)) {
+                    it->second.expired = true;
+                    overdue = true;
+                } else if (!lanClientGone(lanClient)) {
                     it->second.authenticated = true;
                     it->second.clientName = std::move(name);
                     it->second.lanClient = lanClient;
@@ -1879,8 +2000,13 @@ struct ProtocolServer::Impl {
                     return;
                 }
             }
-            // Revoked between its token's acceptance and here: neither
-            // registered nor subscribed. Outside the lock: a close may call onClose.
+            // Past its deadline, or revoked between its token's acceptance and
+            // here: neither registered nor subscribed. Outside the lock: a close
+            // may call onClose.
+            if (overdue) {
+                transport.close(connection, kClosePolicy, "auth_timeout");
+                return;
+            }
             refuse();
             return;
         }
@@ -4821,6 +4947,7 @@ void ProtocolServer::stop() {
 
 std::size_t ProtocolServer::pump() {
     std::lock_guard lock(impl_->pumpMutex);
+    impl_->closeLateLanSockets();
     auto requests = impl_->inbox.drain();
     const std::size_t count = requests.size();
     impl_->handle(std::move(requests));

@@ -447,3 +447,33 @@ TEST_CASE("LanOptions sets the authentication deadline and the cap, kept below t
     }
     CHECK(open == TlsListenOptions{}.maxConnections - 1);
 }
+
+TEST_CASE("a deadline that passes between a token's acceptance and its registration leaves no socket",
+          "[lan][preauth]") {
+    for (const bool swept : {false, true}) {
+        for (const char* path : {"/", "/v1/realtime"}) {
+            INFO(path << (swept ? ", swept" : ", not swept"));
+            LanFixture f;
+            const PairedClient tablet = f.pair(f.bootstrapCode());
+            const ConnectionId slow = lanOpen(f, path);
+            f.world->advance(std::chrono::seconds(9));
+            // The token was accepted in time; the registration comes too late.
+            f.onAuthenticated = [&] {
+                f.world->advance(std::chrono::seconds(1));
+                if (swept) {
+                    f.server.pump();
+                }
+            };
+            f.lanTransport.deliver(slow, f.lanAuthFrame(tablet.token));
+            CHECK(f.onAuthenticated == nullptr);
+            CHECK(f.lanTransport.closed(slow));
+            CHECK(f.lanTransport.closeCode(slow) == 1008);
+            CHECK(f.lanTransport.sent(slow).empty());
+            // It took no slot with it, and the token still works.
+            for (int i = 0; i < 8; ++i) {
+                CHECK_FALSE(f.lanTransport.closed(lanOpen(f)));
+            }
+            f.lanTransport.disconnect(lanOpen(f));
+        }
+    }
+}

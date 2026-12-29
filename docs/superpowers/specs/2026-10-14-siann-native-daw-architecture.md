@@ -4919,6 +4919,12 @@ is ADR-0020.
      and a path that cannot be resolved (a link without a target, `..` after a
      missing name) is refused. The resolved path is the one used, and the
      directory is compared again once it exists, before the key is written.
+   - Before authentication a LAN WebSocket has 10 s to send a valid auth frame,
+     and at most 8 are unauthenticated at a time (1008 for the socket past its
+     deadline and for the ninth), so a peer that is not paired cannot hold the
+     listener's 32 connections. The deadline runs on the server's steady clock
+     and is checked when a socket opens, when its frame arrives, where it is
+     registered, and on every pump.
 
 Protocol v0 (decided 2026-11-04 with m3-protocol-server; refines the rules above,
 contradicts none of them):
