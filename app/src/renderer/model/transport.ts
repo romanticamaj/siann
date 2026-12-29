@@ -13,7 +13,7 @@
 // key keeps its default), undo and redo only when the engine lists them.
 
 import type { ToastOptions } from '../shell/toast-store';
-import { refusalLine } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { CommandRegistry } from '../keys/commands';
 import type { TimelineCommand } from '../timeline/commands';
@@ -92,7 +92,7 @@ export class TransportController {
       if ((method === 'session.undo' && known === 'nothing_to_undo') || (method === 'session.redo' && known === 'nothing_to_redo')) {
         this.#options.onNothingLeft?.(method);
       }
-      this.#options.toasts.push(refusalLine(known, message, this.#options.locale()), (locale) => refusalLine(known, message, locale), { kind: 'error' });
+      pushRefusal(this.#options.toasts, known, message, this.#options.locale());
     }
   }
 }

@@ -76,7 +76,7 @@ import type { ReviewStore } from '../model/review-store';
 import { ProtocolError, type SessionClient } from '../model/session-client';
 import { GUARD_REASON, isStructural, structuralBlocked } from '../model/edit-guard';
 import { useHeard, useHeardTake } from '../plans/heard-context';
-import { errorText } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import { stopRequest } from './take-audition';
 import { useStepNames } from '../plans/hooks';
 import { planNameParts } from '../plans/plan-name';
@@ -469,8 +469,8 @@ export function Timeline({
   heardTakeRef.current = heardTake;
   const listenRefused = useCallback((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    const text = (locale: Parameters<typeof translator>[0]) => (error instanceof ProtocolError ? errorText(error.code, message, locale) : message);
-    toastsRef.current?.push(text(localeStore().getSnapshot()), text, { kind: 'error' });
+    const toasts = toastsRef.current;
+    if (toasts) pushRefusal(toasts, error instanceof ProtocolError ? error.code : null, message, localeStore().getSnapshot());
   }, []);
   // Whether `op` may be sent now: listed by the engine, and not held by the edit guard.
   const allowed = useCallback((op: string) => canRef.current.command(op) && !(isStructural(op) && structuralBlocked(heardRef.current)), []);

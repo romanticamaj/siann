@@ -31,7 +31,7 @@
 // Framework-free.
 
 import type { ToastOptions } from '../shell/toast-store';
-import { refusalLine } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { CommandRegistry } from '../keys/commands';
 import { fromSelection, rangeOf, sameRange, setLeft, setRight, type LocatorRange } from '../timeline/locators';
@@ -436,7 +436,7 @@ export class LoopClickController {
     const code = (error as { code?: unknown }).code;
     const message = error instanceof Error ? error.message : String(error);
     const known = typeof code === 'string' ? code : null;
-    this.#options.toasts.push(refusalLine(known, message, this.#options.locale()), (locale) => refusalLine(known, message, locale), { kind: 'error' });
+    pushRefusal(this.#options.toasts, known, message, this.#options.locale());
   }
 }
 

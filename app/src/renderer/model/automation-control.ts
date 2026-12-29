@@ -14,7 +14,7 @@
 // Framework-free.
 
 import type { ToastOptions } from '../shell/toast-store';
-import { refusalLine } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { ArmStateSource } from './arm-store';
 import { armParams, armedOn, automationGates, readCommand, readState, sameTarget, type ArmedTarget, type AutomationGates, type AutomationTarget, type ReadState, type WriteMode } from './automation';
@@ -131,8 +131,7 @@ export class AutomationController {
     answer.catch((error: unknown) => {
       const code = error instanceof ProtocolError ? error.code : null;
       const message = error instanceof Error ? error.message : String(error);
-      const line = (locale: Locale) => refusalLine(code, message, locale);
-      this.#options.toasts.push(line(this.#options.locale()), line, { kind: 'error' });
+      pushRefusal(this.#options.toasts, code, message, this.#options.locale());
     });
   }
 }

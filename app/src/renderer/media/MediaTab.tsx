@@ -36,7 +36,7 @@ import { revisionOf, type UndoOffer } from '../model/undo-offer';
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from 'react';
 
 import type { Locale } from '../i18n/locale';
-import { refusalLine } from '../i18n/errors';
+import { pushRefusal } from '../i18n/errors';
 import { localeStore, translator, useT, type T } from '../i18n/t';
 import { keyOf } from '../keys/chord-label';
 import type { CommandRegistry } from '../keys/commands';
@@ -198,8 +198,7 @@ export class MediaActions {
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       const message = error instanceof Error ? error.message : '';
-      const text = (locale: Locale) => refusalLine(typeof code === 'string' ? code : null, message, locale);
-      this.#options.toasts.push(text(this.#options.locale()), text, { kind: 'error' });
+      pushRefusal(this.#options.toasts, typeof code === 'string' ? code : null, message, this.#options.locale());
       return null;
     }
   }

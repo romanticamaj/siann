@@ -81,7 +81,7 @@ import { HeardLatch, type HeardLatchReading } from './model/heard-latch';
 import { UndoHistory } from './model/undo-history';
 import { SessionClient, type AnsweredRequest, type EngineEndpoint, type SentRequest, type SocketLike, type TestEnvironment } from './model/session-client';
 import { LoopClickController, TransportStateStore, clientCapabilities } from './model/loop-click';
-import { ArmStore, passRefusalLine } from './model/arm-store';
+import { ArmStore, passRefusalDetail, passRefusalLine } from './model/arm-store';
 import { AutomationController } from './model/automation-control';
 import { RecordController, RecordStore, continuedLine, earlyEndLine } from './model/record';
 import { capabilitySelector, type Capabilities } from './model/capabilities';
@@ -466,7 +466,10 @@ if (testHooks) window.__siannRecordPath = { showNotice: (trackId: string) => rec
 // Automation (m6a-ui-automation): the arm state, a toast for a pass that wrote
 // nothing, and what R, W and the Automation section do.
 const armStore = new ArmStore(client, {
-  onPassRefused: (pass) => toasts.push(passRefusalLine(pass, locales.getSnapshot()), (locale) => passRefusalLine(pass, locale), { kind: 'error' }),
+  onPassRefused: (pass) => {
+    const detail = passRefusalDetail(pass);
+    toasts.push(passRefusalLine(pass, locales.getSnapshot()), (locale) => passRefusalLine(pass, locale), { kind: 'error', ...(detail !== undefined ? { detail } : {}) });
+  },
 });
 const automation = new AutomationController({
   client,
