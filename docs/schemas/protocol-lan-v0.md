@@ -13,7 +13,7 @@ LAN mode exists only when `siann-engine` is started with `--lan`. Without it the
 | Flag | Meaning |
 |---|---|
 | `--lan` | Opens the LAN listener. Requires `--lan-state`. |
-| `--lan-state <dir>` | Where the certificate, its key and the paired clients are kept. Never inside the session bundle (a usage error). Both paths are resolved before they are compared: links are followed, names are compared without case on Windows and macOS, and an existing parent that is the same directory as the bundle counts as the bundle. A path that cannot be resolved (a link without a target, an error from the file system) is refused the same way. |
+| `--lan-state <dir>` | Where the certificate, its key and the paired clients are kept. Never inside the session bundle (a usage error). Both paths are resolved before they are compared: links are followed, names are compared without case on Windows and macOS, and an existing parent that is the same directory as the bundle counts as the bundle. A path that cannot be resolved (a link without a target, a `..` after a name that does not exist yet, an error from the file system) is refused the same way. The engine uses the resolved path, not the flag's text, and compares the directory with the bundle once more after creating it and before writing the key. |
 | `--lan-host <addr>` | The address the LAN listener binds, default `0.0.0.0`. |
 | `--lan-port <n>` | Its port, default 0 (assigned by the OS and reported in the ready line). |
 | `--ui-dir <dir>` | The built LAN bundle to serve at `/`. Without it `GET /` is 404 and the listener serves the protocol only. |

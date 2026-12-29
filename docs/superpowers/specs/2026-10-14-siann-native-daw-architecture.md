@@ -4916,7 +4916,9 @@ is ADR-0020.
      and headers, 1 KiB of `Content-Length`, and a body for `POST /v0/pair` only.
    - `--lan-state` is compared with the session bundle after both are resolved
      (links, case on Windows and macOS, the same directory under another name),
-     and a path that cannot be resolved is refused.
+     and a path that cannot be resolved (a link without a target, `..` after a
+     missing name) is refused. The resolved path is the one used, and the
+     directory is compared again once it exists, before the key is written.
 
 Protocol v0 (decided 2026-11-04 with m3-protocol-server; refines the rules above,
 contradicts none of them):

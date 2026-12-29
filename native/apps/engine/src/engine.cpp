@@ -250,71 +250,87 @@ std::vector<fs::path::string_type> comparableParts(const fs::path& path) {
     return out;
 }
 
-// True when `inner` is `outer` or inside it, and when that cannot be ruled
-// out: the check fails closed. Both paths are resolved first (links followed,
-// "..", case where the file system folds it), so a path that only looks
-// different is caught:
+// `inner` resolved, when it is neither `outer` nor inside it; nullopt when it
+// is, and when that cannot be ruled out: the check fails closed. Both paths are
+// resolved first (links followed, "..", case where the file system folds it),
+// so a path that only looks different is caught:
 //   - a link in `inner` that has no target resolves to nothing now and to
 //     anywhere later: refused;
+//   - ".." after a name that does not exist: refused. weakly_canonical resolves
+//     links only up to the first missing name and folds the rest by text, so
+//     "missing/../link/x" would be checked as one path and used as another;
 //   - the resolved components of `outer` are a prefix of `inner`'s;
 //   - an existing parent of `inner` is the same directory as `outer`
 //     (fs::equivalent: another name the comparison of names cannot see).
-// Any file system error is "inside".
-bool insideOrUnresolved(const fs::path& inner, const fs::path& outer) {
+// Any file system error refuses. The caller uses the returned path, so the
+// path that was checked is the path that is used.
+std::optional<fs::path> resolvedOutside(const fs::path& inner, const fs::path& outer) {
     std::error_code ec;
     const fs::path innerAbsolute = fs::absolute(inner, ec);
     if (ec || innerAbsolute.empty()) {
-        return true;
+        return std::nullopt;
     }
     const fs::path outerAbsolute = fs::absolute(outer, ec);
     if (ec || outerAbsolute.empty()) {
-        return true;
+        return std::nullopt;
     }
-    // Each prefix of the path as written: one that is there as a link (or a
-    // junction) and leads nowhere cannot be resolved.
+    // Each prefix of the path as written (fs::absolute folds ".." by text on
+    // Windows): one that is there as a link (or a junction) and leads nowhere
+    // cannot be resolved.
     fs::path prefix;
-    for (const fs::path& part : innerAbsolute) {
+    bool missing = false;
+    for (const fs::path& part : inner) {
+        if (missing) {
+            if (part == "..") {
+                return std::nullopt;
+            }
+            continue;
+        }
         prefix /= part;
         const fs::file_status own = fs::symlink_status(prefix, ec);
         if (own.type() == fs::file_type::not_found) {
-            break;  // nothing from here on exists yet
+            missing = true;  // nothing from here on exists yet
+            if (part == "..") {
+                return std::nullopt;
+            }
+            continue;
         }
         if (ec) {
-            return true;
+            return std::nullopt;
         }
         const bool reached = fs::exists(prefix, ec);
         if (ec || !reached) {
-            return true;
+            return std::nullopt;
         }
     }
     const fs::path a = fs::weakly_canonical(innerAbsolute, ec);
     if (ec || a.empty()) {
-        return true;
+        return std::nullopt;
     }
     const fs::path b = fs::weakly_canonical(outerAbsolute, ec);
     if (ec || b.empty()) {
-        return true;
+        return std::nullopt;
     }
     const auto innerParts = comparableParts(a.lexically_normal());
     const auto outerParts = comparableParts(b.lexically_normal());
     if (outerParts.empty() || (innerParts.size() >= outerParts.size() &&
                                std::equal(outerParts.begin(), outerParts.end(), innerParts.begin()))) {
-        return true;
+        return std::nullopt;
     }
     const bool outerExists = fs::exists(b, ec);
     if (ec) {
-        return true;
+        return std::nullopt;
     }
     if (outerExists) {
         for (fs::path parent = a;; parent = parent.parent_path()) {
             const bool exists = fs::exists(parent, ec);
             if (ec) {
-                return true;
+                return std::nullopt;
             }
             if (exists) {
                 const bool same = fs::equivalent(parent, b, ec);
                 if (ec || same) {
-                    return true;
+                    return std::nullopt;
                 }
             }
             if (!parent.has_relative_path() || parent == parent.parent_path()) {
@@ -322,7 +338,7 @@ bool insideOrUnresolved(const fs::path& inner, const fs::path& outer) {
             }
         }
     }
-    return false;
+    return a;
 }
 
 constexpr const char* kLanStateInBundle =
@@ -698,7 +714,9 @@ Options parseOptions(const std::vector<std::string>& args) {
         if (!options.lanState || options.lanState->empty()) {
             throw LaunchError("usage", "--lan needs --lan-state <dir>");
         }
-        if (insideOrUnresolved(*options.lanState, options.session)) {
+        // From here on the state directory is the resolved path, not the flag's text.
+        options.lanState = resolvedOutside(*options.lanState, options.session);
+        if (!options.lanState) {
             throw LaunchError("usage", kLanStateInBundle);
         }
     }
@@ -1034,12 +1052,23 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
             // Again now that the bundle exists and its real name is known: what
             // the launch check could only compare by name it compares as a
             // directory here, before anything is written to the state.
-            if (insideOrUnresolved(*options.lanState, served->bundlePath())) {
+            std::optional<fs::path> state = resolvedOutside(*options.lanState, served->bundlePath());
+            if (!state) {
+                throw LaunchError("usage", kLanStateInBundle);
+            }
+            // And once more on the directory itself: made here, then resolved
+            // whole (fs::canonical, every name exists now) and compared, before
+            // the server writes the key or a client into it.
+            protocol::prepareLanStateDir(*state);
+            std::error_code ec;
+            const fs::path made = fs::canonical(*state, ec);
+            state = ec ? std::nullopt : resolvedOutside(made, served->bundlePath());
+            if (!state) {
                 throw LaunchError("usage", kLanStateInBundle);
             }
             protocol::LanOptions lan;
             lan.transport = &lanTransport;
-            lan.stateDir = *options.lanState;
+            lan.stateDir = *state;
             lan.host = options.lanHost.value_or("0.0.0.0");
             lan.port = options.lanPort.value_or(0);
             lan.uiDir = options.uiDir;
