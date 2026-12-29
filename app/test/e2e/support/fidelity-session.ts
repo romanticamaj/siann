@@ -268,6 +268,9 @@ export async function eventDisplaySettled(page: Page): Promise<void> {
 // agent's text is the mockup's in that locale.
 // The slots of the mockup's T (Kick to FX): its ins entries that are not "—".
 const MOCKUP_INSERTS = [1, 2, 2, 1, 2, 2, 1];
+// The mockup's master rack (mockup.html, strip-master-inserts): one loaded
+// slot named "Limiter", then the empty "+" (m6c-ui-master-channel).
+export const MASTER_LIMITER = { slotId: 'slt_fid_limiter', name: 'Limiter' } as const;
 
 async function stageInserts(page: Page, notes: string[]): Promise<void> {
   const plugin = process.env.SIANN_TEST_PLUGIN_CLAP;
@@ -276,8 +279,9 @@ async function stageInserts(page: Page, notes: string[]): Promise<void> {
     return;
   }
   const engine = await engineClient(page, { events: false });
+  let master = false;
   try {
-    const registry = (await engine.call('plugin.registry')) as { plugins: Array<{ format: string; path: string; approved: boolean }> };
+    const registry = (await engine.call('plugin.registry')) as { plugins: Array<{ format: string; path: string; uid: string | null; approved: boolean }> };
     const install = registry.plugins.find((p) => path.basename(p.path) === path.basename(plugin));
     if (!install) {
       notes.push(`The engine did not register ${plugin} (no --plugin-dir for it): the insert racks hold empty slots only.`);
@@ -289,11 +293,35 @@ async function stageInserts(page: Page, notes: string[]): Promise<void> {
         await engine.call('plugin.instantiate', { trackId: TRACK_IDS[index]!, index: n, descriptor: { format: install.format, path: install.path } });
       }
     }
+    // The master's Limiter (m6c-ui-master-channel): the test plugin, loaded,
+    // in the master's first slot. plugin.instantiate names a slot as its
+    // plugin reports itself, so the slot is inserted by its command, which
+    // carries the descriptor's name: the mockup's.
+    if (((await engine.call('engine.capabilities')) as { features?: Record<string, unknown> }).features?.masterInserts) {
+      await engine.call('command.execute', {
+        commands: [{ op: 'plugin.insert', master: true, index: 0, slotId: MASTER_LIMITER.slotId, descriptor: { format: install.format, uid: install.uid ?? 'org.siann.test-plugin', name: MASTER_LIMITER.name, path: install.path }, stateBlob: null }],
+      });
+      await expect
+        .poll(async () => ((await engine.call('engine.status')) as { plugins?: Array<{ slotId: string; state: string }> }).plugins?.find((row) => row.slotId === MASTER_LIMITER.slotId)?.state ?? null)
+        .toBe('running');
+      master = true;
+    } else {
+      notes.push('The engine does not list features.masterInserts: the master has no insert rack, the mockup draws a loaded "Limiter" slot and a "+" in it.');
+    }
   } finally {
     engine.close();
   }
-  await expect(page.locator('.strip .ins .slot:not(.empty)')).toHaveCount(MOCKUP_INSERTS.reduce((a, b) => a + b, 0));
+  await expect(page.locator('.strip:not(.master) .ins .slot:not(.empty)')).toHaveCount(MOCKUP_INSERTS.reduce((a, b) => a + b, 0));
   notes.push('The insert slots hold siann_test_plugin ("SIANN Test Plugin"), with the bypass, e and Remove the app adds to the mockup\'s slot; the mockup names its plugins (Transient, Gate, EQ ...).');
+  if (master) {
+    // As the mockup's master draws it: the loaded slot reading "Limiter", then one "+".
+    const rack = page.getByTestId('mixer-strip-master').locator('.ins[data-rack="inserts"]');
+    await expect(rack.locator('.slot:not(.empty)')).toHaveCount(1);
+    await expect(rack.locator('.slot:not(.empty) .n')).toHaveText(MASTER_LIMITER.name);
+    await expect(rack.getByTestId(`slot-${MASTER_LIMITER.slotId}`)).not.toHaveAttribute('data-words', /./);
+    await expect(rack.locator('.slot.empty')).toHaveCount(1);
+    notes.push(`The master's first slot holds siann_test_plugin too, loaded and running, under the mockup's name "${MASTER_LIMITER.name}" (the slot's name is its descriptor's, set by the plugin.insert that stages it): it is not a limiter, and it has the bypass, e and Remove of every app slot, which the mockup's plain slot does not draw. The "+" after it is the master's one empty slot, as the mockup draws it.`);
+  }
 }
 
 export async function stageSession(app: ElectronApplication, page: Page, notes: string[], locale = 'en'): Promise<void> {

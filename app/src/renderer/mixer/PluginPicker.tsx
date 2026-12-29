@@ -101,7 +101,7 @@ export function PickerPanel({ picker, trackName, busName, platform = currentPlat
   if (!state.open) return null;
   const buttons = buttonsListed(can);
   const owner = state.owner;
-  const ownerName = owner === null ? '' : 'trackId' in owner ? (trackName?.(owner.trackId) ?? owner.trackId) : (busName?.(owner.busId) ?? owner.busId);
+  const ownerName = owner === null ? '' : 'trackId' in owner ? (trackName?.(owner.trackId) ?? owner.trackId) : 'busId' in owner ? (busName?.(owner.busId) ?? owner.busId) : t('strip.master');
   const head = state.replace
     ? withBold(t, 'picker.replaceHead', { plugin: state.replace.name, owner: ownerName, n: state.slot }, 'owner')
     : withBold(t, 'picker.head', { owner: ownerName, n: state.slot }, 'owner');

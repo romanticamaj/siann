@@ -10,7 +10,8 @@
 //                 (.msr.e; m5b-ui-editor-channel): Edit Channel Settings, the
 //                 Channel zone on this track, lit (.on, aria-pressed) while
 //                 the zone shows it; it needs no engine method and is never
-//                 absent on a track strip (the master's is M6c's)
+//                 absent on a track strip (the master's M and e since
+//                 m6c-ui-master-channel: the master in the Channel zone)
 //   .fad          .scale (the dB labels at the taper's positions), .ftrack
 //                 (the fader: .unity at 0 dB and the .cap), .meter (two .ch)
 //   .readout      the level (a double-click types one) and the peak value (.pk)
@@ -672,6 +673,47 @@ export function useMasterGain(client: SessionClient): number {
 
 const MASTER_REF = 'master:master';
 
+// master:master as the UI shows it, or undefined while the master is at its
+// defaults (m6c-engine-master-channel: the entity is absent then).
+export function useMaster(client: SessionClient): MasterEntity | undefined {
+  return useSyncExternalStore(
+    (listener) => client.model.subscribe(listener),
+    () => client.model.select(MASTER_REF) as MasterEntity | undefined,
+    () => client.model.select(MASTER_REF) as MasterEntity | undefined,
+  );
+}
+
+// The master's M (m6c-ui-master-channel): one master.set_mute, the committed
+// value flipped, at the current revision.
+export function toggleMasterMute(client: SessionClient): Promise<void> {
+  const master = client.model.select(MASTER_REF) as MasterEntity | undefined;
+  const revision = client.model.getSnapshot()?.revision;
+  return client.execute([{ op: 'master.set_mute', muted: master?.mute !== true }], revision).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+// Whether the engine has the master's M: features.masterMute and the command.
+export function masterMuteListed(can: ReturnType<typeof useCapabilities>): boolean {
+  return can.feature('masterMute') && can.command('master.set_mute');
+}
+
+// Whether the master's Inserts rack shows: plugins listed and features.masterInserts.
+export function masterInsertsListed(can: ReturnType<typeof useCapabilities>): boolean {
+  return pluginsListed(can) && can.feature('masterInserts');
+}
+
+// One of the master's racks: Inserts is the track strips' InsertRack on the
+// master's slots when the engine has it; Routing, Sends and an Inserts the
+// engine lacks are the empty box.
+function MasterRack({ client, rack, inserts, view }: { client: SessionClient; rack: Rack; inserts: readonly string[] | undefined; view: GhostView }) {
+  const t = useT();
+  const can = useCapabilities();
+  if (rack === 'inserts' && masterInsertsListed(can)) return <InsertRack client={client} owner={{ kind: 'master', id: 'master', name: t('strip.master'), inserts }} view={view} />;
+  return <EmptyRack rack={rack} />;
+}
+
 // The master's loudness row (m5b-ui-meter; the mockup's master, line 201):
 // .panrow with the LUFS-S label and the short-term value, on an engine that
 // lists features.loudness; the empty .panrow the shared rules size otherwise.
@@ -694,15 +736,30 @@ function LoudnessRow() {
 // the peak value, the name. Without features.masterGain, master.set_gain or
 // the gesture methods it is the M5 meter: the fader column an empty box, the
 // readout the peak value only. Its loudness row is LoudnessRow (m5b-ui-meter).
-// The master's M, rack and e are M6c's (m6c-ui-master-channel; spec 3.0): they
-// stay empty boxes. Its automation row holds R and W (m6a-ui-automation), as
-// the mockup's two spans without ids. A plan's master.set_gain adds
-// the ghost cap joined to the real cap and both values (UI redesign 4.2).
-export function MasterStrip({ client, gestures, racks = DEFAULT_RACKS }: { client: SessionClient; gestures: GestureController; racks?: readonly Rack[] }) {
+// m6c-ui-master-channel (spec 3.4, 10.11, 28): its Inserts rack is the track
+// strips' rack bound to the master's slots (features.masterInserts; Routing and
+// Sends stay empty boxes), its buttons row holds M (master.set_mute, one
+// revision, features.masterMute; the empty box otherwise) and e, which shows
+// the master in the Channel zone and is lit while it does (editLit). Its
+// automation row holds R and W (m6a-ui-automation), as the mockup's two spans
+// without ids. A plan's master.set_gain adds the ghost cap joined to the real
+// cap and both values (UI redesign 4.2).
+export interface MasterStripProps {
+  readonly client: SessionClient;
+  readonly gestures: GestureController;
+  readonly racks?: readonly Rack[];
+  readonly editLit?: boolean;
+  readonly onEdit?: () => void;
+}
+
+export function MasterStrip({ client, gestures, racks = DEFAULT_RACKS, editLit = false, onEdit }: MasterStripProps) {
   const t = useT();
   const can = useCapabilities();
   const view = useGhostView();
+  const guard = useEditGuard();
+  const master = useMaster(client);
   const value = useMasterGain(client);
+  const muted = master?.mute === true;
   const readListed = useReadListed();
   const style = { '--c': 'var(--lit-1)' } as CSSProperties;
   const listed = can.has('gesture.begin') && can.feature('gestures') && can.feature('masterGain') && can.command('master.set_gain');
@@ -722,10 +779,30 @@ export function MasterStrip({ client, gestures, racks = DEFAULT_RACKS }: { clien
       {...(ghosts.length > 0 ? ghostAttrs(view, ghosts.map((g) => g.step)) : {})}
     >
       {racks.map((rack) => (
-        <EmptyRack key={rack} rack={rack} />
+        <MasterRack key={rack} client={client} rack={rack} inserts={master?.inserts} view={view} />
       ))}
       <LoudnessRow />
-      <div className="btns" aria-hidden="true" />
+      <div className="btns" data-part-of="buttons">
+        {masterMuteListed(can) ? (
+          <button type="button" className={`msr m${muted ? ' on' : ''}`} data-testid="strip-master-mute" data-part-of="mute" disabled={guard !== null} title={guard ?? undefined} aria-label={t('strip.muteLabel', { track: name })} aria-pressed={muted} onClick={() => void toggleMasterMute(client)}>
+            M
+          </button>
+        ) : (
+          <Hold className="msr-box" />
+        )}
+        <button
+          type="button"
+          className={`msr e${editLit ? ' on' : ''}`}
+          data-testid="strip-master-edit"
+          data-part-of="edit"
+          aria-label={t('strip.editLabel', { track: name })}
+          title={t('strip.editLabel', { track: name })}
+          aria-pressed={editLit}
+          onClick={() => onEdit?.()}
+        >
+          e
+        </button>
+      </div>
       <div className="fad" data-part-of="fader-area">
         <Scale />
         {listed ? <Fader entityRef={MASTER_REF} value={value} id="master" label={t('strip.gainLabel', { track: name })} gestures={gestures} ghosts={ghosts} view={view} /> : <div aria-hidden="true" />}

@@ -38,18 +38,26 @@
 // ballistics, mounted by the MixConsole's useMeterBoard; no meter value
 // passes through React. With no track selected the zone is shown empty: no
 // column, no text, no placeholder (UI redesign 3.0).
+//
+// The zone has a subject (m6c-ui-master-channel; 3.4, "The Channel zone has a
+// subject"; 10.11, 28): the selected track, or the master by the master
+// strip's e. The master's column is channel-a's with what the master has: the
+// head (the master's colour, its name, stereo), the Inserts section alone
+// (features.masterInserts), no pan row, M (features.masterMute) R W, the
+// fader on master:master, the meter (key master), the readout, the name; its
+// test ids are channel-...-master.
 
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { useT } from '../i18n/t';
-import type { TrackEntity } from '../model/document';
+import type { MasterEntity, TrackEntity } from '../model/document';
 import type { GestureController } from '../model/gesture-controller';
 import type { MeterStore } from '../model/meter-store';
 import { recordGates } from '../model/record';
 import type { RealtimeClient } from '../model/realtime-client';
 import type { SessionClient } from '../model/session-client';
 import { useGhostView, type GhostView } from '../plans/ghost-context';
-import { trackGhosts } from '../plans/ghosts';
+import { masterGhosts, trackGhosts } from '../plans/ghosts';
 import { useEditGuard } from '../plans/heard-context';
 import { ISOLATE } from '../plans/isolate';
 import { ReadWrite } from '../shell/Automation';
@@ -67,7 +75,7 @@ import { useMeterBoard } from './Mixer';
 import { OutputRoute } from './OutputSelector';
 import { routingListed, sendsListed } from './routing';
 import { SendSlots } from './SendSlot';
-import { Fader, Meter, PanRow, PeakValue, Scale, toggleTrack, useTrack } from './Strip';
+import { Fader, masterInsertsListed, masterMuteListed, Meter, PanRow, PeakValue, Scale, toggleMasterMute, toggleTrack, useMaster, useTrack } from './Strip';
 import { ValueReadout } from './ValueControl';
 
 export interface ChannelZoneProps {
@@ -78,6 +86,8 @@ export interface ChannelZoneProps {
   readonly store: MeterStore;
   // The primary selected track, or null.
   readonly trackId: string | null;
+  // What the zone shows (m6c-ui-master-channel): the track (by default) or the master.
+  readonly subject?: 'track' | 'master';
   // Test-only (SIANN_SHELL_TEST=1): the zone's meter canvas hooks.
   readonly onMeterHooks?: (hooks: MeterTestHooks | null) => void;
 }
@@ -188,13 +198,77 @@ function Column({ client, gestures, track, view }: { client: SessionClient; gest
   );
 }
 
+const MASTER_REF = 'master:master';
+
+function MasterColumn({ client, gestures, view }: { client: SessionClient; gestures: GestureController; view: GhostView }) {
+  const t = useT();
+  const can = useCapabilities();
+  const guard = useEditGuard();
+  const master: MasterEntity | undefined = useMaster(client);
+  const muted = master?.mute === true;
+  const name = t('strip.master');
+  const value = master?.gainMilliDb ?? 0;
+  const faderListed = can.has('gesture.begin') && can.feature('gestures') && can.feature('masterGain') && can.command('master.set_gain');
+  const ghosts = faderListed ? masterGhosts(view.ghosts) : [];
+  const colour = 'var(--lit-1)';
+  const style = { '--c': colour } as CSSProperties;
+  return (
+    <div className="cz" data-testid={`${PREFIX}mixer-strip-master`} role="group" aria-label={name} style={style}>
+      <div className="zh">
+        <span className="tdot" style={{ background: colour }} />
+        <span className="nm" title={name}>
+          {name}
+        </span>
+        <span className="ch">{t('inspector.stereo')}</span>
+      </div>
+      <div className="cz-secs">
+        {masterInsertsListed(can) ? (
+          <ZoneSection title={t('inspector.inserts')} count={master?.inserts?.length ?? 0}>
+            <InsertSlots client={client} owner={{ kind: 'master', id: 'master', name, inserts: master?.inserts }} view={view} prefix={PREFIX} positions={ONE_EMPTY} plus={t('channel.addInsert')} />
+          </ZoneSection>
+        ) : null}
+      </div>
+      <div className="cz-gap" />
+      <div className="btns" data-part-of="buttons">
+        {masterMuteListed(can) ? (
+          <button type="button" className={`msr m${muted ? ' on' : ''}`} data-testid={`${PREFIX}strip-master-mute`} data-part-of="mute" disabled={guard !== null} title={guard ?? undefined} aria-label={t('strip.muteLabel', { track: name })} aria-pressed={muted} onClick={() => void toggleMasterMute(client)}>
+            M
+          </button>
+        ) : null}
+        <ReadWrite channel={MASTER_REF} name={name} readId={`${PREFIX}strip-master-read`} writeId={`${PREFIX}strip-master-write`} parts="of" leaveOut />
+      </div>
+      <div className="fad" data-part-of="fader-area">
+        <Scale />
+        {faderListed ? <Fader entityRef={MASTER_REF} value={value} id="master" label={t('strip.gainLabel', { track: name })} gestures={gestures} ghosts={ghosts} view={view} prefix={PREFIX} /> : null}
+        <Meter meterRef="master" testId={`${PREFIX}meter-master`} />
+      </div>
+      <div className="readout" data-part-of="readout">
+        <ValueReadout
+          kind="gain"
+          entityRef={MASTER_REF}
+          value={value}
+          gestures={gestures}
+          testId={`${PREFIX}fader-value-master`}
+          label={t('strip.levelLabel', { track: name })}
+          typing={faderListed ? { testId: `${PREFIX}gain-input-master`, label: t('strip.gainInput', { track: name }) } : undefined}
+        />
+        <PeakValue meterRef="master" testId={`${PREFIX}peak-value-master`} label={t('strip.peakLabel', { track: name })} />
+      </div>
+      <div className="nametag" data-testid={`${PREFIX}strip-name-master`} data-part-of="name">
+        {name}
+      </div>
+    </div>
+  );
+}
+
 function SelectedColumn({ client, gestures, trackId }: { client: SessionClient; gestures: GestureController; trackId: string }) {
   const track = useTrack(client, trackId);
   const view = useGhostView();
   return track ? <Column client={client} gestures={gestures} track={track} view={view} /> : null;
 }
 
-export function ChannelZone({ client, gestures, realtime, store, trackId, onMeterHooks }: ChannelZoneProps) {
+export function ChannelZone({ client, gestures, realtime, store, trackId, subject = 'track', onMeterHooks }: ChannelZoneProps) {
+  const view = useGhostView();
   const record = useRecordHost();
   const recordRef = useRef(record);
   recordRef.current = record;
@@ -205,7 +279,7 @@ export function ChannelZone({ client, gestures, realtime, store, trackId, onMete
   return (
     <MetersContext.Provider value={board}>
       <div className="channel-zone" data-testid="channel-zone" ref={container}>
-        {trackId ? <SelectedColumn key={trackId} client={client} gestures={gestures} trackId={trackId} /> : null}
+        {subject === 'master' ? <MasterColumn client={client} gestures={gestures} view={view} /> : trackId ? <SelectedColumn key={trackId} client={client} gestures={gestures} trackId={trackId} /> : null}
         <canvas className="channel-meters" ref={canvas} aria-hidden="true" />
       </div>
     </MetersContext.Provider>

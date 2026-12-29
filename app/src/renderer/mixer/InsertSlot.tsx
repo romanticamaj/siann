@@ -391,9 +391,10 @@ function EmptySlot({ variant, id, label, onOpen, children, prefix = '' }: { vari
   );
 }
 
-// The owner of a strip's insert rack: a track, or a bus (m5b-ui-sends-buses).
+// The owner of a strip's insert rack: a track, a bus (m5b-ui-sends-buses), or
+// the master (m6c-ui-master-channel; its id is 'master').
 export interface RackOwner {
-  readonly kind: 'track' | 'bus';
+  readonly kind: 'track' | 'bus' | 'master';
   readonly id: string;
   readonly name: string;
   readonly inserts?: readonly string[];
@@ -422,7 +423,7 @@ export function InsertSlots({ client, owner, view, prefix = '', positions = RACK
   const slots = useSlots(client, inserts);
   const ghosts = owner.kind === 'track' ? slotGhosts(view.ghosts, owner.id) : NO_SLOT_GHOSTS;
   const buttons = buttonsListed(can);
-  const target: InsertOwner = owner.kind === 'track' ? { trackId: owner.id } : { busId: owner.id };
+  const target: InsertOwner = owner.kind === 'track' ? { trackId: owner.id } : owner.kind === 'bus' ? { busId: owner.id } : { master: true };
   const open = (el: HTMLElement) => void host?.picker.open(target, { at: pickerAt(el) });
   return (
     <>

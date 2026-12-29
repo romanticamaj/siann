@@ -480,6 +480,19 @@ For the maintainer (UI redesign 11.1, "The Channel zone and the Inspector", (d) 
    preset has no such command (Up and Down are the take lanes'). The row comes
    with the command.
 
+## After m6c-ui-master-channel (recorded in fix round 2 of its review)
+
+The master's M, insert rack and e landed without ghosts; the narrowing is
+stated in UI redesign 4.2 (its list of ghost rules) and in 10.11, 28 (its last
+bullet):
+
+1. A plan's `master.set_mute` draws no ghost on the master's M (no dashed ring
+   and no step badge, as a track's M has): `plans/ghosts.ts` has no master mute
+   ghost, and the step shows only in the plan card ("Mute the master").
+2. A plan's `plugin.insert`, `plugin.remove` and `plugin.set_bypass` on a master
+   slot draw no slot ghost in the master's rack (the track racks' dashed slot,
+   dimmed slot and bypass ring): `slotGhosts` reads a track's steps only.
+
 ## Where tests run
 
 - GitHub Actions is the required gate. It has no audio device and no third-party

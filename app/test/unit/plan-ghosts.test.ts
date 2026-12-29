@@ -621,3 +621,35 @@ test('an unticked marker step gives none and changes no later old value; a marke
   // A marker's ghosts are not on a strip.
   assert.equal(hasStripGhost(markerGhosts(), 1), false);
 });
+
+// m6c-ui-master-channel: a plan's master mute and its master slots have no
+// ghost yet (docs/harness/follow-ups.md, as a bus's slots), and deriving the
+// ghosts of a plan that holds them neither throws nor puts a master slot on a
+// track's rack.
+test('master.set_mute and the master\'s slots give no ghost, and the track ghosts around them stay', () => {
+  const masterSlot = { schema: 'siann.entity.plugin_slot.v1', id: 'slt_m1', master: true, format: 'clap', uid: 'org.test.m1', name: 'Limiter', path: '/p/m1.clap', bypass: false };
+  const base = rackSession();
+  const session = { ...base, entities: { ...base.entities, 'master:master': { schema: 'siann.entity.master.v1', id: 'master', gainMilliDb: 0, inserts: ['slt_m1'] }, 'plugin_slot:slt_m1': masterSlot } } as unknown as Snapshot;
+  const steps: ReadonlyArray<Record<string, unknown>> = [
+    /* 1 */ { op: 'master.set_mute', muted: true },
+    /* 2 */ { op: 'plugin.insert', master: true, index: 1, slotId: 'slt_m2', descriptor: { format: 'clap', uid: 'org.test.m2', name: 'Clipper' }, stateBlob: null },
+    /* 3 */ { op: 'plugin.set_bypass', slotId: 'slt_m1', bypass: true },
+    /* 4 */ { op: 'plugin.remove', slotId: 'slt_m1' },
+    /* 5 */ { op: 'plugin.set_bypass', slotId: 'slt_1', bypass: false },
+  ];
+  const preview: PlanPreview = {
+    revision: 'r7',
+    documentHash: `sha256:${'d'.repeat(64)}`,
+    stale: [],
+    entities: [
+      { ref: 'master:master', before: session.entities['master:master'] as unknown as Record<string, unknown>, after: { schema: 'siann.entity.master.v1', id: 'master', gainMilliDb: 0, mute: true, inserts: ['slt_m2'] } },
+      { ref: 'plugin_slot:slt_m2', before: null, after: { ...masterSlot, id: 'slt_m2', name: 'Clipper' } },
+      { ref: 'plugin_slot:slt_m1', before: masterSlot, after: null },
+      { ref: 'plugin_slot:slt_1', before: session.entities['plugin_slot:slt_1'] as unknown as Record<string, unknown>, after: { ...(session.entities['plugin_slot:slt_1'] as unknown as Record<string, unknown>), bypass: false } },
+    ],
+  };
+  const ghosts = ghostsOf(steps, preview, session, null);
+  assert.deepEqual(ghosts.map((g) => [g.kind, g.step]), [['insert-bypass', 5]]);
+  assert.deepEqual(masterGhosts(ghosts), []);
+  assert.deepEqual(slotGhosts(ghosts, A).bypass.map((g) => g.slotId), ['slt_1']);
+});

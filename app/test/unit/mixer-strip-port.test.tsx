@@ -186,7 +186,7 @@ test('a track strip holds two racks in the fixed order, its rows as makeMixer() 
   assert.deepEqual(elements(app).map(sig), elements(mockup).map(sig).map(asApp));
 });
 
-test('a bus strip\'s Sends, the master\'s racks and a ghost strip\'s racks are empty boxes that keep the rows aligned', () => {
+test('a bus strip\'s Sends, the master\'s Sends and a ghost strip\'s racks are empty boxes that keep the rows aligned', () => {
   const ghosts: Ghost[] = [{ kind: 'track-add', step: 1, trackId: 'trk_new', name: 'Pad', channels: 2, key: 'ghost' }];
   const root = render([kick()], [verb()], [], { racks: ['inserts', 'sends'], ghosts });
   // The bus: its insert rack, then the empty box of Sends (a send goes from a track), as makeMixer() draws it.
@@ -197,12 +197,14 @@ test('a bus strip\'s Sends, the master\'s racks and a ghost strip\'s racks are e
   assert.equal(busInserts!.attrs['data-part-of'], 'inserts');
   assertEmptyBox(busSends!, 'the bus\'s Sends');
   assert.equal(elements(find(mBus, (el) => classes(el).includes('rack') && el !== elements(mBus)[0])).length, 0, 'the mockup\'s bus Sends rack is empty too');
-  // The master: both racks empty (its parts stay M6c's), as the mockup's master.
+  // The master: its insert rack (m6c-ui-master-channel), then the empty box of Sends; two racks as the mockup's master.
   const master = stripById(root, 'mixer-strip-master');
   const mMaster = mockupOf(['inserts', 'sends'], 'master');
   assert.equal(racksOf(master).length, 2);
   assert.equal(elements(mMaster).filter((el) => classes(el).includes('rack')).length, 2);
-  for (const [i, box] of racksOf(master).entries()) assertEmptyBox(box, `the master's rack ${i + 1}`);
+  const [masterInserts, masterSends] = racksOf(master);
+  assert.equal(masterInserts!.attrs['data-part-of'], 'inserts');
+  assertEmptyBox(masterSends!, 'the master\'s Sends');
   // A proposed track: both racks empty, no role or data-part; the first keeps the old mockup's
   // data-part-of (strip-ghost-inserts, the part id the fidelity check finds).
   const ghost = find(root, byAttr('data-part-key', 'ghost'));

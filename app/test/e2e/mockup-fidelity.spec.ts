@@ -1062,6 +1062,82 @@ async function automationStates(page: Page, dir: string, locale: string, notes: 
   }
 }
 
+// m6c-ui-master-channel's app-only states (UI redesign 3.4, "The Channel zone
+// has a subject"; 10.11, 28): the mockup draws the master's M and e unlit and
+// no Channel zone. M pressed lights it (one revision, taken back by
+// session.undo); e pressed lights it and shows the Channel zone on the
+// master, the track selection and every track's e unchanged; e again hides
+// the zone. The master's rack holds the session's "Limiter" in all of them
+// when the test plugin is there.
+async function masterChannelStates(page: Page, dir: string, locale: string, notes: string[], parts: readonly Part[]): Promise<void> {
+  const lowerZone = parts.find((part) => part.id === 'lower-zone');
+  if (!lowerZone) throw new Error('the mockup has no region lower-zone');
+  const mute = page.getByTestId('strip-master-mute');
+  const edit = page.getByTestId('strip-master-edit');
+  if ((await mute.count()) === 0 || (await edit.count()) === 0) {
+    notes.push('The engine lists no features.masterMute: the master\'s M lit, its e lit and the Channel zone on the master were not shot.');
+    return;
+  }
+  const rack = (await page.getByTestId('mixer-strip-master').locator('.ins[data-rack="inserts"] .slot:not(.empty) .n').allInnerTexts()).join(', ');
+  const holds = rack === '' ? 'its rack empty (no test plugin)' : `its rack holding ${rack}`;
+  const selected = await page.locator('.strip.sel').evaluateAll((strips) => strips.map((strip) => strip.getAttribute('data-testid')));
+  const engine = await engineClient(page);
+  const number = async () => Number(String((await engine.call('session.inspect')).revision).slice(1));
+  try {
+    const before = await number();
+
+    // M lit: the master muted, one revision.
+    await mute.click();
+    await expect(mute).toHaveAttribute('aria-pressed', 'true');
+    await expect(mute).toHaveClass(/\bon\b/);
+    await expect.poll(number).toBe(before + 1);
+    await page.mouse.move(VIEW.width - 2, 1);
+    await painted(page);
+    fs.writeFileSync(path.join(dir, 'lower-zone.master-mute.app.png'), encodePng(crop(decodePng(await page.screenshot()), lowerZone)));
+    notes.push(`The master's M lit (master.set_mute, one revision; lit as a track's M is, ${holds}) is ${locale}/lower-zone.master-mute.app.png, the app's alone: the mockup draws the master's M unlit. Compare it with ${locale}/lower-zone.mockup.png.`);
+    await engine.call('session.undo');
+    await expect(mute).toHaveAttribute('aria-pressed', 'false');
+
+    // e lit: the Channel zone shows the master; the selection and the tracks' e stay.
+    await expect(edit).toHaveAttribute('aria-pressed', 'false');
+    const displayAt = async () => Math.round((await page.locator('[data-part="event-display"]').boundingBox())?.width ?? -1);
+    const displayBefore = await displayAt();
+    await edit.click();
+    const channel = page.getByTestId('zone-channel');
+    await expect(channel).toBeVisible();
+    await expect(page.getByTestId('channel-mixer-strip-master')).toBeVisible();
+    await expect(edit).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-testid^="edit-"][aria-pressed="true"]')).toHaveCount(0);
+    await expect(page.locator('[data-part="inspector-edit"]')).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.locator('.strip.sel').evaluateAll((strips) => strips.map((strip) => strip.getAttribute('data-testid')))).toEqual(selected);
+    await page.mouse.move(VIEW.width - 2, 1);
+    // The zone's opening animates the columns: the event display has followed and drawn at the last size.
+    await eventDisplaySettled(page);
+    await painted(page);
+    const shot = await page.screenshot();
+    const whole = decodePng(shot);
+    const lowerBox = (await page.locator('[data-region="lower-zone"]').boundingBox())!;
+    fs.writeFileSync(path.join(dir, 'lower-zone.master-edit.app.png'), encodePng(crop(whole, { x: lowerBox.x, y: lowerBox.y, w: lowerBox.width, h: lowerBox.height })));
+    notes.push(`The master's e lit while the Channel zone shows the master (no track's e lit, the selected strip still selected, ${holds}) is ${locale}/lower-zone.master-edit.app.png, the app's alone: the mockup draws the master's e unlit. Compare it with ${locale}/lower-zone.mockup.png.`);
+    fs.writeFileSync(path.join(dir, 'channel-master.app.png'), shot);
+    const zoneBox = (await channel.boundingBox())!;
+    const zoneImage = crop(whole, { x: zoneBox.x, y: zoneBox.y, w: zoneBox.width, h: zoneBox.height });
+    fs.writeFileSync(path.join(dir, 'channel-zone.master.app.png'), encodePng(zoneImage));
+    fs.writeFileSync(path.join(dir, 'channel-zone.master.side-by-side.png'), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(UX_REVIEW, 'mix-ai', 'shots', 'channel-a.png'))), zoneImage)));
+    notes.push(`The Channel zone on the master (its head, the Inserts section with the master's slots and "+ Insert", M, R and W, the fader, its readout and the name; no Routing or Sends section, no pan, S or record enable: the master has none) is ${locale}/channel-master.app.png (the whole window) and ${locale}/channel-zone.master.app.png (the zone alone), the app's alone: the UI redesign mockup draws the zone button only, and the mix-ai review's channel-a draws the zone on a track. ${locale}/channel-zone.master.side-by-side.png sets the zone beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/channel-a.png (left) for the column's look only.`);
+
+    // Back as before: e again hides the zone, and the columns animate back.
+    await edit.click();
+    await expect(channel).toBeHidden();
+    await expect(edit).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(displayAt).toBe(displayBefore);
+    await eventDisplaySettled(page);
+    await painted(page);
+  } finally {
+    engine.close();
+  }
+}
+
 // ---------------------------------------------------------------- the gate
 
 function commit(): string {
@@ -1367,6 +1443,11 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // W lit, the Automation section open, a track's lanes open and the Draw
     // tool dragging a point (taken back after).
     await automationStates(page, dir, locale, notes, mockupParts.parts);
+
+    // m6c-ui-master-channel's states the mockup does not draw, the app's
+    // alone: the master's M lit, its e lit, and the Channel zone on the
+    // master (taken back after).
+    await masterChannelStates(page, dir, locale, notes, mockupParts.parts);
 
     // m5c-ui-clips-automation's states beside the arrange review's shots
     // (event-display-a and automation-a), and the fade curve menu alone.

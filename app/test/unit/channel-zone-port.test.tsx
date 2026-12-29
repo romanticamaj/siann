@@ -78,11 +78,20 @@ interface Options {
   readonly buses?: readonly BusEntity[];
   readonly sends?: readonly SendEntity[];
   readonly locale?: Locale;
+  // m6c-ui-master-channel: the zone's subject, and the master entity of the session.
+  readonly subject?: 'track' | 'master';
+  readonly master?: Record<string, unknown> | null;
 }
 
 function render(tracks: TrackEntity[], options: Options = {}): Element {
   const base = busSnapshot(options.buses ?? [], options.sends ?? [], tracks);
-  const snap: Snapshot = { ...base, pluginSlots: options.slots ?? [], entities: { ...base.entities, ...Object.fromEntries((options.slots ?? []).map((s) => [`plugin_slot:${s.id}`, s])) } };
+  const masterEntity = options.master ? { schema: 'siann.entity.master.v1', id: 'master', gainMilliDb: 0, ...options.master } : null;
+  const snap: Snapshot = {
+    ...base,
+    pluginSlots: options.slots ?? [],
+    ...(masterEntity ? { master: masterEntity } : {}),
+    entities: { ...base.entities, ...Object.fromEntries((options.slots ?? []).map((s) => [`plugin_slot:${s.id}`, s])), ...(masterEntity ? { 'master:master': masterEntity } : {}) },
+  } as Snapshot;
   const caps = options.caps === undefined ? FULL : options.caps;
   const trackId = options.trackId === undefined ? (tracks[0]?.id ?? null) : options.trackId;
   const node: ReactNode = (
@@ -90,7 +99,7 @@ function render(tracks: TrackEntity[], options: Options = {}): Element {
       <RecordContext.Provider value={recordHost(snap, caps)}>
         <GhostContext.Provider value={{ ghosts: [], outline: null, pin: () => undefined }}>
           <AutomationContext.Provider value={automationHost(snap, caps)}>
-            <ChannelZone client={fakeClient(snap)} gestures={gestures} realtime={realtime} store={new MeterStore(realtime)} trackId={trackId} />
+            <ChannelZone client={fakeClient(snap)} gestures={gestures} realtime={realtime} store={new MeterStore(realtime)} trackId={trackId} subject={options.subject} />
           </AutomationContext.Provider>
         </GhostContext.Provider>
       </RecordContext.Provider>
@@ -266,4 +275,83 @@ test('with no track selected, or a track gone, the zone holds its canvas and not
     assert.deepEqual(elements(zone).map(sig), ['canvas.channel-meters'], String(trackId));
     assert.equal(text(zone), '');
   }
+});
+
+// m6c-ui-master-channel (UI redesign 3.4, "The Channel zone has a subject";
+// 10.11, 28): with the master as its subject the zone holds channel-a's
+// column for the master: the head (the master's colour, its name, stereo),
+// the Inserts section only (where plugins and features.masterInserts are
+// listed), no pan row, the buttons M R W, the fader with its scale and meter
+// (meter key master), the readout and the name tag; its test ids prefixed
+// channel-, no data-part-item.
+
+const masterSlot = (id: string, name: string): PluginSlotEntity => ({ schema: 'siann.entity.plugin_slot.v1', id, master: true, format: 'clap', uid: `org.test.${id}`, name, path: `/plugins/${id}.clap`, bypass: false });
+const masterSession = { ...fullSession, slots: [...fullSession.slots, masterSlot('m1', 'Limiter')], master: { gainMilliDb: -3000, mute: true, inserts: ['m1'] } };
+
+test('the master as the subject: channel-a\'s column with the head, the Inserts section, M R W, the fader, the readout, the name tag', () => {
+  for (const [locale, words] of [
+    ['en', { name: 'Master', ch: 'Stereo', inserts: 'Inserts', insert: '+ Insert' }],
+    ['zh-Hant', { name: '主輸出', ch: '立體聲', inserts: '插入效果', insert: '＋ 插入效果' }],
+  ] as const) {
+    const zone = render([vox()], { ...masterSession, subject: 'master', locale });
+    assert.deepEqual(elements(zone).map(sig), ['div.cz', 'canvas.channel-meters']);
+    const app = cz(zone);
+    assert.equal(app.attrs['data-testid'], 'channel-mixer-strip-master');
+    assert.equal(app.attrs['aria-label'], words.name);
+    assert.match(app.attrs.style ?? '', /--c:\s*var\(--lit-1\)/, 'the master\'s colour');
+    assert.deepEqual(elements(app).map(sig), ['div.zh', 'div.cz-secs', 'div.cz-gap', 'div.btns', 'div.fad', 'div.readout', 'div.nametag'], `${locale}: no pan row`);
+    const [dot, name, ch] = elements(find(app, byClass('zh')));
+    assert.match(dot!.attrs.style ?? '', /var\(--lit-1\)/);
+    assert.equal(text(name!), words.name);
+    assert.equal(text(ch!), words.ch);
+    const secs = find(app, byClass('cz-secs'));
+    const [ih, ib, ...rest] = elements(secs);
+    assert.deepEqual(rest, [], 'Inserts only: no Routing and no Sends');
+    assert.deepEqual(elements(ih!).map((el) => text(el)), [words.inserts, '1']);
+    assert.deepEqual(elements(ib!).map((el) => el.attrs['data-testid']), ['channel-slot-m1', 'channel-slot-add-master-1']);
+    assert.equal(text(elements(ib!)[1]!), words.insert);
+    assert.equal(text(find(elements(ib!)[0]!, byClass('n'))), 'Limiter');
+    const btns = find(app, byClass('btns'));
+    assert.deepEqual(elements(btns).map((el) => el.attrs['data-testid']), ['channel-strip-master-mute', 'channel-strip-master-read', 'channel-strip-master-write']);
+    const [m] = elements(btns);
+    assert.deepEqual(classes(m!).sort(), ['m', 'msr', 'on']);
+    assert.equal(m!.attrs['aria-pressed'], 'true');
+    assert.equal(findAll(app, (el) => classes(el).includes('msr') && classes(el).includes('e')).length, 0, 'no e in the zone');
+    const fad = find(app, byClass('fad'));
+    assert.deepEqual(elements(fad).map(sig), ['div.scale', 'div.ftrack', 'div.meter']);
+    assert.equal(find(fad, byClass('ftrack')).attrs['data-testid'], 'channel-fader-master');
+    assert.equal(find(fad, byClass('meter')).attrs['data-testid'], 'channel-meter-master');
+    const readout = find(app, byClass('readout'));
+    assert.equal(text(find(readout, byAttr('data-testid', 'channel-fader-value-master'))), '-3.0 dB');
+    assert.ok(find(readout, byAttr('data-testid', 'channel-peak-value-master')));
+    assert.equal(text(find(app, byClass('nametag'))), words.name);
+    assert.equal(find(app, byClass('nametag')).attrs['data-testid'], 'channel-strip-name-master');
+    assert.equal(findAll(zone, byAttr('data-part-item')).length, 0, 'not a MixConsole strip');
+    assert.equal(findAll(zone, byClass('panrow')).length, 0, 'no pan and no loudness row');
+    for (const el of findAll(zone, byAttr('data-testid'))) assert.match(el.attrs['data-testid']!, /^channel-/, el.attrs['data-testid']!);
+  }
+});
+
+test('the master\'s column leaves out what the engine cannot show: Inserts without features.masterInserts or plugins, M without features.masterMute', () => {
+  const noInserts: Capabilities = { ...FULL, features: { ...FULL.features, masterInserts: false } };
+  for (const caps of [noInserts, NO_PLUGINS]) {
+    const app = cz(render([vox()], { ...masterSession, subject: 'master', caps }));
+    assert.equal(findAll(app, byClass('sec-h')).length, 0);
+    assert.equal(findAll(app, byAttr('data-testid', 'channel-slot-m1')).length, 0);
+  }
+  const noMute: Capabilities = { ...FULL, features: { ...FULL.features, masterMute: false } };
+  const app = cz(render([vox()], { ...masterSession, subject: 'master', caps: noMute }));
+  assert.deepEqual(elements(find(app, byClass('btns'))).map((el) => el.attrs['data-testid']), ['channel-strip-master-read', 'channel-strip-master-write']);
+  // While master:master is absent: 0 dB, unmuted, no slot.
+  const bare = cz(render([vox()], { ...fullSession, subject: 'master' }));
+  assert.equal(text(find(bare, byAttr('data-testid', 'channel-fader-value-master'))), '0.0 dB');
+  assert.equal(find(bare, byAttr('data-testid', 'channel-strip-master-mute')).attrs['aria-pressed'], 'false');
+  assert.deepEqual(elements(elements(find(bare, byClass('cz-secs')))[1]!).map((el) => el.attrs['data-testid']), ['channel-slot-add-master-0']);
+});
+
+test('with the track as the subject the zone shows the selected track, whatever the master', () => {
+  assert.equal(cz(render([vox()], { ...masterSession, subject: 'track' })).attrs['data-testid'], 'channel-mixer-strip-trk_a');
+  assert.equal(cz(render([vox()], masterSession)).attrs['data-testid'], 'channel-mixer-strip-trk_a');
+  // The master is shown with no track selected too.
+  assert.equal(cz(render([vox()], { ...masterSession, trackId: null, subject: 'master' })).attrs['data-testid'], 'channel-mixer-strip-master');
 });
