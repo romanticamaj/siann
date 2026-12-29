@@ -99,15 +99,17 @@ struct TlsListenOptions {
     // The one request whose body is read: POST of this path. Any other
     // request's body stays unread and the connection closes after the answer.
     std::string bodyPath = "/v0/pair";
-    // The connections that have not authenticated, of all `maxConnections`; kept
-    // below it whatever is asked for. One more is closed as it is accepted.
+    // The connections that have not authenticated, of all `maxConnections`: at
+    // least 1 and below it. One more is closed as it is accepted.
     std::size_t maxUnauthenticated = 16;
-    // Of those, the ones of one remote address: a browser loading the served UI
-    // opens 6 connections at once and its two sockets, so 8.
+    // Of those, the ones of one remote address, at least 1 and at most
+    // `maxUnauthenticated`: a browser loading the served UI opens 6 connections
+    // at once and its two sockets, so 8.
     std::size_t maxUnauthenticatedPerAddress = 8;
     // From accept to the end of the TLS handshake.
     std::chrono::milliseconds handshakeTimeout{10'000};
-    // From the end of the handshake to the end of the request's head and body.
+    // This long after the handshake's deadline, so from accept too, for the
+    // request's head and body.
     std::chrono::milliseconds requestTimeout{5'000};
     // For writing a response: this long, and one second more for every
     // `responseBytesPerSecond` of it (0: nothing more), so a large file is not
@@ -128,7 +130,10 @@ public:
     virtual void setHandlers(TransportHandlers handlers) = 0;
     // Port 0 picks a free port. Throws std::runtime_error when it cannot bind.
     virtual Listening listen(const std::string& host, std::uint16_t port) = 0;
-    // As listen, speaking TLS only. A transport without TLS throws std::runtime_error.
+    // As listen, speaking TLS only. A transport without TLS throws
+    // std::runtime_error; limits or deadlines the listener could not hold as
+    // given (a reserve that is not below the connections, a deadline that is not
+    // positive) are std::invalid_argument, never adjusted.
     virtual Listening listenTls(const std::string& host, std::uint16_t port, const TlsListenOptions& tls) {
         (void)host;
         (void)port;

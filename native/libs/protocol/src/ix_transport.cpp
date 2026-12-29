@@ -5,8 +5,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -14,6 +18,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -23,10 +29,13 @@
 #include <ixwebsocket/IXHttp.h>
 #include <ixwebsocket/IXNetSystem.h>
 #include <ixwebsocket/IXSocket.h>
+#include <ixwebsocket/IXSocketConnect.h>
+#include <ixwebsocket/IXSocketFactory.h>
 #include <ixwebsocket/IXSocketTLSOptions.h>
 #include <ixwebsocket/IXWebSocket.h>
 #include <ixwebsocket/IXWebSocketServer.h>
 
+#include "lan_admission.hpp"
 #include "tls.hpp"
 
 namespace siann::protocol {
@@ -219,12 +228,12 @@ ParsedHead parseHead(std::string_view head, std::size_t bodyLimit) {
     return out;
 }
 
-// One request off the socket, within `limits`. The head is read byte by byte,
-// as IXWebSocket reads it, so nothing past the blank line leaves the socket
-// before the limits have been checked.
-BoundedRequest readBoundedRequest(std::unique_ptr<ix::Socket>& socket, const RequestLimits& limits, int timeoutSecs) {
-    std::atomic<bool> cancel{false};
-    const ix::CancellationRequest cancelled = ix::makeCancellationRequestWithTimeout(timeoutSecs, cancel);
+// One request off the socket, within `limits` and until `cancelled` (the
+// listener's deadline). The head is read byte by byte, as IXWebSocket reads it,
+// so nothing past the blank line leaves the socket before the limits have been
+// checked.
+BoundedRequest readBoundedRequest(std::unique_ptr<ix::Socket>& socket, const RequestLimits& limits,
+                                  const ix::CancellationRequest& cancelled) {
     std::string head;
     head.reserve(1024);
     while (!endsHead(head)) {
@@ -254,6 +263,126 @@ BoundedRequest readBoundedRequest(std::unique_ptr<ix::Socket>& socket, const Req
         0, std::make_shared<ix::HttpRequest>(parsed.uri, parsed.method, parsed.version, body, parsed.headers)};
 }
 
+// ---- The TLS listener before authentication --------------------------------
+//
+// IXWebSocket's own accept loop starts a thread and a TLS handshake for every
+// TCP connection before any code of ours runs, and counts nothing but upgraded
+// WebSockets; its HTTP writer has no deadline and retries a full socket without
+// waiting. The TLS listener therefore accepts its connections here (security
+// review of m7-lan-mode, findings 2 and 3): each is counted and admitted or
+// closed before its handshake, and the handshake, the request and the response
+// each end at a deadline. TLS itself, the sockets and the WebSocket upgrade stay
+// IXWebSocket's (ix::createSocket, ix::Socket::accept,
+// WebSocketServer::handleUpgrade): nothing here is a TLS implementation
+// (ADR-0020).
+
+using SteadyTime = std::chrono::steady_clock::time_point;
+using Slot = detail::LanAdmission::Slot;
+
+constexpr int kAcceptPollMs = 50;  // how often the accept loop looks at `stopping`
+constexpr int kWritePollMs = 10;   // and a blocked write at its deadline
+constexpr int kListenBacklog = 16;
+
+#if defined(_WIN32)
+bool validSocket(ix::socket_t fd) noexcept {
+    return fd != INVALID_SOCKET;
+}
+#else
+bool validSocket(ix::socket_t fd) noexcept {
+    return fd >= 0;
+}
+#endif
+
+std::string socketError() {
+    return std::system_category().message(ix::Socket::getErrno());
+}
+
+// The limits and deadlines the listener holds, or std::invalid_argument: an
+// option it would have to bend is refused, not adjusted.
+void requireEnforceable(const TlsListenOptions& tls) {
+    const auto refuse = [](const char* why) { throw std::invalid_argument(std::string("TlsListenOptions: ") + why); };
+    if (tls.maxConnections < 2) {
+        refuse("maxConnections must leave a connection besides the unauthenticated reserve");
+    }
+    if (tls.maxUnauthenticated == 0 || tls.maxUnauthenticated >= tls.maxConnections) {
+        refuse("maxUnauthenticated must be at least 1 and below maxConnections");
+    }
+    if (tls.maxUnauthenticatedPerAddress == 0 || tls.maxUnauthenticatedPerAddress > tls.maxUnauthenticated) {
+        refuse("maxUnauthenticatedPerAddress must be at least 1 and within maxUnauthenticated");
+    }
+    if (tls.handshakeTimeout.count() <= 0 || tls.requestTimeout.count() <= 0 || tls.responseTimeout.count() <= 0) {
+        refuse("the handshake, request and response deadlines must be positive");
+    }
+    if (tls.maxHeadBytes == 0) {
+        refuse("maxHeadBytes must be positive");
+    }
+}
+
+// IXWebSocket's ConnectionState with the peer's address: its own setters are
+// private to its accept loop.
+struct PeerState final : ix::ConnectionState {
+    PeerState(const std::string& address, int port) {
+        _remoteIp = address;
+        _remotePort = port;
+    }
+};
+
+// The response as ix::Http::sendResponse writes it, in one buffer.
+std::string responseBytes(const HttpResponse& response) {
+    std::string out = "HTTP/1.1 " + std::to_string(response.status) + " " + reasonPhrase(response.status) + "\r\n";
+    out += "Content-Length: " + std::to_string(response.body.size()) + "\r\nConnection: close\r\n";
+    for (const auto& [name, value] : response.headers) {
+        const std::string key = lower(name);
+        if (key == "content-length" || key == "connection" || key == "content-type") {
+            continue;
+        }
+        out += name + ": " + value + "\r\n";
+    }
+    out += "Content-Type: " + response.contentType + "\r\n\r\n";
+    out += response.body;
+    return out;
+}
+
+// Writes `bytes` until `expired` says to stop. ix::Socket::writeBytes takes a
+// cancellation too, but it retries a full socket without waiting; this waits for
+// the socket and calls `blocked` the first time it is full.
+bool writeBounded(ix::Socket& socket, const std::string& bytes, const std::function<bool()>& expired,
+                  const std::function<void()>& blocked) {
+    std::size_t offset = 0;
+    bool reported = false;
+    while (offset < bytes.size()) {
+        if (expired()) {
+            return false;
+        }
+        // After a would-block the same buffer and length again, as TLS requires.
+        const std::ptrdiff_t sent = socket.send(const_cast<char*>(bytes.data()) + offset, bytes.size() - offset);
+        if (sent > 0) {
+            offset += static_cast<std::size_t>(sent);
+            continue;
+        }
+        if (sent < 0 && ix::Socket::isWaitNeeded()) {
+            if (!reported) {
+                reported = true;
+                blocked();
+            }
+            if (socket.isReadyToWrite(kWritePollMs) == ix::PollResultType::Error) {
+                return false;
+            }
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+ListenerEvent refusalEvent(detail::LanAdmission::Verdict verdict) noexcept {
+    switch (verdict) {
+        case detail::LanAdmission::Verdict::connection_limit: return ListenerEvent::refused_connection_limit;
+        case detail::LanAdmission::Verdict::address_limit: return ListenerEvent::refused_address_limit;
+        default: return ListenerEvent::refused_unauthenticated_limit;
+    }
+}
+
 }  // namespace
 
 struct IxTransport::Impl {
@@ -261,6 +390,13 @@ struct IxTransport::Impl {
         std::weak_ptr<ix::WebSocket> socket;
         bool open = false;
         std::string path;
+        Slot slot = 0;  // its place in the TLS listener's budget; 0 on the loopback listener
+    };
+
+    // What a connection of the TLS listener carries from its accept.
+    struct Admitted {
+        Slot slot = 0;
+        SteadyTime accepted{};
     };
 
     // A WebSocket server that sees the HTTP request first: it answers plain
@@ -271,31 +407,63 @@ struct IxTransport::Impl {
             : ix::WebSocketServer(port, host, ix::SocketServer::kDefaultTcpBacklog, maxConnections), owner_(owner) {}
         ~Server() override = default;
 
+        // A connection of the TLS listener, its handshake done: on its own
+        // thread, until it ends.
+        void serveAdmitted(std::unique_ptr<ix::Socket>& socket, const std::shared_ptr<ix::ConnectionState>& state,
+                           const Admitted& admitted) {
+            serveGuarded(socket, state, &admitted);
+        }
+
     private:
         void handleConnection(std::unique_ptr<ix::Socket> socket,
                               std::shared_ptr<ix::ConnectionState> state) override {
+            serveGuarded(socket, state, nullptr);
+            state->setTerminated();
+        }
+
+        void serveGuarded(std::unique_ptr<ix::Socket>& socket, const std::shared_ptr<ix::ConnectionState>& state,
+                          const Admitted* admitted) {
             try {
-                serve(socket, state);
+                serve(socket, state, admitted);
             } catch (...) {
                 // A handler failed before the upgrade (after it, the message
                 // callback catches its own): answer 500 while the socket is ours.
                 if (socket) {
                     try {
-                        ix::Http::sendResponse(toIx(internalError()), socket);
+                        respond(socket, internalError());
                     } catch (...) {
                     }
                 }
             }
-            state->setTerminated();
         }
 
-        void serve(std::unique_ptr<ix::Socket>& socket, const std::shared_ptr<ix::ConnectionState>& state) {
+        // Every response of the TLS listener, a refusal included, is written
+        // under its deadline; the loopback listener's go out as IXWebSocket
+        // writes them.
+        void respond(std::unique_ptr<ix::Socket>& socket, const HttpResponse& response) {
+            if (owner_.lan) {
+                owner_.lan->respond(*socket, response);
+            } else {
+                ix::Http::sendResponse(toIx(response), socket);
+            }
+        }
+
+        // `admitted`: set on the TLS listener.
+        void serve(std::unique_ptr<ix::Socket>& socket, const std::shared_ptr<ix::ConnectionState>& state,
+                   const Admitted* admitted) {
             ix::HttpRequestPtr request;
-            if (owner_.limits) {
-                BoundedRequest bounded = readBoundedRequest(socket, *owner_.limits, kHttpTimeoutSecs);
+            if (owner_.lan && admitted != nullptr) {
+                // The handshake's time and the request's, both from the accept.
+                const Lan& tls = *owner_.lan;
+                const SteadyTime deadline =
+                    admitted->accepted + tls.options.handshakeTimeout + tls.options.requestTimeout;
+                BoundedRequest bounded = readBoundedRequest(socket, tls.limits, tls.until(deadline));
                 if (bounded.refusal != 0) {
-                    ix::Http::sendResponse(toIx(refusalResponse(bounded.refusal)), socket);
+                    respond(socket, refusalResponse(bounded.refusal));
                     return;
+                }
+                if (!bounded.request && tls.late(deadline)) {
+                    tls.observe(ListenerEvent::request_timeout);
                 }
                 request = std::move(bounded.request);
             } else {
@@ -311,35 +479,331 @@ struct IxTransport::Impl {
             auto upgrade = converted.headers.find("upgrade");
             if (upgrade != converted.headers.end() && lower(upgrade->second) == "websocket") {
                 if (auto rejection = owner_.handlers.onUpgrade(converted)) {
-                    ix::Http::sendResponse(toIx(*rejection), socket);
+                    respond(socket, *rejection);
                 } else {
                     // attach() runs inside handleUpgrade, on this thread.
-                    owner_.rememberPath(state.get(), converted.path);
+                    owner_.remember(state.get(), converted.path, admitted != nullptr ? admitted->slot : Slot{0});
                     handleUpgrade(std::move(socket), state, request);
                     owner_.finish(state.get());
                 }
             } else {
-                ix::Http::sendResponse(toIx(owner_.handlers.onHttp(converted)), socket);
+                respond(socket, owner_.handlers.onHttp(converted));
             }
         }
 
         Impl& owner_;
     };
 
+    // The TLS listener's own accept loop (see "The TLS listener before
+    // authentication" above).
+    struct Lan {
+        Lan(Impl& impl, const TlsListenOptions& tls)
+            : owner(impl),
+              options(tls),
+              limits{tls.maxHeadBytes, tls.maxBodyBytes, tls.bodyPath},
+              admission(detail::AdmissionLimits{tls.maxConnections, tls.maxUnauthenticated,
+                                                tls.maxUnauthenticatedPerAddress}) {
+            socketOptions.tls = true;
+            socketOptions.certFile = tls.certificatePem;  // PEM text: IXWebSocket reads it from memory
+            socketOptions.keyFile = tls.privateKeyPem;
+            socketOptions.caFile = "NONE";  // no client certificates
+        }
+
+        Impl& owner;
+        const TlsListenOptions options;
+        const RequestLimits limits;
+        detail::LanAdmission admission;
+        ix::SocketTLSOptions socketOptions;
+
+        ix::socket_t listener{};
+        bool listening = false;
+        std::atomic<bool> stopping{false};
+        std::thread acceptor;
+
+        // One thread per admitted connection, so never more than
+        // options.maxConnections of them.
+        struct Worker {
+            std::thread thread;
+            std::shared_ptr<std::atomic<bool>> done;
+        };
+        std::mutex workersMutex;
+        std::condition_variable workerDone;
+        std::list<Worker> workers;
+
+        // An admitted connection's place in the budget. It is given back when
+        // this goes, whichever way the connection ends: a failed handshake, a
+        // deadline, an exception, a thread that could not start.
+        class Place {
+        public:
+            Place(Lan& of, Slot slot) : lan_(of), slot_(slot) {}
+            ~Place() {
+                lan_.admission.closed(slot_);
+                lan_.observe(ListenerEvent::closed);
+            }
+            Place(const Place&) = delete;
+            Place& operator=(const Place&) = delete;
+
+        private:
+            Lan& lan_;
+            Slot slot_;
+        };
+
+        SteadyTime now() const { return options.steadyClock ? options.steadyClock() : std::chrono::steady_clock::now(); }
+
+        // A deadline passed (and it is not the listener stopping).
+        bool late(SteadyTime deadline) const { return !stopping.load() && now() >= deadline; }
+
+        // True from `deadline` on, and as soon as the listener stops.
+        std::function<bool()> until(SteadyTime deadline) const {
+            return [this, deadline] { return stopping.load() || now() >= deadline; };
+        }
+
+        void observe(ListenerEvent event) const noexcept {
+            if (!options.observer) {
+                return;
+            }
+            try {
+                options.observer(event);
+            } catch (...) {
+            }
+        }
+
+        // Binds and listens; the bound port. Throws std::runtime_error.
+        std::uint16_t open(const std::string& host, std::uint16_t port) {
+            const ix::socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (!validSocket(fd)) {
+                throw std::runtime_error(socketError());
+            }
+            const auto fail = [fd](const std::string& why) {
+                ix::Socket::closeSocket(fd);
+                throw std::runtime_error(why);
+            };
+#if !defined(_WIN32)
+            // A restart may bind the port a moment after the last listener left it.
+            // Not on Windows, where the option would let another process bind the
+            // port this listener holds.
+            int reuse = 1;
+            if (::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse) < 0) {
+                fail(socketError());
+            }
+#endif
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(port);
+            if (ix::inet_pton(AF_INET, host.c_str(), &address.sin_addr) <= 0) {
+                fail("not an IPv4 address");
+            }
+            if (::bind(fd, reinterpret_cast<const sockaddr*>(&address), static_cast<socklen_t>(sizeof address)) < 0) {
+                fail(socketError());
+            }
+            if (::listen(fd, kListenBacklog) < 0) {
+                fail(socketError());
+            }
+            sockaddr_in bound{};
+            socklen_t length = static_cast<socklen_t>(sizeof bound);
+            if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &length) < 0) {
+                fail(socketError());
+            }
+            // Non-blocking: accept() never holds the loop.
+            ix::SocketConnect::configure(fd);
+            listener = fd;
+            listening = true;
+            acceptor = std::thread([this] { acceptLoop(); });
+            return ntohs(bound.sin_port);
+        }
+
+        void acceptLoop() {
+            while (!stopping.load()) {
+                reap();
+                const ix::PollResultType ready = ix::Socket::poll(true, kAcceptPollMs, listener, nullptr);
+                if (ready == ix::PollResultType::Error) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(kAcceptPollMs));
+                    continue;
+                }
+                if (ready != ix::PollResultType::ReadyForRead) {
+                    continue;
+                }
+                sockaddr_storage peer{};
+                socklen_t length = static_cast<socklen_t>(sizeof peer);
+                const ix::socket_t client = ::accept(listener, reinterpret_cast<sockaddr*>(&peer), &length);
+                if (!validSocket(client)) {
+                    continue;
+                }
+                try {
+                    accepted(client, peer);
+                } catch (...) {
+                    // Out of memory, say: this connection is lost, the loop is not.
+                }
+            }
+        }
+
+        // The accept thread: the connection is admitted, or closed before
+        // anything is read from it.
+        void accepted(ix::socket_t client, const sockaddr_storage& peer) {
+            const SteadyTime at = now();
+            // Until an ix::Socket owns the descriptor, this closes it.
+            struct Descriptor {
+                ix::socket_t fd;
+                bool owned = true;
+                ~Descriptor() {
+                    if (owned) {
+                        ix::Socket::closeSocket(fd);
+                    }
+                }
+            } descriptor{client};
+
+            char text[INET_ADDRSTRLEN] = {};
+            const auto* peer4 = reinterpret_cast<const sockaddr_in*>(&peer);
+            if (peer.ss_family != AF_INET ||
+                ix::inet_ntop(AF_INET, &peer4->sin_addr, text, static_cast<socklen_t>(sizeof text)) == nullptr) {
+                return;
+            }
+            const std::string address = text;
+            const detail::LanAdmission::Admitted admitted = admission.admit(address);
+            if (admitted.verdict != detail::LanAdmission::Verdict::admitted) {
+                // Closed at once, with nothing read and no handshake.
+                ix::Socket::closeSocket(client);
+                descriptor.owned = false;
+                observe(refusalEvent(admitted.verdict));
+                return;
+            }
+            // From here the place is given back by `place`, on every path. It is
+            // declared before the socket, so the socket closes first.
+            std::shared_ptr<Place> place = std::make_shared<Place>(*this, admitted.slot);
+            std::string error;
+            std::unique_ptr<ix::Socket> socket = ix::createSocket(true, static_cast<int>(client), error, socketOptions);
+            if (!socket) {
+                return;
+            }
+            descriptor.owned = false;
+            ix::SocketConnect::configure(client);  // non-blocking, no SIGPIPE
+            auto state = std::make_shared<PeerState>(address, static_cast<int>(ntohs(peer4->sin_port)));
+            auto done = std::make_shared<std::atomic<bool>>(false);
+            const Admitted carried{admitted.slot, at};
+            // Shared, so a thread that cannot start leaves the socket here to close.
+            auto held = std::make_shared<std::unique_ptr<ix::Socket>>(std::move(socket));
+            std::lock_guard lock(workersMutex);
+            workers.push_back(Worker{std::thread([this, held, state, carried, done, place]() mutable {
+                                         connection(std::move(*held), state, carried);
+                                         place.reset();
+                                         done->store(true);
+                                         workerDone.notify_all();
+                                     }),
+                                     done});
+        }
+
+        // A connection's own thread: the handshake, then the request. The
+        // socket is closed when this returns.
+        void connection(std::unique_ptr<ix::Socket> socket, const std::shared_ptr<PeerState>& state,
+                        const Admitted& admitted) noexcept {
+            try {
+                const SteadyTime deadline = admitted.accepted + options.handshakeTimeout;
+                std::string error;
+                if (socket->accept(error, until(deadline))) {
+                    owner.server->serveAdmitted(socket, state, admitted);
+                } else if (late(deadline)) {
+                    observe(ListenerEvent::handshake_timeout);
+                }
+            } catch (...) {
+            }
+            socket.reset();
+            state->setTerminated();
+        }
+
+        // One response within its deadline; false when it was not written whole.
+        bool respond(ix::Socket& socket, const HttpResponse& response) const {
+            const std::string bytes = responseBytes(response);
+            const auto extra = options.responseBytesPerSecond == 0
+                                   ? std::chrono::seconds(0)
+                                   : std::chrono::seconds(
+                                         static_cast<std::int64_t>(bytes.size() / options.responseBytesPerSecond));
+            const SteadyTime deadline = now() + options.responseTimeout + extra;
+            const bool written = writeBounded(socket, bytes, until(deadline),
+                                              [this] { observe(ListenerEvent::response_blocked); });
+            if (!written && late(deadline)) {
+                observe(ListenerEvent::response_timeout);
+            }
+            return written;
+        }
+
+        // Joins the threads that ended. Under workersMutex.
+        void reapLocked() {
+            for (auto it = workers.begin(); it != workers.end();) {
+                if (it->done->load()) {
+                    it->thread.join();
+                    it = workers.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+
+        void reap() {
+            std::lock_guard lock(workersMutex);
+            reapLocked();
+        }
+
+        // No connection thread is left when this returns.
+        void stop() {
+            stopping.store(true);
+            if (acceptor.joinable()) {
+                acceptor.join();
+            }
+            if (listening) {
+                ix::Socket::closeSocket(listener);
+                listening = false;
+            }
+            // A connection in its handshake, request or response sees `stopping`.
+            // The WebSockets are closed, again each round for one that was
+            // upgrading when the last round looked.
+            for (;;) {
+                for (const auto& client : owner.server->getClients()) {
+                    client->close();
+                }
+                std::unique_lock lock(workersMutex);
+                reapLocked();
+                if (workers.empty()) {
+                    break;
+                }
+                workerDone.wait_for(lock, std::chrono::milliseconds(20));
+            }
+        }
+    };
+
     TransportHandlers handlers;
     std::unique_ptr<Server> server;
-    // Set by listenTls, before the server starts: the TLS listener's requests.
-    std::optional<RequestLimits> limits;
+    // Set by listenTls: the TLS listener's accept loop, budget and deadlines.
+    std::unique_ptr<Lan> lan;
 
     std::mutex mutex;
     std::map<ConnectionId, Connection> connections;
     std::map<const ix::ConnectionState*, ConnectionId> byState;
-    std::map<const ix::ConnectionState*, std::string> pendingPaths;  // upgrade path until attach()
+    // The upgrade's path and the connection's place in the budget, until attach().
+    struct Pending {
+        std::string path;
+        Slot slot = 0;
+    };
+    std::map<const ix::ConnectionState*, Pending> pending;
     ConnectionId nextId = 1;
 
-    void rememberPath(const ix::ConnectionState* state, std::string path) {
+    void remember(const ix::ConnectionState* state, std::string path, Slot slot) {
         std::lock_guard lock(mutex);
-        pendingPaths[state] = std::move(path);
+        pending[state] = Pending{std::move(path), slot};
+    }
+
+    // The connection presented a valid credential: its place leaves the reserve.
+    void authenticated(ConnectionId id) {
+        Slot slot = 0;
+        {
+            std::lock_guard lock(mutex);
+            auto it = connections.find(id);
+            if (it != connections.end()) {
+                slot = it->second.slot;
+            }
+        }
+        if (lan && slot != 0) {
+            lan->admission.authenticated(slot);
+        }
     }
 
     // An IX connection thread, before the handshake.
@@ -352,12 +816,12 @@ struct IxTransport::Impl {
         {
             std::lock_guard lock(mutex);
             id = nextId++;
-            std::string path;
-            if (auto pending = pendingPaths.find(state.get()); pending != pendingPaths.end()) {
-                path = std::move(pending->second);
-                pendingPaths.erase(pending);
+            Pending carried;
+            if (auto found = pending.find(state.get()); found != pending.end()) {
+                carried = std::move(found->second);
+                pending.erase(found);
             }
-            connections[id] = Connection{weak, false, std::move(path)};
+            connections[id] = Connection{weak, false, std::move(carried.path), carried.slot};
             byState[state.get()] = id;
         }
         socket->setOnMessageCallback([this, id, weak](const ix::WebSocketMessagePtr& message) {
@@ -429,7 +893,7 @@ struct IxTransport::Impl {
             }
             id = it->second;
             byState.erase(it);
-            pendingPaths.erase(state);
+            pending.erase(state);
         }
         finish(id);
     }
@@ -468,27 +932,38 @@ Listening IxTransport::listenWith(const std::string& host, std::uint16_t port, c
     if (impl_->server) {
         throw std::runtime_error("the transport is already listening");
     }
+    Impl* impl = impl_.get();
+    if (tls != nullptr) {
+        requireEnforceable(*tls);
+        // IXWebSocket's server serves the connections and never listens: the
+        // accept loop is the listener's own (Impl::Lan).
+        auto server = std::make_unique<Impl::Server>(*impl_, 0, host, tls->maxConnections);
+        server->disablePerMessageDeflate();
+        server->setMaxMessageSize(tls->maxMessageBytes);
+        // A failed upgrade is the peer's: nothing to report.
+        server->setLogCallback([](ix::LogLevel, const std::string&) {});
+        server->setOnConnectionCallback(
+            [impl](std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<ix::ConnectionState> state) {
+                impl->attach(std::move(socket), state);
+            });
+        impl_->server = std::move(server);
+        impl_->lan = std::make_unique<Impl::Lan>(*impl_, *tls);
+        try {
+            return Listening{impl_->lan->open(host, port)};
+        } catch (const std::exception& e) {
+            impl_->lan.reset();
+            impl_->server.reset();
+            throw std::runtime_error("cannot listen on " + host + ": " + e.what());
+        }
+    }
     std::string lastError;
     // IXWebSocket keeps the requested port; for port 0 pick a free one first
     // and retry if another process takes it in between.
     for (int attempt = 0; attempt < (port == 0 ? kListenAttempts : 1); ++attempt) {
         const int chosen = port == 0 ? ix::getFreePort() : static_cast<int>(port);
-        auto server = std::make_unique<Impl::Server>(
-            *impl_, chosen, host, tls != nullptr ? tls->maxConnections : ix::SocketServer::kDefaultMaxConnections);
+        auto server =
+            std::make_unique<Impl::Server>(*impl_, chosen, host, ix::SocketServer::kDefaultMaxConnections);
         server->disablePerMessageDeflate();
-        if (tls != nullptr) {
-            ix::SocketTLSOptions options;
-            options.tls = true;
-            options.certFile = tls->certificatePem;  // PEM text: IXWebSocket reads it from memory
-            options.keyFile = tls->privateKeyPem;
-            options.caFile = "NONE";  // no client certificates
-            server->setTLSOptions(options);
-            server->setMaxMessageSize(tls->maxMessageBytes);
-            impl_->limits = RequestLimits{tls->maxHeadBytes, tls->maxBodyBytes, tls->bodyPath};
-            // A failed or timed-out handshake is the peer's: nothing to report.
-            server->setLogCallback([](ix::LogLevel, const std::string&) {});
-        }
-        Impl* impl = impl_.get();
         server->setOnConnectionCallback(
             [impl](std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<ix::ConnectionState> state) {
                 impl->attach(std::move(socket), state);
@@ -505,10 +980,19 @@ Listening IxTransport::listenWith(const std::string& host, std::uint16_t port, c
 }
 
 void IxTransport::stop() {
+    if (impl_->lan) {
+        // Before the server goes: the connection threads run in it.
+        impl_->lan->stop();
+    }
     if (impl_->server) {
         impl_->server->stop();
         impl_->server.reset();
     }
+    impl_->lan.reset();
+}
+
+void IxTransport::authenticated(ConnectionId connection) {
+    impl_->authenticated(connection);
 }
 
 void IxTransport::send(ConnectionId connection, const std::string& text) {

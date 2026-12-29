@@ -61,10 +61,25 @@ public:
     // the limit it is over. A refused connection is closed at once and holds
     // nothing.
     Admitted admit(const std::string& address) {
-        // Not enforced yet: every connection is admitted and none is counted.
-        (void)address;
         std::lock_guard lock(mutex_);
-        return Admitted{Verdict::admitted, next_++};
+        if (slots_.size() >= limits_.connections) {
+            return Admitted{Verdict::connection_limit, 0};
+        }
+        if (unauthenticated_ >= limits_.unauthenticated) {
+            return Admitted{Verdict::unauthenticated_limit, 0};
+        }
+        const auto held = perAddress_.find(address);
+        if (held != perAddress_.end() && held->second >= limits_.unauthenticatedPerAddress) {
+            return Admitted{Verdict::address_limit, 0};
+        }
+        if (limits_.unauthenticatedPerAddress == 0) {
+            return Admitted{Verdict::address_limit, 0};
+        }
+        const Slot slot = next_++;
+        slots_.emplace(slot, Entry{address, true});
+        ++unauthenticated_;
+        ++perAddress_[address];
+        return Admitted{Verdict::admitted, slot};
     }
 
     // The connection presented a valid credential: it leaves the reserve and

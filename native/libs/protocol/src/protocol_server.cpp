@@ -398,6 +398,11 @@ public:
             owner->close(local(connection), code, reason);
         }
     }
+    void authenticated(ConnectionId connection) override {
+        if (Transport* owner = route(connection)) {
+            owner->authenticated(local(connection));
+        }
+    }
 
 private:
     Transport* route(ConnectionId connection) const { return lanConnection(connection) ? lan_ : &loopback_; }
@@ -1896,6 +1901,11 @@ struct ProtocolServer::Impl {
                 it->second.authenticated = true;
                 it->second.lanClient = client;
                 realtime.add(connection);
+                // A LAN socket leaves its listener's reserve of unauthenticated
+                // connections.
+                if (onLan) {
+                    transport.authenticated(connection);
+                }
                 return;
             }
         }
@@ -2034,6 +2044,11 @@ struct ProtocolServer::Impl {
                         events.subscribe(connection, reply);
                     } else {
                         transport.send(connection, reply(events.position()));
+                    }
+                    // A LAN socket leaves its listener's reserve of
+                    // unauthenticated connections.
+                    if (state.lan) {
+                        transport.authenticated(connection);
                     }
                     return;
                 }

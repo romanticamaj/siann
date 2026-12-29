@@ -151,6 +151,9 @@ struct Listener {
         };
         handlers.onClose = [](ConnectionId) {};
         handlers.onHttp = [this](const HttpRequest& request) {
+            if (request.path == "/throw") {
+                throw std::runtime_error("a handler that fails");
+            }
             if (request.path == "/v0/health") {
                 return HttpResponse{200, "application/json", R"({"ok":true})", {}};
             }
@@ -506,6 +509,21 @@ TEST_CASE("a refusal is written under the response deadline like any response", 
     }
     CHECK(listener.events.count(ListenerEvent::request_timeout) == 0);
     CHECK(listener.events.count(ListenerEvent::handshake_timeout) == 0);
+}
+
+TEST_CASE("a connection whose handler throws gives its place back", "[tls][admission]") {
+    // A reserve of one: a place that an exception kept would shut the listener.
+    Listener listener(Limits{2, 1, 1});
+    for (std::size_t round = 1; round <= 3; ++round) {
+        TlsClient client;
+        REQUIRE(client.connect(listener.port, "localhost", kPatienceMs));
+        const auto response = client.http("GET", "/throw", "localhost");
+        REQUIRE(response.has_value());
+        CHECK(response->status == 500);
+        REQUIRE(listener.events.wait(ListenerEvent::closed, round));
+    }
+    CHECK(listener.healthy());
+    CHECK(listener.events.count(ListenerEvent::refused_unauthenticated_limit) == 0);
 }
 
 // ---- Options the listener cannot hold ---------------------------------------
