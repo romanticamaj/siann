@@ -4,8 +4,12 @@
   "title": "Embedded",
   "goal": "The headless engine runs on an arm64 Linux board without JUCE and is controlled from a browser on the LAN.",
   "specSections": ["Embedded Linux", "siann-host: two targets, one interface", "siann-protocol", "Milestones"],
-  "status": "not_started",
-  "done": [],
+  "status": "exit_pending",
+  "done": [
+    "m7-arm64-ci: the Linux arm64 build and test job, native-arm64 (#231)",
+    "m7-headless-host: siann-host-headless with ALSA and JACK devices, ALSA sequencer MIDI and LV2 through lilv (#233)",
+    "m7-lan-mode: LAN mode with TLS, pairing and read_only, operate and approve scopes (spec #234, feature #236, hardening #238)"
+  ],
   "prerequisites": ["M3 protocol; M4 CLAP host."],
   "humanGates": [
     {"id": "board", "text": "Provide a Raspberry Pi class board with an audio interface on the LAN.", "how": "The maintainer sets it up and gives SSH access details for the final check."}
