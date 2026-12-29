@@ -7630,6 +7630,38 @@ per platform (gate `reference-machines`) and the 64-track bench passes on each,
 and the one-hour recording run of M6b passes (gate `long-run`). M2's owed device
 benches do not block this exit (M6b, prerequisites).
 
+M7 exit check (2026-12-30), on `main` at ea481f7. All three features are merged:
+m7-arm64-ci (#231), m7-headless-host (#233) and m7-lan-mode (the spec #234, the
+feature #236 and its hardening #238). The evidence is CI on `main`: push run
+52590395429 (95931fd, every M7 feature merged) is green, including "Native core
+(ubuntu arm64)", which builds and tests the core on an aarch64 runner, checks
+that its `siann-engine` is an aarch64 binary linking no X11, xcb or JUCE library,
+and then configures, builds and tests the headless host (`SIANN_WITH_HEADLESS`)
+in a second tree on the same runner, and "Headless host (ubuntu-24.04)", the same
+headless suite on x64. The two LAN fuzz targets, `lan_static_path` and
+`lan_pair_body`, run seeded in `fuzz_smoke_test` (ctest, the native jobs of that
+run); no nightly libFuzzer run holds them yet (the last, Nightly quality
+52474612797 at f186288, predates #236), so the next scheduled one is the first.
+One LAN case was red once since: on "Electron shell
+(windows-latest)" of push run 52601863511 (9104b4f), `lan.spec.ts` "pairing, the
+connected shell, a reload, a revoke, pairing again and a read_only second
+context" (see "M6c exit check"); a flake to watch. The feature acceptance items
+are met by tests; the one exit criterion is the maintainer's board (human gate
+`board`), so the milestone is `exit_pending`.
+
+| M7 feature acceptance | Status | Evidence |
+|---|---|---|
+| No JUCE and no X11 in the headless build; ALSA device implements AudioDevice with the stop contract; LV2 through lilv implements PluginHost (`m7-headless-host`) | Met | `headless_link_test` (no X11, xcb, Wayland, GTK or JUCE library in `siann-engine`'s or the tests' dependencies, no `juce::` symbol); "The ALSA device's stop() returns only after a slow callback has finished", "On ALSA's null PCM the device keeps the stop contract", "A PCM that goes away stops the ALSA device and reports it lost, after the last callback", "The ALSA device's audio path allocates nothing" (`alsa_audio_device_test.cpp`, `alsa_pcm_integration_test.cpp`); JACK: "On a dummy JACK server the device keeps the stop contract, and what it plays comes back"; LV2: "The LV2 test plugin keeps acceptance item 2: latency reported and heard, state, no editor", "Parameter events land on the LV2 block that carries them", "The LV2 audio path allocates nothing, with the main thread setting values beside it" (`lv2_plugin_host_test.cpp`); engine: `engine_plugins_test` (formats `["clap","lv2"]`) and `engine_headless_device_test`. On x64 and aarch64 in CI. |
+| A Linux arm64 headless build and test job (`m7-arm64-ci`) | Met | "Native core (ubuntu arm64)" (`.github/workflows/ci.yml`, job `native-arm64`, a native arm64 runner): the core's ctest, the aarch64 and no-graphical-library check of `siann-engine`, and the headless host's ctest in its own tree; held by `test/ci-workflow.test.js`. Green in push run 52590395429. |
+| Explicit opt-in; the engine serves the UI over https so the self-signed certificate is accepted once, or pairing installs a local CA; read-only, operate and approve scopes (`m7-lan-mode`) | Met in CI; a real browser on a real network at the board | Opt-in: "without --lan each client method is not_supported" (`lan_methods_test.cpp`). TLS and the served UI: "the certificate is ECDSA P-256 with the SANs, valid 397 days", "a second start reuses the certificate" (`lan_certificate_test.cpp`), "GET / is index.html and each listed extension has its content type", "every LAN response carries the security headers" (`lan_static_test.cpp`). Pairing: "the outstanding code pairs once, with the scope it was made with", "a code is pairing_failed 300 seconds after it was made" (`lan_pairing_test.cpp`); "a paired token authenticates the command socket, /v1/realtime and GET /v0/peaks", "a revoked token is invalid_token and its open sockets close" (`lan_clients_test.cpp`). Scopes: "read_only, operate and approve each allow exactly the methods of their rows" (`lan_scopes_test.cpp`). In Chromium against the real engine: `lan.spec.ts` (pairing, wss, a reload, a revoke and a read_only second context; the pairing screen's fit in three locales and on a phone). The certificate exception in a real browser (Safari among them) is the test matrix's manual row (3.2), owned by the maintainer at the board. |
+
+| M7 exit criterion | Status | Evidence |
+|---|---|---|
+| The engine runs on a Raspberry Pi class board controlled from a browser (`m7-exit-board`) | Needs the maintainer | Gate `board` is open: no board is set up and no run is recorded. CI covers the build and the tests on aarch64 and LAN mode in a browser on loopback, not a board, an audio interface or a second device on a LAN. The check: on the board (64-bit Linux, an audio interface), build the headless tree (`cmake -S native -B native/build/headless -DSIANN_WITH_HEADLESS=ON`, with `libasound2-dev`, `liblilv-dev` and, for JACK, `jackd2`) and run its ctest; build the LAN bundle on any machine (`cd app && npm run build`, giving `app/dist/lan`) and copy it over; start `siann-engine` with `--lan --lan-state <dir outside the bundle> --lan-port 443 --ui-dir <dist/lan>` and the interface's ALSA or JACK device; from a browser on another device on the LAN (Safari among those tried), open the origin from the ready line, compare the certificate's fingerprint with the ready line's before accepting it once, pair with the bootstrap code, and play, record and approve a plan; pair a second `read_only` client and see that it cannot edit. Record the board, the interface, the browsers and the result here. |
+
+Before the milestone can be `done`, the maintainer sets up the board (gate
+`board`) and the run above passes on it.
+
 | M6a exit criterion | Status | Evidence |
 |---|---|---|
 | Automation passes are recorded as single revisions; precision is documented per format (`m6a-exit`) | Met (main a6df29d, 2026-12-20) | One `automation.write_pass` revision per pass, in `write_pass_test.cpp` of the playback library: Touch ("A Touch pass on a track pan commits one write_pass under the derived id and gesture.end commits nothing"), Write ("A Write pass on a bus gain captures from arming to transport stop, gesture or not"), Latch ("A Latch pass on a send level holds its last value until transport stop"), Trim ("A Trim pass with Touch writes the old lane plus the gesture's difference"); over a cycle each pass is its own revision ("A locate and a cycle wrap end the pass; each cycle pass is its own revision"). Over the real engine process: "a Touch pass over the protocol commits one write_pass, journaled once, undone and replayed". Precision: built-in targets by m6a-lanes' render and playback tests; CLAP, "clap host: a parameter event's value is heard from its own sample"; VST3, "plugin host: a parameter event reaches a VST3 at its block's first sample" and "a VST3 lane rendered by render.start lands block-accurately"; AU (macOS), "plugin host: a parameter event reaches an AU at its block's first sample". The table users and agents read is in `docs/schemas/protocol-plugins-v0.md`, "Automation precision", held to the engine's constant by `test/precision-docs.test.js`. |

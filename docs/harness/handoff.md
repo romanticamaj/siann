@@ -4,6 +4,16 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ---
 
+## 2026-12-30: M7 exit check, exit_pending (main `ea481f70`)
+
+- **M7:** all three features are merged (#231, #233, #234, #236, #238). `.claude/milestones/M7.json` is `exit_pending`. The evidence table is in the architecture spec, under "M7 exit check".
+- **Met by tests:** the headless host without JUCE or X11 (ALSA and JACK stop contract, LV2 through lilv), the arm64 build and test job, LAN mode's opt-in, TLS, pairing and scopes (ctest and `lan.spec.ts` in Chromium).
+- **To watch:** `lan.spec.ts` "pairing, the connected shell, ..." was red once on Windows (push run 52601863511); the LAN fuzz targets get their first nightly libFuzzer run at the next schedule.
+- **Waiting for the maintainer:**
+  - gate `board`: a Raspberry Pi class board with an audio interface on the LAN; the run to do on it is in the spec's "M7 exit check" table (headless ctest on the board, `siann-engine --lan ... --ui-dir app/dist/lan`, a browser on another device, Safari among them, accepting the certificate once and pairing)
+
+---
+
 ## 2026-12-30: M6c exit check, exit_pending (main `4437a98a`)
 
 - **M6c:** all five features are merged (#228, #229, #230, #239). `.claude/milestones/M6c.json` is `exit_pending`. The evidence table is in the architecture spec, under "M6c exit check".
