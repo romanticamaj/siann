@@ -465,6 +465,10 @@ export interface TimelineCanvasOptions {
   // A glue the Glue tool or edit.glue refuses, and why (m5b-ui-edit-more):
   // the chrome words it as a toast; nothing is sent.
   readonly onRefuse?: (reason: GlueRefusal | 'selection') => void;
+  // Clips removed by Delete, Ctrl+X or the Erase tool, once the engine has
+  // answered with the revision that removed them (m5c-ui-feedback-window; UI
+  // redesign 11.1): the chrome raises the one done message with Undo.
+  readonly onClipsRemoved?: (removed: { readonly count: number; readonly revision: string }) => void;
   // Where Ctrl+C and Ctrl+X put the clips (the window's clipboard when absent).
   readonly clipboard?: Clipboard;
   // Whether the fade handles are drawn and hit (m5b-ui-fades: the engine lists
@@ -1202,14 +1206,27 @@ export class TimelineCanvas {
     }
     const ids = this.#state.selectedClipIds;
     if (!snapshot || ids.length === 0) return null;
-    let count = 0;
-    const result = await this.#send(() => {
+    return this.#removeClips(() => {
       const commands = ids.filter((id) => snapshot.entities[`clip:${id}`]).map((clipId) => ({ op: 'clip.remove', clipId }));
-      count = commands.length;
       return commands.length > 0 ? { expectedRevision: snapshot.revision, commands } : null;
     });
+  }
+
+  // Sends a command that removes clips (Delete, Ctrl+X, the Erase tool) and
+  // reports the removal once: how many clip.remove it held and the revision
+  // the engine answered with. Null when nothing was sent or it was refused.
+  async #removeClips(build: () => TimelineCommand | null): Promise<{ readonly count: number; readonly revision: string } | null> {
+    let count = 0;
+    const result = await this.#send(() => {
+      const command = build();
+      count = command ? command.commands.filter((c) => (c as { op?: unknown }).op === 'clip.remove').length : 0;
+      return command;
+    });
     const revision = revisionOf(result);
-    return revision !== null && count > 0 ? { count, revision } : null;
+    if (revision === null || count === 0) return null;
+    const removed = { count, revision };
+    this.#options.onClipsRemoved?.(removed);
+    return removed;
   }
 
   // Insert (m5b-ui-markers): a position marker at the project cursor, as it
@@ -1481,7 +1498,7 @@ export class TimelineCanvas {
     const snapshot = this.#options.model.getSnapshot();
     const ids = this.#state.selectedClipIds;
     if (!snapshot || !this.copy()) return false;
-    await this.#send(() => cutCommand(snapshot, ids));
+    await this.#removeClips(() => cutCommand(snapshot, ids));
     return true;
   }
 
@@ -2211,7 +2228,7 @@ export class TimelineCanvas {
       // The Erase tool: a click removes the clip.
       if (!hit || !this.#allows('clip.remove')) return;
       const clipId = hit.rect.clipId;
-      void this.#send(() => gestureCommand(snapshot, { kind: 'delete', clipId }));
+      void this.#removeClips(() => gestureCommand(snapshot, { kind: 'delete', clipId }));
       return;
     }
     const selection = this.#state.selectedClipIds;

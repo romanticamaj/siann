@@ -9,6 +9,7 @@
 import type { Locale } from '../i18n/locale';
 import { translator } from '../i18n/t';
 import type { ToastDetail, ToastStore } from '../shell/toast-store';
+import { clipsRemovedWords } from './removal-words';
 
 export interface UndoOfferOptions {
   readonly toasts: ToastStore;
@@ -111,4 +112,10 @@ export function removeWithUndo(
     () => undefined,
   );
   return true;
+}
+
+// Clips removed by Delete, Ctrl+X or the Erase tool (the event display's
+// onClipsRemoved): one done message, "Removed N clips", with Undo.
+export function offerClipsRemoved(offer: UndoOffer | null | undefined, removed: { readonly count: number; readonly revision: string }): void {
+  offer?.offer(removed.revision, (locale) => clipsRemovedWords(removed.count, translator(locale)).text);
 }

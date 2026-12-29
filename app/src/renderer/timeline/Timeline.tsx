@@ -85,8 +85,8 @@ import { createLayoutStore, type LayoutStore } from '../shell/layout-store';
 import type { ToastStore } from '../shell/toast-store';
 import type { TimelineCommand } from './commands';
 import { removeTracksCommand, trackMuteCommand, trackRemoval, trackSoloCommand, type GlueRefusal } from './edit-commands';
-import { clipsRemovedWords, trackRemovalCounts, tracksRemovedWords } from '../model/removal-words';
-import { removeWithUndo, type UndoOffer } from '../model/undo-offer';
+import { trackRemovalCounts, tracksRemovedWords } from '../model/removal-words';
+import { offerClipsRemoved, removeWithUndo, type UndoOffer } from '../model/undo-offer';
 import { infoLineEditCommand, type InfoField } from './info-line';
 import { InfoLine } from './InfoLine';
 import { RepeatDialog } from './RepeatDialog';
@@ -435,6 +435,8 @@ export function Timeline({
   const [repeating, setRepeating] = useState(false);
   const toastsRef = useRef(toasts);
   toastsRef.current = toasts;
+  const undoOfferRef = useRef(undoOffer);
+  undoOfferRef.current = undoOffer;
   // The event display's menus (m5c-ui-clips-automation): the clip's or the
   // empty space's, at client coordinates; "here" is the snapped frame.
   // A clip's menu keeps the clicked clip (null for the menu key): it is not
@@ -618,6 +620,8 @@ export function Timeline({
             onReveal: (listener) => review.onReveal((request) => listener(request.step)),
           }
         : undefined,
+      // Delete, Ctrl+X and the Erase tool: the one done message with Undo (11.1, "What is not asked").
+      onClipsRemoved: (removed) => offerClipsRemoved(undoOfferRef.current, removed),
       onRefuse: (reason) => {
         const key = GLUE_REFUSED[reason];
         toastsRef.current?.push(translator(localeStore().getSnapshot())(key), (locale) => translator(locale)(key), { kind: 'notice' });
@@ -882,12 +886,8 @@ export function Timeline({
     };
     const tracks = () => tracksRef.current;
     const selection = () => ({ primary: primaryRef.current, ids: tracksRef.current });
-    // Deleting clips is not asked: its done message offers Undo (m5c-ui-feedback-window; 11.1).
-    edit('edit.delete', () =>
-      void timeline.deleteSelected().then((removed) => {
-        if (removed && undoOffer) undoOffer.offer(removed.revision, (l) => clipsRemovedWords(removed.count, translator(l)).text);
-      }),
-    );
+    // Deleting clips is not asked: its done message offers Undo (the canvas's onClipsRemoved; m5c-ui-feedback-window; 11.1).
+    edit('edit.delete', () => void timeline.deleteSelected());
     edit('tool.select', () => timeline.setTool('select'));
     edit('tool.split', () => timeline.setTool('split'));
     edit('tool.glue', () => timeline.setTool('glue'));
