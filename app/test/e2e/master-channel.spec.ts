@@ -19,6 +19,9 @@
 //     zone; a track's e then shows that track and the master's e is unlit;
 //     selecting a track while the zone shows the master returns it to the
 //     track.
+// (c2) Hidden any other way (Ctrl+Alt+C, the top bar's zone button, a
+//     window too small for it), the zone gives its subject back to the
+//     selected track: it reopens on that track with the master's e unlit.
 // (d) Reduced capabilities (SIANN_TEST_CAPABILITIES): without
 //     features.masterMute (and its command) M is not in the DOM and its box is
 //     empty and hidden; without features.masterInserts the rack is not in the
@@ -231,6 +234,56 @@ test('(c) e shows the Channel zone on the master without touching the track sele
   await expect(page.getByTestId('channel-mixer-strip-trk_kick')).toBeVisible();
   await expect(edit()).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('edit-trk_kick')).toHaveAttribute('aria-pressed', 'true');
+});
+
+async function resize(size: { width: number; height: number }): Promise<void> {
+  await app!.evaluate(({ BrowserWindow }, { width, height }) => {
+    BrowserWindow.getAllWindows()[0]!.setContentSize(width, height);
+  }, size);
+  await page.setViewportSize(size);
+  await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
+}
+
+// The zone on the selected track, the master's e unlit.
+async function onBass(): Promise<void> {
+  await expect(channel()).toBeVisible();
+  await expect(page.getByTestId('channel-mixer-strip-trk_bass')).toBeVisible();
+  await expect(page.getByTestId('channel-mixer-strip-master')).toHaveCount(0);
+  await expect(edit()).toHaveAttribute('aria-pressed', 'false');
+  await expect(edit()).not.toHaveClass(/\bon\b/);
+}
+
+async function onMaster(): Promise<void> {
+  await edit().click();
+  await expect(page.getByTestId('channel-mixer-strip-master')).toBeVisible();
+  await expect(edit()).toHaveAttribute('aria-pressed', 'true');
+}
+
+test('(c2) hidden any other way than the master\'s e (Ctrl+Alt+C, the top bar\'s zone button, a small window), the zone reopens on the selected track', async () => {
+  await launch();
+  await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
+  await expect(page.getByTestId('inspector-track')).toHaveText('Bass');
+  // zone.channel.toggle by its key.
+  await onMaster();
+  await page.keyboard.press('Control+Alt+C');
+  await expect(channel()).toBeHidden();
+  await expect(edit()).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Control+Alt+C');
+  await onBass();
+  // The top bar's Channel zone button.
+  await onMaster();
+  await page.getByTestId('zone-button-channel').click();
+  await expect(channel()).toBeHidden();
+  await page.getByTestId('zone-button-channel').click();
+  await onBass();
+  // A window too small for the zone hides it; grown again, it shows the track.
+  await onMaster();
+  await resize({ width: 1080, height: 900 });
+  await expect(channel()).toBeHidden();
+  await resize({ width: 1440, height: 900 });
+  await onBass();
+  // The track selection never changed.
+  await expect(page.getByTestId('inspector-track')).toHaveText('Bass');
 });
 
 type Box = { x: number; y: number; width: number; height: number };
