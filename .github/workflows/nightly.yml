@@ -205,7 +205,7 @@ jobs:
         with:
           name: asan-ubsan
       - name: Configure
-        run: cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_ASAN_UBSAN=ON
+        run: cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_ASAN_UBSAN=ON
       - name: Build
         run: cmake --build native/build/asan
       - name: Test
@@ -235,12 +235,12 @@ jobs:
         with:
           name: fuzz
       - name: Configure
-        run: cmake -S native -B native/build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_FUZZ=ON -DSIANN_BUILD_TESTS=OFF
+        run: cmake -S native -B native/build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_FUZZ=ON -DSIANN_BUILD_TESTS=OFF
       - name: Build
-        run: cmake --build native/build/fuzz --target siann_fuzz_protocol_frame siann_fuzz_ws_request siann_fuzz_meter_frame siann_fuzz_loudness_frame siann_fuzz_mcp_http siann_fuzz_command_json
+        run: cmake --build native/build/fuzz --target siann_fuzz_protocol_frame siann_fuzz_ws_request siann_fuzz_meter_frame siann_fuzz_loudness_frame siann_fuzz_mcp_http siann_fuzz_command_json siann_fuzz_lan_static_path siann_fuzz_lan_pair_body
       - name: Fuzz
         run: |
-          mkdir -p fuzz-artifacts fuzz-work/protocol_frame fuzz-work/ws_request fuzz-work/meter_frame fuzz-work/loudness_frame fuzz-work/mcp_http fuzz-work/command_json
+          mkdir -p fuzz-artifacts fuzz-work/protocol_frame fuzz-work/ws_request fuzz-work/meter_frame fuzz-work/loudness_frame fuzz-work/mcp_http fuzz-work/command_json fuzz-work/lan_static_path fuzz-work/lan_pair_body
           status=0
           native/build/fuzz/fuzz/siann_fuzz_protocol_frame -max_total_time=180 -timeout=30 -rss_limit_mb=4096 -artifact_prefix=fuzz-artifacts/protocol_frame- fuzz-work/protocol_frame native/fuzz/corpus/protocol_frame || status=1
           native/build/fuzz/fuzz/siann_fuzz_ws_request -max_total_time=180 -timeout=30 -rss_limit_mb=4096 -artifact_prefix=fuzz-artifacts/ws_request- fuzz-work/ws_request native/fuzz/corpus/ws_request || status=1
@@ -248,6 +248,8 @@ jobs:
           native/build/fuzz/fuzz/siann_fuzz_loudness_frame -max_total_time=180 -timeout=30 -rss_limit_mb=4096 -artifact_prefix=fuzz-artifacts/loudness_frame- fuzz-work/loudness_frame native/fuzz/corpus/loudness_frame || status=1
           native/build/fuzz/fuzz/siann_fuzz_mcp_http -max_total_time=180 -timeout=30 -rss_limit_mb=4096 -artifact_prefix=fuzz-artifacts/mcp_http- fuzz-work/mcp_http native/fuzz/corpus/mcp_http || status=1
           native/build/fuzz/fuzz/siann_fuzz_command_json -max_total_time=180 -timeout=30 -rss_limit_mb=4096 -artifact_prefix=fuzz-artifacts/command_json- fuzz-work/command_json native/fuzz/corpus/command_json || status=1
+          native/build/fuzz/fuzz/siann_fuzz_lan_static_path -max_total_time=180 -timeout=30 -rss_limit_mb=4096 -artifact_prefix=fuzz-artifacts/lan_static_path- fuzz-work/lan_static_path native/fuzz/corpus/lan_static_path || status=1
+          native/build/fuzz/fuzz/siann_fuzz_lan_pair_body -max_total_time=180 -timeout=30 -rss_limit_mb=4096 -artifact_prefix=fuzz-artifacts/lan_pair_body- fuzz-work/lan_pair_body native/fuzz/corpus/lan_pair_body || status=1
           exit "$status"
       - name: Upload what the fuzzers found
         if: failure()
@@ -280,7 +282,7 @@ jobs:
         with:
           name: coverage
       - name: Configure
-        run: cmake -S native -B native/build/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_COVERAGE=ON
+        run: cmake -S native -B native/build/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_WERROR=ON -DSIANN_COVERAGE=ON
       - name: Build
         run: cmake --build native/build/coverage
       - name: Test

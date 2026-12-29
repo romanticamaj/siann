@@ -22,13 +22,15 @@
 // keeps the last answer across reconnects. Under SIANN_SHELL_TEST=1 alone a
 // test may hand it the answer to use instead (`capabilities`, from
 // SIANN_TEST_CAPABILITIES; m5-ui-loop-click), to run the app against an
-// engine that lacks methods.
+// engine that lacks methods. On a LAN connection the answer's lan.scope
+// hides what that scope denies (lan-scopes.ts; m7-lan-mode).
 //
 // Framework-free: the socket factory, the endpoint source (the shell's
 // preload bridge, read in index.tsx) and the reconnect scheduler are injected.
 
 import type { FetchedEntity, SessionChanged, SyncChunk } from './document';
 import { isCapabilities, type Capabilities } from './capabilities';
+import { scopedCapabilities } from './lan-scopes';
 import { isMeterLegend, type MeterLegend } from './meter-frames';
 import { parsePendingTakes, type PendingTake } from './pending-takes';
 import { ReadModel, ReadModelError } from './read-model';
@@ -36,6 +38,20 @@ import { ReadModel, ReadModelError } from './read-model';
 export interface EngineEndpoint {
   readonly port: number;
   readonly token: string;
+  // The served UI in a plain tab (m7-lan-mode; protocol-lan-v0.md, Served UI):
+  // the page's own https origin, whose LAN listener it connects to over wss.
+  // Absent: the shell's loopback engine on 127.0.0.1:<port>.
+  readonly origin?: string;
+}
+
+// The URL of a path on the endpoint's engine: ws/http on the loopback, or
+// wss/https on the origin of the served UI.
+export function endpointUrl(endpoint: EngineEndpoint, path: string, kind: 'ws' | 'http'): string {
+  if (endpoint.origin !== undefined) {
+    const host = endpoint.origin.replace(/^https:\/\//, '');
+    return `${kind === 'ws' ? 'wss' : 'https'}://${host}${path}`;
+  }
+  return `${kind}://127.0.0.1:${endpoint.port}${path}`;
 }
 
 // The part of the browser WebSocket the client uses.
@@ -112,6 +128,9 @@ export interface SessionClientOptions {
   // version, licence and commit, answered in place of the engine's, field by
   // field. The source URL stays the engine's.
   environment?: TestEnvironment;
+  // The engine refused the token of the auth frame (invalid_token): the served
+  // UI forgets its LAN token and shows the pairing screen (m7-lan-mode).
+  onAuthRefused?: (code: string) => void;
 }
 
 export interface TestEnvironment {
@@ -459,7 +478,7 @@ export class SessionClient {
       this.#update({ status: 'disconnected' });
       return;
     }
-    const socket = this.#options.createSocket(`ws://127.0.0.1:${next.port}/`);
+    const socket = this.#options.createSocket(endpointUrl(next, '/', 'ws'));
     const connection: Connection = {
       socket,
       endpoint: next,
@@ -658,6 +677,8 @@ export class SessionClient {
     if (reply.ok !== true || typeof reply.sessionId !== 'string') {
       this.#rejectLost(connection);
       this.#update({ status: 'disconnected' });
+      const code = (reply.error as { code?: unknown } | undefined)?.code;
+      if (typeof code === 'string') this.#options.onAuthRefused?.(code);
       return;
     }
     connection.authenticated = true;
@@ -686,8 +707,9 @@ export class SessionClient {
     // What this engine can do, once per connection; a failure keeps the last answer.
     this.#send(connection, 'engine.capabilities', {}).then(
       (result) => {
+        // A LAN connection's scope hides what it denies (lan-scopes.ts).
         const answer = this.#options.capabilities ?? result;
-        if (this.#connection === connection && !connection.closed && isCapabilities(answer)) this.#update({ capabilities: answer });
+        if (this.#connection === connection && !connection.closed && isCapabilities(answer)) this.#update({ capabilities: scopedCapabilities(answer) });
       },
       () => undefined,
     );

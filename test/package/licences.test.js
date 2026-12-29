@@ -22,6 +22,9 @@ const REQUIRED = {
   'resources/licenses/VST3-SDK-LICENSE.txt': /Steinberg|VST/,
   'resources/licenses/CLAP-LICENSE.txt': /MIT License|Permission is hereby granted/,
   'resources/licenses/IXWebSocket-LICENSE.txt': /Redistribution and use in source and binary forms/,
+  // m7-lan-mode (ADR-0020): Mbed TLS and its crypto library, linked into siann-engine.
+  'resources/licenses/MbedTLS-LICENSE.txt': /Mbed TLS files are provided under a dual[\s\S]*Apache License/,
+  'resources/licenses/TF-PSA-Crypto-LICENSE.txt': /TF-PSA-Crypto files are provided under a dual[\s\S]*Apache License/,
   'resources/licenses/r8brain-LICENSE.txt': /Permission is hereby granted|MIT/,
   'resources/licenses/dr_libs-LICENSE.txt': /public domain|MIT/i,
   'resources/licenses/Inter-OFL.txt': /SIL OPEN FONT LICENSE/i,

@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +33,17 @@ public:
         listening_ = true;
         host_ = host;
         return Listening{port == 0 ? std::uint16_t{40000} : port};
+    }
+
+    // The LAN listener (m7-lan-mode): records the certificate it was given.
+    Listening listenTls(const std::string& host, std::uint16_t port, const TlsListenOptions& tls) override {
+        if (refuseListen_) {
+            throw std::runtime_error("address in use");
+        }
+        listening_ = true;
+        host_ = host;
+        tls_ = tls;
+        return Listening{port == 0 ? std::uint16_t{40443} : port};
     }
 
     void stop() override { listening_ = false; }
@@ -67,8 +79,41 @@ public:
             if (it == connections_.end() || it->second.closed) {
                 return;
             }
-            it->second.closed = true;
             it->second.closeCode = code;
+            if (holdCloses_) {
+                // As a real socket: the close is asked for, and the peer's frames
+                // still arrive until finishClose().
+                it->second.closing = true;
+                return;
+            }
+            it->second.closed = true;
+        }
+        if (handlers_.onClose) {
+            handlers_.onClose(connection);
+        }
+    }
+
+    // From here on close() only asks: the connection stays open, frames still
+    // pass both ways and onClose waits for finishClose(), as on a socket whose
+    // close handshake has not finished (IxTransport::close returns at once).
+    void holdCloses() noexcept { holdCloses_ = true; }
+
+    // True once the server asked to close the connection (held or done).
+    bool closing(ConnectionId connection) const {
+        std::lock_guard lock(mutex_);
+        const Connection& found = connections_.at(connection);
+        return found.closing || found.closed;
+    }
+
+    // The held close completes.
+    void finishClose(ConnectionId connection) {
+        {
+            std::lock_guard lock(mutex_);
+            auto it = connections_.find(connection);
+            if (it == connections_.end() || it->second.closed) {
+                return;
+            }
+            it->second.closed = true;
         }
         if (handlers_.onClose) {
             handlers_.onClose(connection);
@@ -157,6 +202,9 @@ public:
     }
 
     bool listening() const noexcept { return listening_; }
+    const std::optional<TlsListenOptions>& tls() const noexcept { return tls_; }
+    // listenTls throws, as a port in use would.
+    void refuseListen() noexcept { refuseListen_ = true; }
     const std::string& host() const noexcept { return host_; }
 
 private:
@@ -165,6 +213,7 @@ private:
         std::vector<std::string> binary;
         std::size_t buffered = 0;
         bool closed = false;
+        bool closing = false;  // close() was called while closes are held
         int closeCode = 0;
     };
 
@@ -175,6 +224,9 @@ private:
     ConnectionId nextId_ = 1;
     bool listening_ = false;
     std::string host_;
+    std::optional<TlsListenOptions> tls_;
+    bool refuseListen_ = false;
+    bool holdCloses_ = false;
 };
 
 }  // namespace siann::protocol::testing

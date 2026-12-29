@@ -51,7 +51,7 @@ gaps here when it lands.
 | **T** | UX screenshot tour (`app/test/e2e/ux-tour.spec.ts`, `SIANN_UX_TOUR=1`) against the core-only `siann-engine` and `siann-cli`, one run per `SIANN_UX_LOCALE` (en, zh-Hant, zh-Hans); PNGs and `index.json` notes uploaded as `tour-<os>-<locale>`; then `scripts/check-tour-output.js` (an `index.json` per locale, every listed PNG there and not empty, the same states in every locale; `test/tour-output.test.js` in B) | `nightly.yml` `tour` job | ubuntu (xvfb, `fonts-noto-cjk`), windows | nightly + manual (`workflow_dispatch`); never on PRs; a state that fails to render fails the job |
 | **Fn** | The fidelity run of F (`mockup-fidelity.spec.ts`, `SIANN_FIDELITY=1`, `--project fidelity`) in the tour job, before the CJK fonts are installed so the measurement is the app job's; `continue-on-error`, report uploaded as `fidelity-<os>`, no threshold of its own | `nightly.yml` `tour` job | ubuntu (xvfb), windows | nightly + manual; a report, never failing the job |
 | **A** | Native suite under Clang 20 ASAN + UBSAN (`-DSIANN_ASAN_UBSAN=ON`, `-fno-sanitize-recover=undefined`, `ASAN_OPTIONS` and `UBSAN_OPTIONS` with `halt_on_error=1`), the whole ctest; `ASAN_OPTIONS`, `UBSAN_OPTIONS` and `LSAN_OPTIONS` pass `native/tools/sanitizer-suppressions/` (`asan.supp`, `ubsan.supp`, `lsan.supp`), comments only so far, every suppression with its reason (`test/native-quality-options.test.js`) | `nightly.yml` `asan-ubsan` job | ubuntu only (Clang) | nightly + manual |
-| **Z** | Fuzzing (`native/fuzz/`): libFuzzer targets `siann_fuzz_protocol_frame`, `siann_fuzz_ws_request`, `siann_fuzz_meter_frame`, `siann_fuzz_loudness_frame`, `siann_fuzz_mcp_http`, `siann_fuzz_command_json` (`-DSIANN_FUZZ=ON`), 180 s each from `native/fuzz/corpus/<target>/`, `crash-*`, `leak-*`, `timeout-*` and `oom-*` uploaded; the same harnesses as the seeded `fuzz_smoke_test` ctest in N and R | `nightly.yml` `fuzz` job (libFuzzer); `native` and `rtsan` jobs (smoke) | libFuzzer: ubuntu; smoke: ubuntu, windows, macos | libFuzzer: nightly + manual; smoke: as N |
+| **Z** | Fuzzing (`native/fuzz/`): libFuzzer targets `siann_fuzz_protocol_frame`, `siann_fuzz_ws_request`, `siann_fuzz_meter_frame`, `siann_fuzz_loudness_frame`, `siann_fuzz_mcp_http`, `siann_fuzz_command_json`, `siann_fuzz_lan_static_path`, `siann_fuzz_lan_pair_body` (`-DSIANN_FUZZ=ON`), 180 s each from `native/fuzz/corpus/<target>/`, `crash-*`, `leak-*`, `timeout-*` and `oom-*` uploaded; the same harnesses as the seeded `fuzz_smoke_test` ctest in N and R | `nightly.yml` `fuzz` job (libFuzzer); `native` and `rtsan` jobs (smoke) | libFuzzer: ubuntu; smoke: ubuntu, windows, macos | libFuzzer: nightly + manual; smoke: as N |
 | **C** | Native coverage, Clang source-based (`-DSIANN_COVERAGE=ON`, `LLVM_PROFILE_FILE=%p-%m.profraw`, `llvm-profdata merge`, `llvm-cov show -format=html` and `llvm-cov report`, `_deps` and tests ignored), HTML uploaded as `native-coverage`, summary in the job summary; report only | `nightly.yml` `coverage` job | ubuntu only | nightly + manual |
 | **Pf** | Performance scenario (`app/test/e2e/perf.spec.ts`, `SIANN_PERF=1`): 64 tracks, 2,000 clips playing on the fake device with meters; frame work median and p99 from the renderer's frame marks over a window that starts once the transport plays and a meter frame was drawn (playing at both ends and the meter frames inside go into the report, and frames without them are missing), JS heap, cold start; `perf-report.json` against UI redesign 5.6, uploaded as `perf-report`; report only (fails on a crash or a missing measurement) | `nightly.yml` `perf` job | ubuntu (xvfb) | nightly + manual |
 | **M** | Manual / env-gated (`SIANN_TEST_VST3`, `SIANN_TEST_AU`, `SIANN_TEST_CLAP`, `[hardware]`, `pluginval --compat`, human gates) | maintainer's machines | never | see 3.2 |
@@ -1828,11 +1828,31 @@ headless host" and "Test the headless host" of `native-arm64`, held by
 `ci-workflow` "the arm64 job is tracked until the headless host builds in it";
 the evidence is that job's run on the feature's pull request.
 
+| Feature | N | B | U | E | Z | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|
+| m7-lan-mode (the LAN listener: TLS through Mbed TLS 4.1.2 (ADR-0020), pairing, client tokens, per-client scopes, the four `lan.*` methods, the served UI; `siann-engine --lan`; the renderer's plain-tab fallback and pairing screen; `docs/schemas/protocol-lan-v0.md`) | Y (`siann_protocol_tests`: `tls_transport_test` (8 TLS connections at once, the fingerprint, https and wss, plain http answered by no HTTP, a silent peer; the request limits: a `Content-Length` over 1 KiB is 413 from the head with no body sent, a body read for `POST /v0/pair` only, a head over 8 KiB is 431, a malformed head 400), `lan_certificate_test` (names, ECDSA P-256 and the SANs, 397 days, reuse, replacement under 30 days or on new names, `lan_state_unusable`; the key's mode on POSIX, 3.1), `lan_listener_test` (the UI and MCP tokens refused on the LAN listener, 401 over HTTP, no `/v0/mcp` there, a LAN token refused on loopback, `lan_bind_failed`, nothing changed without LAN mode; on port 443 `Host` and `Origin` with `:443` and without it, and no name without the port on another port; before authentication `[preauth]`: an unauthenticated socket closed after 10 s on either path, a late auth frame unanswered, the deadline passing between a token's acceptance and its registration, the ninth unauthenticated socket refused while authenticated ones do not count, slots given back without a pump and before a close completes, neither limit on loopback, both from `LanOptions`), `lan_pairing_test` (the code format, single use, expiry at 300 s, the fifth wrong attempt, the rate limit with `Retry-After`, one answer for every failure, `bad_request`, 405, the bootstrap code, the client limit; a code made by a LAN client void once that client is revoked or expired, the UI's and another client's code untouched), `lan_clients_test` (hashes only on disk, the three authenticated paths, revocation closing sockets, 90 days, `--lan-forget-clients`, a restart; a request queued behind `lan.revoke` or sent after the token expired is `invalid_token` and changes nothing, a revoked socket loses its authentication and events before its close completes, a revoke between authentication and registration leaves no command or realtime socket), `lan_scopes_test` (table-driven over `kMethods`, the host-path and MCP-only methods, operate's own plans only, no recording for operate, a repeated `requestId` of another credential), `lan_methods_test` (each method's params, results and errors, `not_supported` without `--lan`, idempotency per credential, no `lan.*` for an MCP credential, propose or trusted), `lan_static_test` (the path parser, content types, headers, traversal and links, 405, 421 and 403), `protocol_parity_test` (the scope rows, `kNotMcp`); `engine_launch_test` `[lan]`: `host_not_loopback`, the usage errors, the ready line with and without `--lan`, the bootstrap code paired over TLS and gone once a client holds approve, a `--lan-state` that names the bundle in another case (Windows and macOS, 3.1) or reaches it through a link (3.1), `..` after a missing name refused and a state outside the bundle used as resolved) | Y (`protocol-parity`: the code's LAN scope table against the doc's and the renderer's, and the `lan.*` methods in capabilities, `kNotMcp`, the MCP doc and the fixtures; `no-key-material`: no tracked PEM private key or certificate; `package-config` and `package/licences`: the Mbed TLS and TF-PSA-Crypto notices; `native-quality-options`, `ci-workflow`: the two fuzz targets) | Y (`lan-endpoint`: the endpoint and token fallback, the wss and https URLs, the token store, the pairing request and its refusals, the pairing screen in three catalogs; `lan-scopes`: the renderer's copy of the scope table, a LAN connection's capabilities without what its scope denies, `Capable` and the session client; `lan-bundle`: `dist/lan` with no CSP meta element; `renderer-sources`, `i18n-catalogs`, `i18n-no-literals`; Node `ui-tokens`) | Y (`lan.spec` in the `chromium` project with `ignoreHTTPSErrors` on a real `siann-engine --lan --ui-dir dist/lan`: the pairing screen, a refused code, the bootstrap code, the connected shell over wss, a reload, a revoke back to the pairing screen (the modal again, in the window, the code field focused), the screen as a modal inside the window with the code field focused and Escape ignored, Tab and Shift+Tab kept inside it, the screen at 390x844 with mobile emulation and at 320x568 in the three locales (laid out at the device width, every control in the window and tappable); `lan-endpoint` for the `Retry-After` wait, the code field marked for `pairing_failed` only, `aria-describedby`, the busy state and the fingerprint line; a new code (operate), and with that tab open a `read_only` second context showing the same session (the session name and the track headers, with a track the loopback UI added) without the transport bar, refused `transport.play` while the operate tab's play starts the transport (`engine.status` playing); the pairing screen's fit in en, zh-Hant and zh-Hans) | Y (`siann_fuzz_lan_static_path`, `siann_fuzz_lan_pair_body`: seeded in `fuzz_smoke_test`, nightly in `nightly.yml`) | ubuntu, windows, macos; N also ubuntu arm64; Z on ubuntu | the certificate in a real browser on another device (3.2, the maintainer); the key's mode POSIX only (3.1); a link out of `--ui-dir` skips where the OS refuses a symbolic link (3.1); the `--lan-state` link case skips where the OS makes no directory link and the case-only one runs on Windows and macOS (3.1) |
+
+Per acceptance item (`m7-lan-mode`): "pins" the existing suite on IXWebSocket
+v13.0.0 and `tls_transport_test` "8 TLS connections at once to one listener
+each exchange a message"; "opt-in" `engine_launch_test` `[lan]`; "certificate
+and TLS listener" `lan_certificate_test` and `tls_transport_test`; "two
+listeners" `lan_listener_test`; "pairing" `lan_pairing_test`; "client tokens"
+`lan_clients_test`; "scopes" `lan_scopes_test`, `protocol_parity_test` and
+Node `protocol-parity`; "client methods" `lan_methods_test` (an MCP credential,
+propose and trusted: no MCP tool reaches a `lan.*` method, so the
+`scope_denied` of the scope check is held there and by `kNotMcp`), the parity
+tests, `capabilities-full.json` and `features.lan`; "served UI"
+`lan_static_test` and the two fuzz targets; "the renderer in a plain tab"
+`lan-endpoint`, `lan-bundle` and `ui-tokens` (no new token or CSS); "a browser"
+`lan.spec`; "no key material and the licence notices" `no-key-material`,
+`package-config` and `package/licences`; "docs" this row, the spec's M7
+amendments and the doc's status, and the manual row in 3.2.
+
 ### The rest of M6b, M6c, M7, with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes`, `m6b-hour-run`, `m6b-midi-graph` and `m6b-ui-loop-record` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3 before the plan of `m7-lan-mode` on 2026-12-29 and, since it, that feature's 13 items each name a layer (the table "`m7-lan-mode`, planned" below). Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes`, `m6b-hour-run`, `m6b-midi-graph` and `m6b-ui-loop-record` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3 before the plan of `m7-lan-mode` on 2026-12-29 and, since it, that feature's 13 items each name a layer (its row in "M7 Embedded (landed features)"). Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -1858,31 +1878,6 @@ walkthrough's tour states start at 46. M6b's one-hour 16-track criterion cannot 
 hosted runners: its owner is the maintainer (rule 6; the row in 3.2), and
 `m6b-hour-run` runs the same script there for 20 seconds and 10 minutes. M7's arm64
 board run still needs a named owner.
-
-`m7-lan-mode`, planned (M7, not started). Its acceptance was one sentence naming no
-layer; it is 13 items since 2026-12-29 (decided by Fable, delegated by the
-maintainer: ADR-0020, the architecture spec's M7 amendments (m7-lan-mode) and
-`docs/schemas/protocol-lan-v0.md`). None of these tests exists yet: the feature
-writes them first, and replaces this table with its row in "M7 Embedded (landed
-features)" and a "Per acceptance item" paragraph when it lands. A test that needs
-TLS generates its certificate in a temporary directory at run time; none is
-committed and nothing is added to a trust store, on a runner or anywhere else.
-
-| Item | Layers | Platforms | Tests its acceptance names |
-|---|---|---|---|
-| 1 pins (IXWebSocket v13.0.0, Mbed TLS 4.1.2, ADR-0020) | N, H, D | ubuntu, windows, macos, ubuntu arm64 | the existing `siann_protocol_tests` unchanged on the new pin; 8 TLS connections at once on one listener |
-| 2 opt-in and launch errors | N | the four | `engine_launch_test`: `host_not_loopback`, the usage errors, the ready line with and without `--lan` |
-| 3 certificate and TLS listener | N | the four; the key file's mode on POSIX only (3.1) | certificate fields, reuse and replacement on the injected clock; https and wss with a fingerprint the test computes; plain http refused; a silent peer delays nobody |
-| 4 two listeners, two sets of credentials | N | the four | the UI and MCP tokens refused on the LAN listener, `/v0/mcp` 404 there, a LAN token refused on loopback, the loopback tests unchanged |
-| 5 pairing | N | the four | fake transport and injected clock: single use, expiry, the attempt limit, the rate limit, one answer for every failure, the bootstrap code, the client limit |
-| 6 client tokens | N | the four | hashes only in the state directory, the three authenticated paths, revocation, expiry after 90 days, `--lan-forget-clients`, a restart |
-| 7 scopes | N, B | the four; B on ubuntu, windows, macos | table-driven over `kMethods`; `protocol_parity_test`; `protocol-parity` (the code's table against `protocol-lan-v0.md`) |
-| 8 the four `lan.*` methods (rule 8.2) | N, B | as 7 | protocol tests per method; `protocol_parity_test` and `protocol-parity` for capabilities, `kNotMcp`, the doc and the fixture |
-| 9 served UI | N, Z | the four; libFuzzer on ubuntu | content types, headers, traversal, Host and Origin; the path parser and the pairing body in `fuzz_smoke_test` and the nightly fuzz job |
-| 10 the renderer in a plain tab | U, B | ubuntu, windows, macos | the endpoint and token fallback of `index.tsx`, the pairing screen, the LAN `index.html`; `ui-tokens`; the i18n fit check |
-| 11 a browser on a real engine | E | ubuntu, windows, macos | a Playwright Chromium project with `ignoreHTTPSErrors`: pair with the bootstrap code; a `read_only` context is refused `transport.play` |
-| 12 no key material, licence notices | B | ubuntu, windows, macos | no PEM private key or certificate block in a tracked file; Mbed TLS and TF-PSA-Crypto in the collected notices |
-| 13 docs; the certificate in a real browser | M | the maintainer's board | manual (3.2): the human gate `board` at M7's exit |
 
 ### Node bridge (`bin/siann.js`)
 
@@ -1991,11 +1986,21 @@ unit only, no e2e reproduces them.
   suite on `ubuntu-24.04-arm` and then, in a second tree, the headless host's
   (layer H; m7-headless-host); arm64 is the embedded target (spec, "Embedded
   Linux"), and the same suites run on x64 in the `native` and `headless` jobs.
-- **POSIX only** (`m7-lan-mode`, planned): the LAN key file's mode 0600 and the
+- **POSIX only** (`m7-lan-mode`, `lan_certificate_test` "POSIX: the key is mode 0600 and a readable state directory is lan_state_insecure"): the LAN key file's mode 0600 and the
   launch error `lan_state_insecure` for a key or state directory that group or
   others can read. Windows has no mode bits: there the directory's own access
   control applies and the engine sets none in v0, which the Windows run states
   with a reason where it skips; everything else of the feature runs on every OS.
+  `lan_static_test`'s link out of `--ui-dir` needs a symbolic link: on Windows
+  without the symlink privilege (no Developer Mode) the case SKIPs with the OS's
+  reason, and the parser's refusal of every other path still runs there.
+  `engine_launch_test` "a --lan-state reached through a link into the bundle is
+  a usage error" needs a directory link: a symbolic link, or on Windows a
+  junction (`mklink /J`, which needs no privilege); where the OS makes neither
+  the case SKIPs with that reason. "a --lan-state that names the bundle in
+  another case is a usage error" runs on Windows and macOS, whose file systems
+  fold case; on Linux the two names are different directories and the case
+  SKIPs saying so.
 - **Never**: macOS universal binary,
   TSAN builds (spec "Realtime safety" layer; not yet built).
 
@@ -2033,7 +2038,7 @@ unit only, no e2e reproduces them.
 | a real MIDI keyboard plays an instrument plugin through an instrument track with `monitor` input (m6b-midi-input; `auto` needs an armed track, which m6b-midi-record brings) | real hardware and a human gate (`midi-hardware`) | **owner: the maintainer**, once on Windows after m6b-midi-input lands; the result is recorded |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
 | the macOS microphone question at the first record enable, a refusal with Open System Settings, and the usage text in the app's Info.plist (m5c-ui-status-first-run) | a Mac and a human at the system's dialog (`macos-microphone`) | the siann-macos session or the maintainer, on a Mac before M5c's exit |
-| a browser on another device accepts the engine's self-signed certificate once, after comparing the fingerprint, then pairs and controls the engine; Safari is one of the browsers tried (`m7-lan-mode`, item 13; planned) | a real browser's certificate exception on a real network: no runner may add a certificate to a trust store, and the e2e uses the test runner's `ignoreHTTPSErrors` instead | **owner: the maintainer**, at M7's exit on the board (human gate `board`) |
+| a browser on another device accepts the engine's self-signed certificate once, after comparing the fingerprint, then pairs and controls the engine; Safari is one of the browsers tried (`m7-lan-mode`, item 13) | a real browser's certificate exception on a real network: no runner may add a certificate to a trust store, and the e2e uses the test runner's `ignoreHTTPSErrors` instead | **owner: the maintainer**, at M7's exit on the board (human gate `board`) |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |
 
 ### 3.3 Path gating in pull requests

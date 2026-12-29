@@ -199,7 +199,151 @@ struct Options {
     // devices in place of the build's, and each opens the fake device.
     std::optional<fs::path> testDeviceListFile;
     std::shared_ptr<TestDeviceList> testDeviceList;
+    // LAN mode (m7-lan-mode; docs/schemas/protocol-lan-v0.md, Opt-in).
+    bool lan = false;
+    std::optional<fs::path> lanState;
+    std::optional<std::string> lanHost;
+    std::optional<std::uint16_t> lanPort;
+    std::optional<fs::path> uiDir;
+    bool lanForgetClients = false;
 };
+
+// A port option: an integer from 0 to 65535.
+std::uint16_t parsePort(const std::string& option, const std::string& text) {
+    std::size_t used = 0;
+    unsigned long parsed = 0;
+    try {
+        parsed = std::stoul(text, &used);
+    } catch (const std::exception&) {
+        used = 0;
+    }
+    if (used == 0 || used != text.size() || parsed > 65535 || text.front() == '-' || text.front() == '+') {
+        throw LaunchError("usage", option + " must be an integer from 0 to 65535");
+    }
+    return static_cast<std::uint16_t>(parsed);
+}
+
+// A path's components as the platform's file systems compare names: ASCII case
+// folded on Windows and macOS (as model::pluginPathRefusal compares them), as
+// written elsewhere. Empty names (a trailing separator) are left out.
+std::vector<fs::path::string_type> comparableParts(const fs::path& path) {
+    std::vector<fs::path::string_type> out;
+    for (const fs::path& part : path) {
+        fs::path::string_type name = part.native();
+        if (name.empty()) {
+            continue;
+        }
+#if defined(_WIN32) || defined(__APPLE__)
+        for (auto& c : name) {
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<fs::path::value_type>(c - 'A' + 'a');
+            }
+#if defined(_WIN32)
+            if (c == L'/') {
+                c = L'\\';
+            }
+#endif
+        }
+#endif
+        out.push_back(std::move(name));
+    }
+    return out;
+}
+
+// `inner` resolved, when it is neither `outer` nor inside it; nullopt when it
+// is, and when that cannot be ruled out: the check fails closed. Both paths are
+// resolved first (links followed, "..", case where the file system folds it),
+// so a path that only looks different is caught:
+//   - a link in `inner` that has no target resolves to nothing now and to
+//     anywhere later: refused;
+//   - ".." after a name that does not exist: refused. weakly_canonical resolves
+//     links only up to the first missing name and folds the rest by text, so
+//     "missing/../link/x" would be checked as one path and used as another;
+//   - the resolved components of `outer` are a prefix of `inner`'s;
+//   - an existing parent of `inner` is the same directory as `outer`
+//     (fs::equivalent: another name the comparison of names cannot see).
+// Any file system error refuses. The caller uses the returned path, so the
+// path that was checked is the path that is used.
+std::optional<fs::path> resolvedOutside(const fs::path& inner, const fs::path& outer) {
+    std::error_code ec;
+    const fs::path innerAbsolute = fs::absolute(inner, ec);
+    if (ec || innerAbsolute.empty()) {
+        return std::nullopt;
+    }
+    const fs::path outerAbsolute = fs::absolute(outer, ec);
+    if (ec || outerAbsolute.empty()) {
+        return std::nullopt;
+    }
+    // Each prefix of the path as written (fs::absolute folds ".." by text on
+    // Windows): one that is there as a link (or a junction) and leads nowhere
+    // cannot be resolved.
+    fs::path prefix;
+    bool missing = false;
+    for (const fs::path& part : inner) {
+        if (missing) {
+            if (part == "..") {
+                return std::nullopt;
+            }
+            continue;
+        }
+        prefix /= part;
+        const fs::file_status own = fs::symlink_status(prefix, ec);
+        if (own.type() == fs::file_type::not_found) {
+            missing = true;  // nothing from here on exists yet
+            if (part == "..") {
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (ec) {
+            return std::nullopt;
+        }
+        const bool reached = fs::exists(prefix, ec);
+        if (ec || !reached) {
+            return std::nullopt;
+        }
+    }
+    const fs::path a = fs::weakly_canonical(innerAbsolute, ec);
+    if (ec || a.empty()) {
+        return std::nullopt;
+    }
+    const fs::path b = fs::weakly_canonical(outerAbsolute, ec);
+    if (ec || b.empty()) {
+        return std::nullopt;
+    }
+    const auto innerParts = comparableParts(a.lexically_normal());
+    const auto outerParts = comparableParts(b.lexically_normal());
+    if (outerParts.empty() || (innerParts.size() >= outerParts.size() &&
+                               std::equal(outerParts.begin(), outerParts.end(), innerParts.begin()))) {
+        return std::nullopt;
+    }
+    const bool outerExists = fs::exists(b, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    if (outerExists) {
+        for (fs::path parent = a;; parent = parent.parent_path()) {
+            const bool exists = fs::exists(parent, ec);
+            if (ec) {
+                return std::nullopt;
+            }
+            if (exists) {
+                const bool same = fs::equivalent(parent, b, ec);
+                if (ec || same) {
+                    return std::nullopt;
+                }
+            }
+            if (!parent.has_relative_path() || parent == parent.parent_path()) {
+                break;
+            }
+        }
+    }
+    return a;
+}
+
+constexpr const char* kLanStateInBundle =
+    "--lan-state must not be inside the session bundle (both paths are resolved first; one that cannot be "
+    "resolved is refused)";
 
 // --test-midi-script: a JSON list of {nanos, bytes}, nanos a non-negative integer
 // (or its decimal string) in non-decreasing order, bytes one to three of 0..255.
@@ -460,7 +604,7 @@ Options parseOptions(const std::vector<std::string>& args) {
         } else if (arg == "--host") {
             options.host = value();
         } else if (arg == "--port") {
-            const std::string& text = value();
+            const std::string& text = value();  // parsed as before (Protocol v0 item 17)
             std::size_t used = 0;
             unsigned long parsed = 0;
             try {
@@ -519,6 +663,18 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.testMidiScript = pathFromUtf8(value());
         } else if (arg == "--test-device-list") {
             options.testDeviceListFile = pathFromUtf8(value());
+        } else if (arg == "--lan") {
+            options.lan = true;
+        } else if (arg == "--lan-state") {
+            options.lanState = pathFromUtf8(value());
+        } else if (arg == "--lan-host") {
+            options.lanHost = value();
+        } else if (arg == "--lan-port") {
+            options.lanPort = parsePort("--lan-port", value());
+        } else if (arg == "--ui-dir") {
+            options.uiDir = pathFromUtf8(value());
+        } else if (arg == "--lan-forget-clients") {
+            options.lanForgetClients = true;
         } else {
             throw LaunchError("usage", "unknown option " + arg +
                                            "; usage: siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] "
@@ -530,11 +686,39 @@ Options parseOptions(const std::vector<std::string>& args) {
                                            "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
                                            "[--record-ring-frames N] [--test-writer-stall-millis M] "
                                            "[--test-hold-commit <file>] [--test-midi-script <file>] "
-                                           "[--test-device-list <file>]");
+                                           "[--test-device-list <file>] "
+                                           "[--lan --lan-state <dir> [--lan-host 0.0.0.0] [--lan-port 0] "
+                                           "[--ui-dir <dir>] [--lan-forget-clients]]");
         }
     }
     if (!haveSession || options.session.empty()) {
         throw LaunchError("usage", "--session <bundle> is required");
+    }
+    // --host names the loopback listener only; the LAN listener has its own flags
+    // (docs/schemas/protocol-lan-v0.md, Opt-in).
+    if (!protocol::isLoopbackAddress(options.host)) {
+        throw LaunchError("host_not_loopback",
+                          "--host " + options.host + " is not a loopback address; use --lan and --lan-host to serve the network");
+    }
+    if (!options.lan) {
+        const char* lanOnly = options.lanState           ? "--lan-state"
+                              : options.lanHost          ? "--lan-host"
+                              : options.lanPort          ? "--lan-port"
+                              : options.uiDir            ? "--ui-dir"
+                              : options.lanForgetClients ? "--lan-forget-clients"
+                                                         : nullptr;
+        if (lanOnly != nullptr) {
+            throw LaunchError("usage", std::string(lanOnly) + " needs --lan");
+        }
+    } else {
+        if (!options.lanState || options.lanState->empty()) {
+            throw LaunchError("usage", "--lan needs --lan-state <dir>");
+        }
+        // From here on the state directory is the resolved path, not the flag's text.
+        options.lanState = resolvedOutside(*options.lanState, options.session);
+        if (!options.lanState) {
+            throw LaunchError("usage", kLanStateInBundle);
+        }
     }
     if (options.fakeCallbackNanos && options.device != kFakeDevice) {
         throw LaunchError("usage", "--fake-callback-nanos needs --device fake");
@@ -862,19 +1046,63 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
             return *served;
         };
         protocol::IxTransport transport;
+        // LAN mode: the second, TLS listener (docs/schemas/protocol-lan-v0.md).
+        protocol::IxTransport lanTransport;
+        if (options.lan) {
+            // Again now that the bundle exists and its real name is known: what
+            // the launch check could only compare by name it compares as a
+            // directory here, before anything is written to the state.
+            std::optional<fs::path> state = resolvedOutside(*options.lanState, served->bundlePath());
+            if (!state) {
+                throw LaunchError("usage", kLanStateInBundle);
+            }
+            // And once more on the directory itself: made here, then resolved
+            // whole (fs::canonical, every name exists now) and compared, before
+            // the server writes the key or a client into it.
+            protocol::prepareLanStateDir(*state);
+            std::error_code ec;
+            const fs::path made = fs::canonical(*state, ec);
+            state = ec ? std::nullopt : resolvedOutside(made, served->bundlePath());
+            if (!state) {
+                throw LaunchError("usage", kLanStateInBundle);
+            }
+            protocol::LanOptions lan;
+            lan.transport = &lanTransport;
+            lan.stateDir = *state;
+            lan.host = options.lanHost.value_or("0.0.0.0");
+            lan.port = options.lanPort.value_or(0);
+            lan.uiDir = options.uiDir;
+            lan.forgetClients = options.lanForgetClients;
+            serverOptions.lan = std::move(lan);
+        }
         protocol::ProtocolServer server(transport, *served, serverOptions);
         host.attachPublisher(server.realtime(), server.events());
         server.start();
 
         // The launcher handshake: exactly one line, and nothing else on out.
-        out << jcs::canonicalize(Value(Object{{"schema", Value(std::string(kReadySchema))},
-                                              {"port", Value(static_cast<double>(server.port()))},
-                                              {"token", Value(server.token())},
-                                              {"mcpToken", Value(server.mcpToken())},
-                                              {"sessionId", Value(server.sessionId())},
-                                              {"pid", Value(static_cast<double>(processId()))},
-                                              {"about", protocol::aboutJson()}}))
-            << "\n";
+        Object readyFields{{"schema", Value(std::string(kReadySchema))},
+                           {"port", Value(static_cast<double>(server.port()))},
+                           {"token", Value(server.token())},
+                           {"mcpToken", Value(server.mcpToken())},
+                           {"sessionId", Value(server.sessionId())},
+                           {"pid", Value(static_cast<double>(processId()))},
+                           {"about", protocol::aboutJson()}};
+        // With --lan, one more member (protocol-lan-v0.md, Opt-in).
+        if (const std::optional<protocol::LanReady> lan = server.lanReady()) {
+            json::Array origins;
+            for (const std::string& origin : lan->origins) {
+                origins.push_back(Value(origin));
+            }
+            Object fields{{"port", Value(static_cast<double>(lan->port))},
+                          {"origins", Value(std::move(origins))},
+                          {"fingerprint", Value(lan->fingerprint)}};
+            if (lan->pairingCode && lan->pairingExpiresInMs) {
+                fields.emplace_back("pairingCode", Value(*lan->pairingCode));
+                fields.emplace_back("pairingExpiresInMs", Value(static_cast<double>(*lan->pairingExpiresInMs)));
+            }
+            readyFields.emplace_back("lan", Value(std::move(fields)));
+        }
+        out << jcs::canonicalize(Value(std::move(readyFields))) << "\n";
         out.flush();
 
         // --test-wedge: no stop flag, so neither stdin EOF nor SIGTERM ends it.
@@ -897,6 +1125,8 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
         host.shutdown();
         return 0;
     } catch (const LaunchError& error) {
+        writeError(err, error.code(), error.what());
+    } catch (const protocol::LanLaunchError& error) {
         writeError(err, error.code(), error.what());
     } catch (const session::SessionError& error) {
         writeError(err, error.code(), error.what());

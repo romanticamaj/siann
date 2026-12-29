@@ -57,6 +57,7 @@
 #include "siann/media/audio.hpp"
 #include "support/peaks_fixtures.hpp"
 #include "support/piped_process.hpp"
+#include "support/tls_client.hpp"  // the protocol tests' TLS client (m7-lan-mode)
 #include "support/ws_clients.hpp"
 
 #if defined(SIANN_ENGINE_WITH_JUCE)
@@ -595,6 +596,256 @@ TEST_CASE("a bad --session exits 1 with a JSON error on stderr and nothing on st
     }
     // Nothing was created for the rejected launches.
     CHECK_FALSE(fs::exists(dir.path() / "Other.siann"));
+}
+
+// m7-lan-mode (docs/schemas/protocol-lan-v0.md, Opt-in): the LAN flags, the
+// launch errors and the ready line's lan member. The certificate is made at
+// run time in the test's temporary directory; the TLS client pins its
+// fingerprint and adds nothing to a trust store.
+TEST_CASE("a --host address that is not loopback is host_not_loopback, with and without --lan",
+          "[engine][launch][lan]") {
+    TempDir dir;
+    const std::string bundle = utf8(dir.path() / "Song.siann");
+    const std::string state = utf8(dir.path() / "lan");
+    for (const char* host : {"0.0.0.0", "192.168.1.20", "::", "example.com"}) {
+        for (const bool lan : {false, true}) {
+            INFO(host << (lan ? " with --lan" : ""));
+            std::vector<std::string> args{"--session", bundle, "--port", "0", "--host", host};
+            if (lan) {
+                args = withArgs(args, {"--lan", "--lan-state", state});
+            }
+            PipedProcess child(SIANN_ENGINE_EXE, args);
+            CHECK(child.wait() == 1);
+            CHECK(child.stdoutText().empty());
+            CHECK(errorCode(child) == "host_not_loopback");
+        }
+    }
+    CHECK_FALSE(fs::exists(dir.path() / "Song.siann"));
+    CHECK_FALSE(fs::exists(dir.path() / "lan"));
+}
+
+TEST_CASE("the LAN flags without --lan, --lan without --lan-state and a state inside the bundle are usage errors",
+          "[engine][launch][lan]") {
+    TempDir dir;
+    const std::string bundle = utf8(dir.path() / "Song.siann");
+    const std::string state = utf8(dir.path() / "lan");
+    const std::vector<std::vector<std::string>> launches{
+        {"--lan"},
+        {"--lan", "--lan-state", utf8(dir.path() / "Song.siann" / "lan")},
+        {"--lan-state", state},
+        {"--lan-host", "0.0.0.0"},
+        {"--lan-port", "8443"},
+        {"--ui-dir", utf8(dir.path())},
+        {"--lan-forget-clients"},
+        {"--lan", "--lan-state", state, "--lan-port", "seventy"},
+        {"--lan", "--lan-state", state, "--lan-port", "70000"},
+        {"--lan", "--lan-state"},
+    };
+    for (const auto& extra : launches) {
+        INFO("args: " << extra.front() << " ... " << extra.back());
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs({"--session", bundle, "--port", "0"}, extra));
+        CHECK(child.wait() == 1);
+        CHECK(child.stdoutText().empty());
+        CHECK(errorCode(child) == "usage");
+    }
+    CHECK_FALSE(fs::exists(dir.path() / "lan"));
+}
+
+namespace {
+
+// A directory link at `link` to `target`: a symbolic link, or on Windows, where
+// that needs a privilege, a junction. false when the OS makes neither.
+bool makeDirectoryLink(const fs::path& target, const fs::path& link) {
+    std::error_code ec;
+    fs::create_directory_symlink(target, link, ec);
+    if (!ec) {
+        return true;
+    }
+#if defined(_WIN32)
+    const std::wstring command = L"mklink /J \"" + link.wstring() + L"\" \"" + target.wstring() + L"\" >NUL 2>&1";
+    if (_wsystem(command.c_str()) == 0) {
+        return fs::symlink_status(link, ec).type() != fs::file_type::not_found;
+    }
+#endif
+    return false;
+}
+
+// Launches with --lan-state `state` and expects the usage error; an engine that
+// started instead ends at its stdin's EOF, so a missing refusal fails, not hangs.
+void expectLanStateRefused(const fs::path& bundle, const fs::path& state) {
+    INFO("--lan-state " << utf8(state));
+    PipedProcess child(SIANN_ENGINE_EXE, {"--session", utf8(bundle), "--port", "0", "--lan", "--lan-state",
+                                          utf8(state), "--lan-host", "127.0.0.1"});
+    child.closeStdin();
+    CHECK(child.wait() == 1);
+    CHECK(child.stdoutText().empty());
+    CHECK(errorCode(child) == "usage");
+}
+
+bool holdsLanState(const fs::path& dir) {
+    std::error_code ec;
+    return fs::exists(dir / "cert.pem", ec) || fs::exists(dir / "key.pem", ec) || fs::exists(dir / "clients.json", ec);
+}
+
+}  // namespace
+
+// The --lan-state check resolves both paths (security review of m7-lan-mode):
+// a name that differs only in case, and a link into the bundle, are the bundle.
+TEST_CASE("a --lan-state that names the bundle in another case is a usage error", "[engine][launch][lan]") {
+#if defined(_WIN32) || defined(__APPLE__)
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    SECTION("before the bundle exists") {
+        expectLanStateRefused(bundle, dir.path() / "SONG.SIANN" / "lan");
+        expectLanStateRefused(bundle, dir.path() / "song.siann");
+        CHECK_FALSE(fs::exists(bundle));
+    }
+    SECTION("on an existing bundle") {
+        {
+            PipedProcess first(SIANN_ENGINE_EXE, launchArgs(bundle));
+            REQUIRE(first.firstLine().has_value());
+        }
+        expectLanStateRefused(bundle, dir.path() / "SONG.SIANN" / "lan");
+        expectLanStateRefused(bundle, dir.path() / "song.SIANN" / "media" / ".." / "lan");
+        CHECK_FALSE(fs::exists(bundle / "lan"));
+        CHECK_FALSE(holdsLanState(bundle));
+    }
+#else
+    SKIP("names that differ in case are different directories on this file system");
+#endif
+}
+
+TEST_CASE("a --lan-state with .. after a missing name is a usage error, and one outside the bundle is used resolved",
+          "[engine][launch][lan]") {
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    expectLanStateRefused(bundle, dir.path() / "missing" / ".." / "state");
+    expectLanStateRefused(bundle, dir.path() / "missing" / ".." / "Song.siann" / "lan");
+    CHECK_FALSE(fs::exists(dir.path() / "missing"));
+    CHECK_FALSE(fs::exists(dir.path() / "state"));
+
+    // ".." through names that exist is resolved, and the state lands there.
+    fs::create_directories(dir.path() / "there");
+    PipedProcess child(SIANN_ENGINE_EXE,
+                       withArgs(launchArgs(bundle), {"--lan", "--lan-state", utf8(dir.path() / "there" / ".." / "state"),
+                                                     "--lan-host", "127.0.0.1"}));
+    REQUIRE(child.firstLine().has_value());
+    CHECK(holdsLanState(dir.path() / "state"));
+    CHECK_FALSE(holdsLanState(bundle));
+}
+
+TEST_CASE("a --lan-state reached through a link into the bundle is a usage error", "[engine][launch][lan]") {
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    {
+        PipedProcess first(SIANN_ENGINE_EXE, launchArgs(bundle));
+        REQUIRE(first.firstLine().has_value());
+    }
+    fs::create_directories(bundle / "inner");
+    const fs::path toBundle = dir.path() / "to-bundle";
+    const fs::path toInner = dir.path() / "to-inner";
+    if (!makeDirectoryLink(bundle, toBundle) || !makeDirectoryLink(bundle / "inner", toInner)) {
+        // Test matrix 3: no symbolic link and no junction on this machine.
+        SKIP("the OS refused to create a directory link");
+    }
+    expectLanStateRefused(bundle, toBundle);
+    expectLanStateRefused(bundle, toBundle / "lan");
+    expectLanStateRefused(bundle, toInner);
+    expectLanStateRefused(bundle, toInner / "lan" / "state");
+    // ".." after a name that does not exist: nothing resolves the link behind
+    // it, so the path that would be checked is not the path that would be used.
+    expectLanStateRefused(bundle, dir.path() / "missing" / ".." / "to-inner" / "x");
+    expectLanStateRefused(bundle, dir.path() / "missing" / "deeper" / ".." / ".." / "to-bundle" / "x");
+    CHECK_FALSE(fs::exists(bundle / "inner" / "x"));
+    CHECK_FALSE(fs::exists(bundle / "x"));
+    CHECK_FALSE(fs::exists(dir.path() / "missing"));
+    CHECK_FALSE(fs::exists(bundle / "lan"));
+    CHECK_FALSE(fs::exists(bundle / "inner" / "lan"));
+    CHECK_FALSE(holdsLanState(bundle));
+    CHECK_FALSE(holdsLanState(bundle / "inner"));
+
+    // A link whose target is gone cannot be resolved: refused, not followed later.
+    std::error_code ec;
+    fs::remove_all(bundle / "inner", ec);
+    expectLanStateRefused(bundle, toInner / "lan");
+    CHECK_FALSE(fs::exists(bundle / "inner"));
+
+    // The links go before the directory does, so nothing is removed through one.
+    fs::remove(toBundle, ec);
+    fs::remove(toInner, ec);
+}
+
+TEST_CASE("without --lan the ready line has exactly its members of today", "[engine][launch][lan]") {
+    ix::initNetSystem();
+    TempDir dir;
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(dir.path() / "Song.siann"));
+    const Value ready = readyLine(child);
+    std::set<std::string> members;
+    for (const auto& member : ready.asObject()) {
+        members.insert(member.first);
+    }
+    CHECK(members == std::set<std::string>{"about", "mcpToken", "pid", "port", "schema", "sessionId", "token"});
+    {
+        WsClient ws(static_cast<std::uint16_t>(at(ready, "port").asNumber()));
+        REQUIRE(ws.start());
+        const Value capabilities = ws.call(authFrame(at(ready, "token").asString()));
+        REQUIRE(at(capabilities, "ok").asBool());
+        CHECK(capabilities.find("lan") == nullptr);
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
+TEST_CASE("with --lan the ready line gains lan, and the bootstrap code only while no client holds approve",
+          "[engine][launch][lan]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path state = dir.path() / "lan-state";
+    const std::vector<std::string> lanArgs{"--lan", "--lan-state", utf8(state), "--lan-host", "127.0.0.1"};
+    std::string fingerprint;
+    {
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), lanArgs));
+        const Value ready = readyLine(child);
+        const Value& lan = at(ready, "lan");
+        const auto lanPort = static_cast<std::uint16_t>(at(lan, "port").asNumber());
+        CHECK(lanPort != 0);
+        CHECK(lanPort != static_cast<std::uint16_t>(at(ready, "port").asNumber()));
+        fingerprint = at(lan, "fingerprint").asString();
+        CHECK(fingerprint.rfind("sha256:", 0) == 0);
+        const auto& origins = at(lan, "origins").asArray();
+        REQUIRE_FALSE(origins.empty());
+        for (const Value& origin : origins) {
+            INFO(origin.asString());
+            CHECK(origin.asString().rfind("https://", 0) == 0);
+            CHECK(origin.asString().find("127.0.0.1") == std::string::npos);
+        }
+        const std::string code = at(lan, "pairingCode").asString();
+        CHECK(code.size() == 9);
+        CHECK(at(lan, "pairingExpiresInMs").asNumber() > 290000);
+        CHECK(at(lan, "pairingExpiresInMs").asNumber() <= 300000);
+
+        // The listener presents that certificate and pairs with that code.
+        const std::string origin = origins[0].asString();
+        const std::string host = origin.substr(std::string("https://").size());
+        protocol::testing::TlsClient tls;
+        REQUIRE(tls.connect(lanPort));
+        CHECK(tls.peerFingerprint() == fingerprint);
+        const auto paired = tls.http("POST", "/v0/pair", host, {"Content-Type: application/json"},
+                                     jcs::canonicalize(Value(Object{{"code", Value(code)}})));
+        REQUIRE(paired.has_value());
+        INFO(paired->body);
+        CHECK(paired->status == 200);
+        CHECK(at(json::parse(paired->body), "scope").asString() == "approve");
+        CHECK(paired->head.find("content-security-policy:") != std::string::npos);
+        CHECK(stopEngine(child) == 0);
+    }
+    // A client holds approve now: no bootstrap code, the same certificate.
+    PipedProcess again(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), lanArgs));
+    const Value ready = readyLine(again);
+    const Value& lan = at(ready, "lan");
+    CHECK(at(lan, "fingerprint").asString() == fingerprint);
+    CHECK(lan.find("pairingCode") == nullptr);
+    CHECK(lan.find("pairingExpiresInMs") == nullptr);
+    CHECK(stopEngine(again) == 0);
 }
 
 TEST_CASE("a client on the fake device plays, sees an advancing playhead in binary frames, locates and stops",

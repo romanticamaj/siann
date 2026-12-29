@@ -1147,11 +1147,14 @@ test('(28) every protocol method the app names is classified as committing, endi
   const app = path.resolve(__dirname, '..', '..', '..');
   const methods = new Set<string>((JSON.parse(fs.readFileSync(path.join(app, 'test', 'unit', 'fixtures', 'capabilities-full.json'), 'utf8')) as { methods: string[] }).methods);
   const named = new Set<string>();
+  // model/lan-scopes.ts sends nothing: it is the engine's scope table (every method beside the
+  // scope that grants it, m7-lan-mode), which names methods the app never asks for.
+  const TABLES = new Set(['lan-scopes.ts']);
   const walk = (dir: string): void => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(file);
-      else if (/\.tsx?$/.test(entry.name)) for (const match of fs.readFileSync(file, 'utf8').matchAll(/['"`]([a-z_]+\.[a-z_]+)['"`]/g)) if (methods.has(match[1]!)) named.add(match[1]!);
+      else if (/\.tsx?$/.test(entry.name) && !TABLES.has(entry.name)) for (const match of fs.readFileSync(file, 'utf8').matchAll(/['"`]([a-z_]+\.[a-z_]+)['"`]/g)) if (methods.has(match[1]!)) named.add(match[1]!);
     }
   };
   walk(path.join(app, 'src'));

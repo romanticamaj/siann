@@ -58,14 +58,16 @@ import { retryAction } from './shell/ConnectionBanner';
 import type { ShellFeedback } from './shell/Shell';
 import { PanelFlag } from './shell/StatusBar';
 import type { EngineState } from '../main/supervisor';
-import { Profiler } from 'react';
+import { Profiler, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
 import { COMMAND_IDS, CommandRegistry, type CommandId } from './keys/commands';
 import { isTextField, platformOf } from './keys/dispatcher';
 import { createLocaleStore, htmlLang, type Locale, type LocaleStorage, type LocaleStore } from './i18n/locale';
-import { installLocaleStore, translator } from './i18n/t';
+import { installLocaleStore, translator, useT } from './i18n/t';
+import { forgetLanToken, lanEndpoint, lanStart, pairWithEngine, storeLanToken, type TokenStore } from './shell/lan-endpoint';
+import { PairingScreen } from './shell/PairingScreen';
 import { ConnectionPhaseStore } from './model/connection-phase';
 import { EngineStatusStore, type EngineLoad } from './model/engine-status';
 import { GestureController } from './model/gesture-controller';
@@ -284,11 +286,43 @@ const schedule = (fn: () => void, ms: number) => {
 const bridge = window.siann;
 const testHooks = window.siannTest;
 
+// The served UI in a plain https tab (m7-lan-mode; protocol-lan-v0.md, Served
+// UI): with no bridge, the page's own origin and the LAN token kept in its
+// localStorage, or the pairing screen; any other plain tab stays disconnected.
+function tokenStoreOrNull(): TokenStore | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+const tokenStore = tokenStoreOrNull();
+const lan = lanStart(bridge !== undefined, window.location, tokenStore);
+let lanCurrent: EngineEndpoint | null = lan.kind === 'connect' ? lan.endpoint : null;
+// Whether the pairing screen shows, and the refusal it opens with.
+let pairing: { readonly error: string | null } | null = lan.kind === 'pair' ? { error: null } : null;
+const pairingListeners = new Set<() => void>();
+function setPairing(next: { readonly error: string | null } | null): void {
+  pairing = next;
+  for (const listener of pairingListeners) listener();
+}
+
 const client = new SessionClient({
   createSocket: (url) => new WebSocket(url) as unknown as SocketLike,
-  currentEndpoint: () => (bridge ? bridge.engine.current() : Promise.resolve(null)),
+  currentEndpoint: () => (bridge ? bridge.engine.current() : Promise.resolve(lanCurrent)),
   schedule,
-  initialStatus: bridge ? 'connecting' : 'disconnected',
+  initialStatus: bridge || lanCurrent ? 'connecting' : 'disconnected',
+  ...(bridge
+    ? {}
+    : {
+        onAuthRefused: (code: string) => {
+          if (code !== 'invalid_token' || !lanCurrent) return;
+          forgetLanToken(tokenStore);
+          lanCurrent = null;
+          connect(null);
+          setPairing({ error: 'invalid_token' });
+        },
+      }),
   ...(testHooks?.capabilities ? { capabilities: testHooks.capabilities } : {}),
   ...(testHooks?.environment ? { environment: testHooks.environment } : {}),
 });
@@ -547,7 +581,7 @@ const peaks = new PeaksCache({
 });
 
 function connect(next: EngineEndpoint | null): void {
-  const changed = next?.port !== endpoint?.port || next?.token !== endpoint?.token;
+  const changed = next?.port !== endpoint?.port || next?.token !== endpoint?.token || next?.origin !== endpoint?.origin;
   endpoint = next;
   client.connect(next);
   if (changed) peaks.endpointChanged();
@@ -898,6 +932,36 @@ createRoot(container).render(
     app
   ),
 );
+
+function LanPairing() {
+  const t = useT();
+  const shown = useSyncExternalStore(
+    (listener) => {
+      pairingListeners.add(listener);
+      return () => pairingListeners.delete(listener);
+    },
+    () => pairing,
+  );
+  if (!shown) return null;
+  return (
+    <PairingScreen
+      t={t}
+      initialError={shown.error}
+      pair={(code, name) => pairWithEngine((url, init) => fetch(url, { ...init, cache: 'no-store' }), window.location, code, name)}
+      onPaired={(token) => {
+        storeLanToken(tokenStore, token);
+        lanCurrent = lanEndpoint(window.location, token);
+        setPairing(null);
+        connect(lanCurrent);
+      }}
+    />
+  );
+}
+
+if (!bridge && lan.kind !== 'disconnected') {
+  createRoot(document.body.appendChild(document.createElement('div'))).render(<LanPairing />);
+  if (lanCurrent) connect(lanCurrent);
+}
 
 if (bridge) {
   // The shell announces no endpoint only after an engine went away (a failed

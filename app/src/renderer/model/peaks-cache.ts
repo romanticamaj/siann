@@ -10,7 +10,7 @@
 // Framework-free: fetch, the endpoint source and the scheduler are injected.
 
 import { PeaksError, decodePeaks, type PeakPyramid } from './peaks';
-import { SYNC_RETRY_MAX_MS, SYNC_RETRY_MS, type EngineEndpoint } from './session-client';
+import { SYNC_RETRY_MAX_MS, SYNC_RETRY_MS, endpointUrl, type EngineEndpoint } from './session-client';
 
 export interface FetchResponseLike {
   readonly status: number;
@@ -101,7 +101,7 @@ export class PeaksCache {
     const hex = HASH_RE.exec(contentHash)![1]!;
     entry.inFlight = true;
     this.#options
-      .fetch(`http://127.0.0.1:${endpoint.port}/v0/peaks/${hex}`, { headers: { Authorization: `Bearer ${endpoint.token}` } })
+      .fetch(endpointUrl(endpoint, `/v0/peaks/${hex}`, 'http'), { headers: { Authorization: `Bearer ${endpoint.token}` } })
       .then(async (response) => {
         if (response.status === 200) {
           const pyramid = decodePeaks(await response.arrayBuffer());

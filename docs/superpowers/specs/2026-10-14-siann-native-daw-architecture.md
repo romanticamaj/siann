@@ -268,8 +268,8 @@ years. Milestones are designed so that something useful exists at every stage.
   [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
   [--test-midi-script <file>] [--test-device-list <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
-  item 17). `--lan` and its flags open the LAN listener (m7-lan-mode, specified and
-  not built yet: siann-protocol, M7 amendments (m7-lan-mode)); `--host` names the
+  item 17). `--lan` and its flags open the LAN listener (m7-lan-mode:
+  siann-protocol, M7 amendments (m7-lan-mode)); `--host` names the
   loopback listener. `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
   inside the session bundle is a usage error. `--plugin-registry` names the JSON
@@ -4814,8 +4814,15 @@ paragraph and `docs/schemas/protocol-mcp-v0.md`, Transport, change together.
 
 M7 amendments (m7-lan-mode). Decided by Fable, delegated by the maintainer,
 2026-12-29, when the plan phase of `m7-lan-mode` stopped on them; that line covers
-every item below, and the maintainer may overrule any of them before the feature
-lands. They say what "LAN mode" in the Security rules means in v1. The wire details
+every item below, and the maintainer may overrule any of them. `m7-lan-mode` built
+them as written: the LAN listener, its certificate, pairing, client tokens and
+scopes in siann-protocol (`lan_*.cpp`, `tls.cpp`), the flags and the ready line's
+`lan` in siann-engine, the served bundle `app/dist/lan` and the renderer's plain-tab
+fallback with its pairing screen in `app/`. One check is defensive only: no MCP tool
+reaches a `lan.*` method (they are in `kNotMcp`), so an MCP credential's
+`scope_denied` for them is held by a protocol test of the scope check and by the
+parity tests, not by a call through `/v0/mcp`. They say what "LAN mode" in the
+Security rules means in v1. The wire details
 (flags, routes, bodies, codes, the scope of every method) are in
 `docs/schemas/protocol-lan-v0.md`, which this list does not repeat; the TLS library
 is ADR-0020.
@@ -4898,7 +4905,8 @@ is ADR-0020.
    `/` without a credential (it has to load before pairing): `GET` and `HEAD` only,
    a fixed table of content types, no listing, and no path that leaves the directory
    through `..`, an encoding or a link. A request whose `Host` is not one of the
-   certificate's names with the listener's port is 421 (DNS rebinding), and an
+   certificate's names with the listener's port (on port 443 also without it,
+   item 9) is 421 (DNS rebinding), and an
    `Origin` that is not one of those https origins is 403; there is no flag for
    extra origins in v0. The engine sends the content security policy as a header:
    the renderer's policy with `connect-src 'self'` and the engine's own `wss://`
@@ -4912,7 +4920,9 @@ is ADR-0020.
    The screen is built from the shared dialog rules (UI redesign 11.2) and adds no
    token and no CSS rule. The auth reply tells a LAN client its scope, and the
    client hides what the scope denies as it does for a reduced capabilities
-   fixture; the server's check is what holds. A panel that lists, pairs and revokes
+   fixture (it reads the `lan` member of `engine.capabilities`, which repeats the
+   auth reply's, and drops the methods its copy of the scope table does not
+   grant); the server's check is what holds. A panel that lists, pairs and revokes
    devices is not part of `m7-lan-mode`: it needs a mockup first.
 8. Tests. A test that needs TLS lets the engine or the test generate its
    certificate in a temporary directory at run time; no certificate and no key is
@@ -4922,6 +4932,32 @@ is ADR-0020.
    the rate limit run on the injected clock with no sleep. Accepting the
    certificate in a real browser on another device is checked by hand on the
    maintainer's board (the `board` gate).
+9. Tightened at landing (2026-12-29), after the workflow's open finding and a
+   security review of the branch; `docs/schemas/protocol-lan-v0.md` carries each
+   in its section.
+   - Port 443: a browser leaves https's default port out of `Host` and `Origin`,
+     so on 443, and only there, the certificate's names are accepted with and
+     without the port (item 6 said "with the listener's port", which refused
+     every browser on 443).
+   - Revocation holds against what is in flight: the command thread looks the
+     client up for every request (`invalid_token` when it is gone), a removed
+     client's sockets lose their authentication and subscriptions before the
+     close completes, and a token accepted while its client is being revoked
+     gets no connection.
+   - A pairing code does not outlive the LAN client that made it.
+   - The TLS listener bounds a request before reading it: 8 KiB of request line
+     and headers, 1 KiB of `Content-Length`, and a body for `POST /v0/pair` only.
+   - `--lan-state` is compared with the session bundle after both are resolved
+     (links, case on Windows and macOS, the same directory under another name),
+     and a path that cannot be resolved (a link without a target, `..` after a
+     missing name) is refused. The resolved path is the one used, and the
+     directory is compared again once it exists, before the key is written.
+   - Before authentication a LAN WebSocket has 10 s to send a valid auth frame,
+     and at most 8 are unauthenticated at a time (1008 for the socket past its
+     deadline and for the ninth), so a peer that is not paired cannot hold the
+     listener's 32 connections. The deadline runs on the server's steady clock
+     and is checked when a socket opens, when its frame arrives, where it is
+     registered, and on every pump.
 
 Protocol v0 (decided 2026-11-04 with m3-protocol-server; refines the rules above,
 contradicts none of them):
@@ -4983,7 +5019,12 @@ contradicts none of them):
    command thread checks `sessionId` again before the cache, for a request queued
    before a `session.open` in the same pump: it is `session_mismatch`, not cached,
    and never answered from the cache. The MCP `scope_denied` is checked there too
-   and is not cached either.
+   and is not cached either. (m7-lan-mode) The cache is keyed by the pair
+   (credential, `requestId`), where the credential is the UI token, the MCP token
+   or one LAN `clientId`: a request with the same `requestId` from another
+   credential is a new request and is never answered from another credential's
+   entry, so a cached result meant for its caller only (`lan.pairing_start`'s code)
+   reaches no one else.
 6. Plain HTTP requests need `Authorization: Bearer <token>` (401 otherwise). The
    routes so far are `GET /v0/health` returning `200 {"ok":true}` and, with
    m5-timeline, `GET /v0/peaks/<sha256 hex>` (item 23); everything else is 404.
@@ -7119,8 +7160,10 @@ Not used: Taskflow (allocates at runtime).
     `siann_fuzz_ws_request` (a sequence of JSON requests over the WebSocket),
     `siann_fuzz_meter_frame` and `siann_fuzz_loudness_frame` (the binary frame
     decoders of `realtime_channel.hpp`), `siann_fuzz_mcp_http` (the
-    `POST /v0/mcp` body through the adapter) and `siann_fuzz_command_json`
-    (command and plan JSON parsed and validated). Each runs for the same fixed
+    `POST /v0/mcp` body through the adapter), `siann_fuzz_command_json`
+    (command and plan JSON parsed and validated), and, from m7-lan-mode,
+    `siann_fuzz_lan_static_path` (the LAN listener's served-UI path parser) and
+    `siann_fuzz_lan_pair_body` (the `POST /v0/pair` body). Each runs for the same fixed
     `-max_total_time` from its committed corpus, `native/fuzz/corpus/<target>/`
     (generated from the protocol fixtures and the plan fixtures by
     `scripts/generate-fuzz-corpus.js`), and any `crash-*`, `leak-*`,
@@ -7161,7 +7204,7 @@ Test layers:
 | Stress | fake device driving callbacks at small buffers; deadline-miss counting; rapid graph swaps; queue overflow; device hot-unplug; disk full; sample-rate mismatch |
 | PDC | null tests across direct, send, aux, sidechain; latency change during playback |
 | Parity | offline vs realtime null test (through the same SRC when SRC is active); single vs multi-thread bit-identical (when threading exists) |
-| Fuzz | protocol input and command JSON: `siann_fuzz_protocol_frame`, `siann_fuzz_ws_request`, `siann_fuzz_meter_frame`, `siann_fuzz_loudness_frame`, `siann_fuzz_mcp_http`, `siann_fuzz_command_json` (libFuzzer nightly); the same harnesses as the seeded `fuzz_smoke_test` ctest in every native build. The media decoders (WAV, FLAC) are not fuzzed yet |
+| Fuzz | protocol input and command JSON: `siann_fuzz_protocol_frame`, `siann_fuzz_ws_request`, `siann_fuzz_meter_frame`, `siann_fuzz_loudness_frame`, `siann_fuzz_mcp_http`, `siann_fuzz_command_json`, `siann_fuzz_lan_static_path`, `siann_fuzz_lan_pair_body` (libFuzzer nightly); the same harnesses as the seeded `fuzz_smoke_test` ctest in every native build. The media decoders (WAV, FLAC) are not fuzzed yet |
 | Plugin (L3) | a built-in hostile test plugin (`siann_hostile_plugin`: allocates, throws, changes latency, sleeps, calls back into the host, crashes on a parameter; outcomes under "siann-host: two targets, one interface", Hostile test plugin) plus pluginval-checked real plugins (VST3 and AU at strictness 5; pluginval is JUCE-based and checks no CLAP; `siann_test_plugin` in CI, the compatibility set on maintainer runs) |
 | Recovery | kill the engine at random points during recording and editing; verify recovery criteria |
 | L4 manual | DAWproject into Cubase / Studio One / Bitwig; recorded per release |
