@@ -275,8 +275,21 @@ test('no devtools and no reload: the menu, the preference and the keys', async (
 });
 
 test('window.open is denied, and navigation stays under siann://app/', async () => {
+  // An https link is handed to the user's browser (m5c-ui-feedback-window: the source link) and
+  // nothing else is; the hand-over is recorded here in place of a browser being started, which on
+  // the Linux runner kept the app from closing.
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { __opened: string[] };
+    g.__opened = [];
+    (shell as unknown as { openExternal: (url: string) => Promise<void> }).openExternal = async (url) => {
+      g.__opened.push(url);
+    };
+  });
   expect(await page.evaluate(() => window.open('https://example.com') === null)).toBe(true);
+  expect(await page.evaluate(() => window.open('file:///etc/passwd') === null)).toBe(true);
+  expect(await page.evaluate(() => window.open('http://example.com') === null)).toBe(true);
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)).toEqual(['https://example.com/']);
 
   // Record what the main process is asked to navigate to.
   await app.evaluate(({ BrowserWindow }) => {
