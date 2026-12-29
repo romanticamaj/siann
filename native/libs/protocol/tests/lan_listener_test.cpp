@@ -142,3 +142,92 @@ TEST_CASE("the LAN auth reply and engine.capabilities name the client and its sc
     CHECK(at(at(capabilities, "lan"), "scope").asString() == "approve");
     CHECK(at(at(capabilities, "features"), "lan").asBool());
 }
+
+// Port 443 (protocol-lan-v0.md, The LAN listener): a browser leaves https's
+// default port out of Host and Origin, so on 443, and only there, the names
+// are accepted without it.
+
+namespace {
+
+int hostStatus(LanFixture& f, const std::string& host) {
+    return f.lanTransport.http(HttpRequest{"GET", "/", Headers{{"host", host}}, {}}).status;
+}
+
+int originStatus(LanFixture& f, const std::string& host, const std::string& origin) {
+    return f.lanTransport.http(HttpRequest{"GET", "/", Headers{{"host", host}, {"origin", origin}}, {}}).status;
+}
+
+}  // namespace
+
+TEST_CASE("on port 443 a Host without the port and one with :443 are both served", "[lan][port443]") {
+    LanFixture f(LanOnPort{443});
+    REQUIRE(f.server.lanReady()->port == 443);
+    for (const char* host : {"studio-pc", "studio-pc:443", "STUDIO-PC", "Studio-PC:443", "studio-pc.local",
+                             "studio-pc.local:443", "192.168.1.20", "192.168.1.20:443"}) {
+        INFO(host);
+        // Past the Host check: no --ui-dir, so the route's own 404.
+        CHECK(hostStatus(f, host) == 404);
+        CHECK(f.lanTransport.connect(Headers{{"host", host}}).connection.has_value());
+    }
+    for (const char* host : {"studio-pc:40443", "studio-pc:80", "studio-pc:4430", "studio-pc:", "studio-pc:443:443",
+                             "evil.example", "evil.example:443", "127.0.0.1", "localhost", ""}) {
+        INFO(host);
+        CHECK(hostStatus(f, host) == 421);
+        const auto upgrade = f.lanTransport.connect(Headers{{"host", host}});
+        CHECK_FALSE(upgrade.connection.has_value());
+        CHECK(upgrade.rejection.status == 421);
+    }
+    // The policy names the socket's origin as the browser wrote the host.
+    const HttpResponse bare = f.lanTransport.http(HttpRequest{"GET", "/", Headers{{"host", "studio-pc"}}, {}});
+    CHECK(bare.headers.at("Content-Security-Policy").find("connect-src 'self' wss://studio-pc;") != std::string::npos);
+}
+
+TEST_CASE("on port 443 an Origin without the port and one with :443 are both allowed", "[lan][port443]") {
+    LanFixture f(LanOnPort{443});
+    for (const char* origin : {"https://studio-pc", "https://studio-pc:443", "https://STUDIO-PC",
+                               "https://studio-pc.local", "https://192.168.1.20", "https://192.168.1.20:443"}) {
+        INFO(origin);
+        CHECK(originStatus(f, "studio-pc", origin) == 404);
+        CHECK(f.lanTransport.connect(Headers{{"host", "studio-pc"}, {"origin", origin}}).connection.has_value());
+    }
+    for (const char* origin : {"http://studio-pc", "https://studio-pc:40443", "https://studio-pc:4430",
+                               "https://studio-pc:", "https://evil.example", "https://evil.example:443", "studio-pc",
+                               "null"}) {
+        INFO(origin);
+        CHECK(originStatus(f, "studio-pc", origin) == 403);
+        const auto upgrade = f.lanTransport.connect(Headers{{"host", "studio-pc"}, {"origin", origin}});
+        CHECK_FALSE(upgrade.connection.has_value());
+        CHECK(upgrade.rejection.status == 403);
+    }
+    // A browser on 443 pairs and connects with the headers it really sends.
+    const Headers browser{{"host", "studio-pc"}, {"origin", "https://studio-pc"}};
+    const HttpResponse paired =
+        f.lanHttp("POST", "/v0/pair", canonical(Value(Object{{"code", Value(f.bootstrapCode())}})), browser);
+    INFO(paired.body);
+    REQUIRE(paired.status == 200);
+    const std::string token = at(siann::json::parse(paired.body), "token").asString();
+    auto upgrade = f.lanTransport.connect(browser);
+    REQUIRE(upgrade.connection.has_value());
+    f.lanTransport.deliver(*upgrade.connection, f.lanAuthFrame(token));
+    CHECK(at(replyOf(f.lanTransport, *upgrade.connection), "ok").asBool());
+}
+
+TEST_CASE("on a port other than 443 a Host or an Origin without the port is refused", "[lan][port443]") {
+    LanFixture f;  // 40443
+    for (const char* host : {"studio-pc", "studio-pc:443", "studio-pc.local", "192.168.1.20"}) {
+        INFO(host);
+        CHECK(hostStatus(f, host) == 421);
+        const auto upgrade = f.lanTransport.connect(Headers{{"host", host}});
+        CHECK_FALSE(upgrade.connection.has_value());
+        CHECK(upgrade.rejection.status == 421);
+    }
+    for (const char* origin : {"https://studio-pc", "https://studio-pc:443", "https://192.168.1.20"}) {
+        INFO(origin);
+        CHECK(originStatus(f, kLanHost, origin) == 403);
+        const auto upgrade = f.lanTransport.connect(Headers{{"host", kLanHost}, {"origin", origin}});
+        CHECK_FALSE(upgrade.connection.has_value());
+        CHECK(upgrade.rejection.status == 403);
+    }
+    CHECK(hostStatus(f, kLanHost) == 404);
+    CHECK(originStatus(f, kLanHost, kLanOrigin) == 404);
+}

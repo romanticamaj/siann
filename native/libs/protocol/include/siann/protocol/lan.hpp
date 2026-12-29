@@ -113,6 +113,10 @@ struct LanOptions {
     std::function<LanIdentity()> identity;
     // Pairing codes and client tokens; empty: psaRandomSource().
     RandomSource random;
+    // Tests: runs on the transport thread each time a client token was accepted
+    // on a WebSocket, before its connection is registered: the window a
+    // revocation can fall in. Empty in the product.
+    std::function<void()> authenticated;
 };
 
 // What the ready line's lan member carries (protocol-lan-v0.md, Opt-in).

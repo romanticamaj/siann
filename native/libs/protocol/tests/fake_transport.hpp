@@ -79,8 +79,41 @@ public:
             if (it == connections_.end() || it->second.closed) {
                 return;
             }
-            it->second.closed = true;
             it->second.closeCode = code;
+            if (holdCloses_) {
+                // As a real socket: the close is asked for, and the peer's frames
+                // still arrive until finishClose().
+                it->second.closing = true;
+                return;
+            }
+            it->second.closed = true;
+        }
+        if (handlers_.onClose) {
+            handlers_.onClose(connection);
+        }
+    }
+
+    // From here on close() only asks: the connection stays open, frames still
+    // pass both ways and onClose waits for finishClose(), as on a socket whose
+    // close handshake has not finished (IxTransport::close returns at once).
+    void holdCloses() noexcept { holdCloses_ = true; }
+
+    // True once the server asked to close the connection (held or done).
+    bool closing(ConnectionId connection) const {
+        std::lock_guard lock(mutex_);
+        const Connection& found = connections_.at(connection);
+        return found.closing || found.closed;
+    }
+
+    // The held close completes.
+    void finishClose(ConnectionId connection) {
+        {
+            std::lock_guard lock(mutex_);
+            auto it = connections_.find(connection);
+            if (it == connections_.end() || it->second.closed) {
+                return;
+            }
+            it->second.closed = true;
         }
         if (handlers_.onClose) {
             handlers_.onClose(connection);
@@ -180,6 +213,7 @@ private:
         std::vector<std::string> binary;
         std::size_t buffered = 0;
         bool closed = false;
+        bool closing = false;  // close() was called while closes are held
         int closeCode = 0;
     };
 
@@ -192,6 +226,7 @@ private:
     std::string host_;
     std::optional<TlsListenOptions> tls_;
     bool refuseListen_ = false;
+    bool holdCloses_ = false;
 };
 
 }  // namespace siann::protocol::testing

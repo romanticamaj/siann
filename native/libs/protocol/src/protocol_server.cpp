@@ -1392,6 +1392,15 @@ struct ProtocolServer::Impl {
                             {"scope", Value(std::string(lanScopeName(client.scope)))}});
     }
 
+    // A transport thread: the paired client of a WebSocket auth frame's token.
+    std::optional<LanCredential> lanSocketCredential(const std::string& presented) {
+        std::optional<LanCredential> client = lanCredential(presented);
+        if (client && lan->options.authenticated) {
+            lan->options.authenticated();
+        }
+        return client;
+    }
+
     // Any thread: the paired client of a presented token.
     std::optional<LanCredential> lanCredential(const std::string& presented) {
         if (!lan) {
@@ -1690,8 +1699,8 @@ struct ProtocolServer::Impl {
             return;
         }
         const Value* given = stringMember(*parsed, "token");
-        const std::optional<LanCredential> client = given != nullptr && onLan ? lanCredential(given->asString())
-                                                                              : std::nullopt;
+        const std::optional<LanCredential> client =
+            given != nullptr && onLan ? lanSocketCredential(given->asString()) : std::nullopt;
         const bool valid = given != nullptr && (onLan ? client.has_value() : sameSecret(given->asString(), token));
         if (!valid) {
             transport.close(connection, kClosePolicy, "invalid_token");
@@ -1750,7 +1759,7 @@ struct ProtocolServer::Impl {
             // Credentials are per listener (m7-lan-mode): the LAN listener takes
             // paired client tokens only, the loopback listener the UI token only.
             const std::optional<LanCredential> lanClient =
-                given != nullptr && state.lan ? lanCredential(given->asString()) : std::nullopt;
+                given != nullptr && state.lan ? lanSocketCredential(given->asString()) : std::nullopt;
             const bool valid =
                 given != nullptr && (state.lan ? lanClient.has_value() : sameSecret(given->asString(), token));
             if (!valid) {

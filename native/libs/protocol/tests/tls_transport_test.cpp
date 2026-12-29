@@ -9,6 +9,7 @@
 #include <chrono>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -70,6 +71,7 @@ struct EchoServer {
             {
                 std::lock_guard lock(mutex);
                 remoteAddresses.push_back(request.remoteAddress);
+                requests.push_back(request);
             }
             if (request.path == "/v0/health") {
                 return HttpResponse{200, "application/json", R"({"ok":true})", {}};
@@ -90,7 +92,20 @@ struct EchoServer {
     std::uint16_t port = 0;
     std::mutex mutex;
     std::vector<std::string> remoteAddresses;
+    std::vector<HttpRequest> requests;  // every plain HTTP request the handler saw
+
+    std::vector<HttpRequest> seen() {
+        std::lock_guard lock(mutex);
+        return requests;
+    }
 };
+
+// One request written as it is, on a new connection.
+std::optional<TlsClient::Response> sendRaw(EchoServer& server, const std::string& request) {
+    TlsClient client;
+    REQUIRE(client.connect(server.port));
+    return client.exchange(request);
+}
 
 }  // namespace
 
@@ -185,4 +200,102 @@ TEST_CASE("a silent peer does not delay the next TLS connection", "[tls]") {
     CHECK(response->status == 200);
     // Well under the 10 s handshake deadline the silent peer holds.
     CHECK(took < std::chrono::seconds(5));
+}
+
+// The request limits of the TLS listener (protocol-lan-v0.md, The LAN listener;
+// security review of m7-lan-mode): the head is bounded, a Content-Length over
+// 1 KiB is refused from the head alone, and a body is read for POST /v0/pair only.
+
+TEST_CASE("a Content-Length over 1 KiB is 413 on the TLS listener before any body byte is read", "[tls][limits]") {
+    EchoServer server;
+    for (const char* length : {"1025", "4096", "2147483647", "4294967296", "99999999999999999999999999"}) {
+        INFO(length);
+        // The head only: a server that waited for the body would answer nothing.
+        const auto response =
+            sendRaw(server, std::string("POST /v0/pair HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                                         "Content-Length: ") + length + "\r\n\r\n");
+        REQUIRE(response.has_value());
+        CHECK(response->status == 413);
+        CHECK(response->head.find("connection: close") != std::string::npos);
+    }
+    // Whatever the route and the method.
+    const auto other = sendRaw(server, "GET /v0/health HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1025\r\n\r\n");
+    REQUIRE(other.has_value());
+    CHECK(other->status == 413);
+    CHECK(server.seen().empty());
+}
+
+TEST_CASE("the TLS listener reads a body for POST /v0/pair only, up to 1 KiB", "[tls][limits]") {
+    EchoServer server;
+    const std::string body(1024, 'x');
+    {
+        TlsClient client;
+        REQUIRE(client.connect(server.port));
+        const auto response = client.http("POST", "/v0/pair", "localhost", {}, body);
+        REQUIRE(response.has_value());
+        CHECK(response->status == 404);  // the echo server has no such route; it saw the request
+    }
+    // Another route or another method: answered from the head, the body never read
+    // (none is sent here, so a server that waited for it would answer nothing).
+    const auto health = sendRaw(server, "POST /v0/health HTTP/1.1\r\nHost: localhost\r\nContent-Length: 512\r\n\r\n");
+    REQUIRE(health.has_value());
+    CHECK(health->status == 200);
+    const auto get = sendRaw(server, "GET /v0/pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: 16\r\n\r\n");
+    REQUIRE(get.has_value());
+    CHECK(get->status == 404);
+
+    const auto seen = server.seen();
+    REQUIRE(seen.size() == 3);
+    CHECK(seen[0].method == "POST");
+    CHECK(seen[0].path == "/v0/pair");
+    CHECK(seen[0].body == body);
+    CHECK(seen[1].path == "/v0/health");
+    CHECK(seen[1].body.empty());
+    CHECK(seen[2].method == "GET");
+    CHECK(seen[2].body.empty());
+}
+
+TEST_CASE("a request head over 8 KiB is 431 on the TLS listener", "[tls][limits]") {
+    EchoServer server;
+    // Many headers, each short enough for any line limit.
+    std::string many = "GET /v0/health HTTP/1.1\r\nHost: localhost\r\n";
+    for (int i = 0; i < 20; ++i) {
+        many += "X-Filler-" + std::to_string(i) + ": " + std::string(500, 'a') + "\r\n";
+    }
+    const auto headers = sendRaw(server, many + "\r\n");
+    REQUIRE(headers.has_value());
+    CHECK(headers->status == 431);
+    // One long request line.
+    const auto line = sendRaw(server, "GET /" + std::string(9000, 'a') + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    REQUIRE(line.has_value());
+    CHECK(line->status == 431);
+    CHECK(server.seen().empty());
+
+    // Just under the limit is served.
+    std::string under = "GET /v0/health HTTP/1.1\r\nHost: localhost\r\n";
+    for (int i = 0; i < 14; ++i) {
+        under += "X-Filler-" + std::to_string(i) + ": " + std::string(500, 'a') + "\r\n";
+    }
+    const auto served = sendRaw(server, under + "\r\n");
+    REQUIRE(served.has_value());
+    CHECK(served->status == 200);
+}
+
+TEST_CASE("a malformed head is 400 on the TLS listener", "[tls][limits]") {
+    EchoServer server;
+    for (const char* head : {
+             "POST /v0/pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: 12\r\nContent-Length: 13\r\n\r\n",
+             "POST /v0/pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: -1\r\n\r\n",
+             "POST /v0/pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1e2\r\n\r\n",
+             "POST /v0/pair HTTP/1.1\r\nHost: localhost\r\nContent-Length:\r\n\r\n",
+             "POST /v0/pair HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n",
+             "GET\r\nHost: localhost\r\n\r\n",
+             "GET /v0/health HTTP/1.1\r\nno colon here\r\n\r\n",
+         }) {
+        INFO(head);
+        const auto response = sendRaw(server, head);
+        REQUIRE(response.has_value());
+        CHECK(response->status == 400);
+    }
+    CHECK(server.seen().empty());
 }

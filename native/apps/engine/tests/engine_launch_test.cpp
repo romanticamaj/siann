@@ -651,6 +651,104 @@ TEST_CASE("the LAN flags without --lan, --lan without --lan-state and a state in
     CHECK_FALSE(fs::exists(dir.path() / "lan"));
 }
 
+namespace {
+
+// A directory link at `link` to `target`: a symbolic link, or on Windows, where
+// that needs a privilege, a junction. false when the OS makes neither.
+bool makeDirectoryLink(const fs::path& target, const fs::path& link) {
+    std::error_code ec;
+    fs::create_directory_symlink(target, link, ec);
+    if (!ec) {
+        return true;
+    }
+#if defined(_WIN32)
+    const std::wstring command = L"mklink /J \"" + link.wstring() + L"\" \"" + target.wstring() + L"\" >NUL 2>&1";
+    if (_wsystem(command.c_str()) == 0) {
+        return fs::symlink_status(link, ec).type() != fs::file_type::not_found;
+    }
+#endif
+    return false;
+}
+
+// Launches with --lan-state `state` and expects the usage error; an engine that
+// started instead ends at its stdin's EOF, so a missing refusal fails, not hangs.
+void expectLanStateRefused(const fs::path& bundle, const fs::path& state) {
+    INFO("--lan-state " << utf8(state));
+    PipedProcess child(SIANN_ENGINE_EXE, {"--session", utf8(bundle), "--port", "0", "--lan", "--lan-state",
+                                          utf8(state), "--lan-host", "127.0.0.1"});
+    child.closeStdin();
+    CHECK(child.wait() == 1);
+    CHECK(child.stdoutText().empty());
+    CHECK(errorCode(child) == "usage");
+}
+
+bool holdsLanState(const fs::path& dir) {
+    std::error_code ec;
+    return fs::exists(dir / "cert.pem", ec) || fs::exists(dir / "key.pem", ec) || fs::exists(dir / "clients.json", ec);
+}
+
+}  // namespace
+
+// The --lan-state check resolves both paths (security review of m7-lan-mode):
+// a name that differs only in case, and a link into the bundle, are the bundle.
+TEST_CASE("a --lan-state that names the bundle in another case is a usage error", "[engine][launch][lan]") {
+#if defined(_WIN32) || defined(__APPLE__)
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    SECTION("before the bundle exists") {
+        expectLanStateRefused(bundle, dir.path() / "SONG.SIANN" / "lan");
+        expectLanStateRefused(bundle, dir.path() / "song.siann");
+        CHECK_FALSE(fs::exists(bundle));
+    }
+    SECTION("on an existing bundle") {
+        {
+            PipedProcess first(SIANN_ENGINE_EXE, launchArgs(bundle));
+            REQUIRE(first.firstLine().has_value());
+        }
+        expectLanStateRefused(bundle, dir.path() / "SONG.SIANN" / "lan");
+        expectLanStateRefused(bundle, dir.path() / "song.SIANN" / "media" / ".." / "lan");
+        CHECK_FALSE(fs::exists(bundle / "lan"));
+        CHECK_FALSE(holdsLanState(bundle));
+    }
+#else
+    SKIP("names that differ in case are different directories on this file system");
+#endif
+}
+
+TEST_CASE("a --lan-state reached through a link into the bundle is a usage error", "[engine][launch][lan]") {
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    {
+        PipedProcess first(SIANN_ENGINE_EXE, launchArgs(bundle));
+        REQUIRE(first.firstLine().has_value());
+    }
+    fs::create_directories(bundle / "inner");
+    const fs::path toBundle = dir.path() / "to-bundle";
+    const fs::path toInner = dir.path() / "to-inner";
+    if (!makeDirectoryLink(bundle, toBundle) || !makeDirectoryLink(bundle / "inner", toInner)) {
+        // Test matrix 3: no symbolic link and no junction on this machine.
+        SKIP("the OS refused to create a directory link");
+    }
+    expectLanStateRefused(bundle, toBundle);
+    expectLanStateRefused(bundle, toBundle / "lan");
+    expectLanStateRefused(bundle, toInner);
+    expectLanStateRefused(bundle, toInner / "lan" / "state");
+    CHECK_FALSE(fs::exists(bundle / "lan"));
+    CHECK_FALSE(fs::exists(bundle / "inner" / "lan"));
+    CHECK_FALSE(holdsLanState(bundle));
+    CHECK_FALSE(holdsLanState(bundle / "inner"));
+
+    // A link whose target is gone cannot be resolved: refused, not followed later.
+    std::error_code ec;
+    fs::remove_all(bundle / "inner", ec);
+    expectLanStateRefused(bundle, toInner / "lan");
+    CHECK_FALSE(fs::exists(bundle / "inner"));
+
+    // The links go before the directory does, so nothing is removed through one.
+    fs::remove(toBundle, ec);
+    fs::remove(toInner, ec);
+}
+
 TEST_CASE("without --lan the ready line has exactly its members of today", "[engine][launch][lan]") {
     ix::initNetSystem();
     TempDir dir;

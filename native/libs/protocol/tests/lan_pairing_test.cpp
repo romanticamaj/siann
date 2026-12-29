@@ -194,3 +194,64 @@ TEST_CASE("a seventeenth client is lan_client_limit and leaves the code unused",
     const Value refused = f.call(ui, "lan.pairing_start", Value(Object{{"scope", Value("read_only")}}));
     CHECK(errorCode(refused) == "lan_client_limit");
 }
+
+// A code does not outlive the client that made it (security review of
+// m7-lan-mode): revoking or expiring its maker voids it.
+
+TEST_CASE("a code made by a LAN client is pairing_failed once that client is revoked", "[lan][pairing][revoke]") {
+    LanFixture f;
+    const ConnectionId ui = f.authed();
+    const PairedClient admin = f.pair(f.bootstrapCode());
+    const ConnectionId socket = f.lanAuthed(admin.token);
+    const std::string code =
+        at(f.lanOk(socket, "lan.pairing_start", Value(Object{{"scope", Value("approve")}})), "code").asString();
+    const Value target(Object{{"clientId", Value(admin.clientId)}});
+
+    SECTION("revoked from the UI") {
+        f.ok(ui, "lan.revoke", target);
+    }
+    SECTION("revoking itself") {
+        f.lanTransport.deliver(socket, f.request("self", "lan.revoke", target));
+        f.server.pump();
+    }
+    const HttpResponse response = f.pairRaw(code);
+    CHECK(response.status == 403);
+    CHECK(errorCode(siann::json::parse(response.body)) == "pairing_failed");
+    CHECK(at(f.ok(ui, "lan.clients"), "clients").asArray().empty());
+}
+
+TEST_CASE("a code made by a LAN client is pairing_failed once that client's token expired", "[lan][pairing][revoke]") {
+    LanFixture f;
+    const PairedClient admin = f.pair(f.bootstrapCode());
+    const ConnectionId socket = f.lanAuthed(admin.token);
+    // 100 seconds before its 90 idle days are over the client makes a code ...
+    f.world->advance(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::hours(24 * 90)) -
+                     std::chrono::seconds(100));
+    const std::string code =
+        at(f.lanOk(socket, "lan.pairing_start", Value(Object{{"scope", Value("approve")}})), "code").asString();
+    // ... and 150 seconds later the code is still young, and its maker is gone.
+    f.world->advance(std::chrono::seconds(150));
+    const HttpResponse response = f.pairRaw(code);
+    CHECK(response.status == 403);
+    CHECK(errorCode(siann::json::parse(response.body)) == "pairing_failed");
+    const ConnectionId ui = f.authed();
+    CHECK(at(f.ok(ui, "lan.clients"), "clients").asArray().empty());
+}
+
+TEST_CASE("revoking a client leaves the UI's code and another client's code alone", "[lan][pairing][revoke]") {
+    LanFixture f;
+    const ConnectionId ui = f.authed();
+    const PairedClient admin = f.pair(f.bootstrapCode());
+    const ConnectionId socket = f.lanAuthed(admin.token);
+    const PairedClient first = f.pairScope("read_only");
+    const PairedClient second = f.pairScope("read_only");
+
+    const std::string fromUi = f.codeFor("operate");
+    f.ok(ui, "lan.revoke", Value(Object{{"clientId", Value(first.clientId)}}));
+    CHECK(f.pair(fromUi).scope == "operate");
+
+    const std::string fromAdmin =
+        at(f.lanOk(socket, "lan.pairing_start", Value(Object{{"scope", Value("read_only")}})), "code").asString();
+    f.ok(ui, "lan.revoke", Value(Object{{"clientId", Value(second.clientId)}}));
+    CHECK(f.pair(fromAdmin).scope == "read_only");
+}

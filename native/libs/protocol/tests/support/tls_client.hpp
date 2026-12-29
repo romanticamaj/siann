@@ -140,6 +140,12 @@ public:
             request += "Content-Length: " + std::to_string(body.size()) + "\r\n";
         }
         request += "\r\n" + body;
+        return exchange(request);
+    }
+
+    // Writes `request` as it is (a head with no body behind it, say) and reads
+    // one response; nullopt when the server closes without answering.
+    std::optional<Response> exchange(std::string_view request) {
         write(request);
         if (!readUntil("\r\n\r\n")) {
             return std::nullopt;

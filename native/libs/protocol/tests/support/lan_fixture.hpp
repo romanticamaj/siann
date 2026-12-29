@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <random>
@@ -66,11 +67,18 @@ struct LanPorts {
     RecordPort* record = nullptr;
 };
 
+// The port the LAN listener is asked for (0: the fake transport's 40443).
+struct LanOnPort {
+    std::uint16_t port = 0;
+};
+
 struct LanRig {
-    LanRig(std::shared_ptr<LanWorld> shared, std::filesystem::path state, LanPorts enginePorts = {})
+    LanRig(std::shared_ptr<LanWorld> shared, std::filesystem::path state, LanPorts enginePorts = {},
+           std::uint16_t port = 0)
         : world(shared ? std::move(shared) : std::make_shared<LanWorld>()),
           stateDir(state.empty() ? owned.emplace().path() : std::move(state)),
-          ports(enginePorts) {}
+          ports(enginePorts),
+          lanPort(port) {}
 
     ServerOptions options(bool forgetClients = false, std::optional<std::filesystem::path> uiDir = std::nullopt) {
         ServerOptions out = manualOptions();
@@ -81,6 +89,7 @@ struct LanRig {
         LanOptions lan;
         lan.transport = &lanTransport;
         lan.stateDir = stateDir;
+        lan.port = lanPort;
         lan.uiDir = std::move(uiDir);
         lan.forgetClients = forgetClients;
         lan.wallClock = [w] { return w->wall; };
@@ -88,6 +97,14 @@ struct LanRig {
         lan.random = [w](std::uint8_t* bytes, std::size_t size) {
             for (std::size_t i = 0; i < size; ++i) {
                 bytes[i] = static_cast<std::uint8_t>(w->random() & 0xFF);
+            }
+        };
+        // The rig outlives its server, and is never moved.
+        lan.authenticated = [this] {
+            if (onAuthenticated) {
+                // Once: what it does may authenticate a connection itself.
+                const std::function<void()> once = std::exchange(onAuthenticated, nullptr);
+                once();
             }
         };
         out.lan = std::move(lan);
@@ -98,6 +115,10 @@ struct LanRig {
     std::shared_ptr<LanWorld> world;
     std::filesystem::path stateDir;
     LanPorts ports;
+    std::uint16_t lanPort = 0;
+    // Runs once, on the next LAN token that authenticates, after the token was
+    // accepted and before its connection is registered (LanOptions::authenticated).
+    std::function<void()> onAuthenticated;
     FakeTransport lanTransport;
 };
 
@@ -117,6 +138,10 @@ struct LanFixture : SessionHolder, LanRig, Harness {
     // A LAN server over the engine's transport and record ports.
     explicit LanFixture(LanPorts enginePorts)
         : SessionHolder(), LanRig(nullptr, {}, enginePorts), Harness(session, options()) {}
+
+    // A LAN server whose listener is bound to `port` (443: https's default).
+    explicit LanFixture(LanOnPort port)
+        : SessionHolder(), LanRig(nullptr, {}, {}, port.port), Harness(session, options()) {}
 
     const command::Revision& head() { return server.session().history().head(); }
 
