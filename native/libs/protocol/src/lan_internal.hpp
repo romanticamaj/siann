@@ -13,6 +13,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -110,6 +111,19 @@ private:
 
 inline constexpr std::size_t kMaxLanClients = 16;
 inline constexpr std::chrono::hours kLanTokenIdle{90 * 24};
+// While clients.json is behind the clients in memory, the server tries the
+// write again at most this often (protocol-lan-v0.md, Client tokens).
+inline constexpr std::chrono::seconds kLanStateRetry{1};
+
+// Replaces clients.json with `data`; throws when it cannot. writePrivateFile in
+// the product; a test injects one that fails, as a full disk does.
+using StateWriter = std::function<void(const std::filesystem::path& file, std::string_view data)>;
+
+// A new client could not be written to clients.json: it is not paired.
+class LanStateError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 struct LanClient {
     std::string clientId;  // "lan_<16 hex>"
@@ -124,19 +138,22 @@ struct LanClient {
 // safe from any thread.
 class LanClients {
 public:
-    LanClients(std::filesystem::path file, WallClock clock, RandomSource random);
+    LanClients(std::filesystem::path file, WallClock clock, RandomSource random, StateWriter writer = {});
 
     // Reads the file (absent: no clients) and drops the expired clients. A file
-    // that does not parse is LanLaunchError lan_state_unusable.
+    // that does not parse, or that cannot be written without the clients that
+    // expired, is LanLaunchError lan_state_unusable: the launch fails closed.
     void load();
-    // Removes every client (--lan-forget-clients) and writes the file.
+    // Removes every client (--lan-forget-clients) and writes the file;
+    // LanLaunchError lan_state_unusable when it cannot be written.
     void forgetAll();
 
     struct Paired {
         LanClient client;
         std::string token;  // shown this once
     };
-    // nullopt when kMaxLanClients are paired.
+    // nullopt when kMaxLanClients are paired. A client that cannot be written
+    // to the file is not paired: LanStateError, and nothing changed.
     std::optional<Paired> add(LanScope scope, std::string name);
 
     // The client of a presented token, found by its hash and compared in
@@ -145,7 +162,22 @@ public:
     std::optional<LanClient> authenticate(std::string_view token);
     // The client of an id, if it is still paired and not expired.
     std::optional<LanClient> find(std::string_view clientId);
-    bool revoke(std::string_view clientId);
+    struct Revocation {
+        // The id named a paired client, or one removed since the file was last
+        // written: it is denied from here on, whatever `durable` says.
+        bool removed = false;
+        // clients.json holds the removal. false: the write failed, and a restart
+        // before a later write succeeds would read the client back.
+        bool durable = true;
+    };
+    // Removes the client in memory first, then writes the file. Never throws
+    // for a failed write: the removal stands and `durable` is false. An id that
+    // is no longer paired still retries a write that is behind.
+    Revocation revoke(std::string_view clientId);
+    // True while clients.json is behind the clients in memory (a write failed).
+    bool dirty();
+    // Writes the file when it is behind; true when it is not behind afterwards.
+    bool flush();
     // The clients after expiring the idle ones, in pairing order.
     std::vector<LanClient> list();
     std::size_t size();
@@ -156,14 +188,24 @@ public:
 
 private:
     void expireLocked();
-    void saveLocked();
+    // Writes the file and returns whether it holds the clients in memory now.
+    // Never throws: a failed write leaves `dirty_` set for the next try.
+    bool saveLocked();
+    void writeLocked();
 
     std::filesystem::path file_;
     WallClock clock_;
     RandomSource random_;
+    StateWriter writer_;
     std::mutex mutex_;
     std::vector<LanClient> clients_;
     std::vector<std::string> removed_;
+    // Set before every write and cleared only by one that succeeded: while it
+    // is set the file is behind the clients in memory.
+    bool dirty_ = false;
+    // The ids removed since the file was last written: lan.revoke of one of
+    // them is a revocation that is not durable yet, not an unknown client.
+    std::vector<std::string> unwritten_;
 };
 
 // ---- Scopes (lan_scopes.cpp) ----------------------------------------------

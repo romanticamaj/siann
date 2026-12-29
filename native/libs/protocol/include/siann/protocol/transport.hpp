@@ -6,6 +6,7 @@
 // handlers below and answers through send and close. Tests drive it through an
 // in-memory transport.
 
+#include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <functional>
@@ -55,10 +56,36 @@ struct Listening {
     std::uint16_t port = 0;  // the bound port, also when 0 was requested
 };
 
+// What the TLS listener did with a connection (TlsListenOptions::observer).
+enum class ListenerEvent {
+    // Closed as it was accepted, before anything was read from it: the
+    // listener's connections, the reserve of unauthenticated connections, or the
+    // address's share of that reserve was taken.
+    refused_connection_limit,
+    refused_unauthenticated_limit,
+    refused_address_limit,
+    // Closed at a deadline: the TLS handshake, the request's head and body, the
+    // response.
+    handshake_timeout,
+    request_timeout,
+    response_timeout,
+    // A response met a full socket: the peer is not reading. Once per response.
+    response_blocked,
+    // An admitted connection ended, in whatever phase; its place is free.
+    closed,
+};
+
 // The LAN listener (docs/schemas/protocol-lan-v0.md, The LAN listener): TLS only,
 // with the certificate and its key from memory, and its limits. A connection over
-// a limit is refused or closed; nothing is queued for it. The TLS handshake has a
-// 10 second deadline (IXWebSocket v13's, off the accept loop).
+// a limit is refused or closed; nothing is queued for it.
+//
+// Every connection counts from the moment it is accepted, before its TLS
+// handshake. Until it presents a valid credential (Transport::authenticated) it
+// holds one of `maxUnauthenticated`, whatever it is doing: the handshake, a
+// request's head, a plain HTTP exchange, a WebSocket before its auth frame. A
+// connection over a limit is closed at accept, and each phase before
+// authentication ends at a deadline, so a peer without a token holds a bounded
+// part of the listener for a bounded time.
 struct TlsListenOptions {
     std::string certificatePem;
     std::string privateKeyPem;
@@ -72,6 +99,27 @@ struct TlsListenOptions {
     // The one request whose body is read: POST of this path. Any other
     // request's body stays unread and the connection closes after the answer.
     std::string bodyPath = "/v0/pair";
+    // The connections that have not authenticated, of all `maxConnections`: at
+    // least 1 and below it. One more is closed as it is accepted.
+    std::size_t maxUnauthenticated = 16;
+    // Of those, the ones of one remote address, at least 1 and at most
+    // `maxUnauthenticated`: a browser loading the served UI opens 6 connections
+    // at once and its two sockets, so 8.
+    std::size_t maxUnauthenticatedPerAddress = 8;
+    // From accept to the end of the TLS handshake.
+    std::chrono::milliseconds handshakeTimeout{10'000};
+    // This long after the handshake's deadline, so from accept too, for the
+    // request's head and body.
+    std::chrono::milliseconds requestTimeout{5'000};
+    // For writing a response: this long, and one second more for every
+    // `responseBytesPerSecond` of it (0: nothing more), so a large file is not
+    // cut off on a slow link and a peer that does not read is.
+    std::chrono::milliseconds responseTimeout{10'000};
+    std::size_t responseBytesPerSecond = 32 * 1024;
+    // The clock of the three deadlines; empty: std::chrono::steady_clock.
+    std::function<std::chrono::steady_clock::time_point()> steadyClock{};
+    // Tests: runs on a transport thread for each event above. Empty in the product.
+    std::function<void(ListenerEvent)> observer{};
 };
 
 class Transport {
@@ -82,7 +130,10 @@ public:
     virtual void setHandlers(TransportHandlers handlers) = 0;
     // Port 0 picks a free port. Throws std::runtime_error when it cannot bind.
     virtual Listening listen(const std::string& host, std::uint16_t port) = 0;
-    // As listen, speaking TLS only. A transport without TLS throws std::runtime_error.
+    // As listen, speaking TLS only. A transport without TLS throws
+    // std::runtime_error; limits or deadlines the listener could not hold as
+    // given (a reserve that is not below the connections, a deadline that is not
+    // positive) are std::invalid_argument, never adjusted.
     virtual Listening listenTls(const std::string& host, std::uint16_t port, const TlsListenOptions& tls) {
         (void)host;
         (void)port;
@@ -91,6 +142,10 @@ public:
     }
     // Closes every connection and stops listening; no handler runs afterwards.
     virtual void stop() = 0;
+    // The connection presented a valid credential: a listener with a reserve of
+    // unauthenticated connections (listenTls) stops counting it there. Ignored
+    // for a closed connection and by a listener without a reserve.
+    virtual void authenticated(ConnectionId connection) { (void)connection; }
     // send, sendBinary and close are ignored for a connection that is already closed.
     virtual void send(ConnectionId connection, const std::string& text) = 0;
     // One binary frame.

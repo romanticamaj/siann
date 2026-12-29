@@ -130,6 +130,9 @@ struct LanOptions {
     // on a WebSocket, before its connection is registered: the window a
     // revocation can fall in. Empty in the product.
     std::function<void()> authenticated;
+    // Tests: replaces the atomic write of clients.json (one that throws is a
+    // full disk). Empty in the product.
+    std::function<void(const std::filesystem::path& file, std::string_view data)> writeState;
     // A socket on the LAN listener has this long to authenticate, by the
     // server's steady clock (ServerOptions::steadyClock); then it is closed.
     std::chrono::milliseconds authDeadline = kLanAuthDeadline;
