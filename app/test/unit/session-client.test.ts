@@ -1070,3 +1070,20 @@ test('(25) a lost session.create rejects as disconnected, and runs nothing, when
     assert.equal(r.last().requests('session.save').length, 0, 'a request that named the old session is never sent to the new one');
   }
 });
+
+// The disconnect banner's witness (m5c-ui-feedback-window; UI redesign 11.1):
+// a command or a gesture unanswered at the loss may be missing. A gesture's
+// end commits a revision as command.execute does, so both are counted; a
+// request that commits nothing is not.
+test('(26) unansweredAtLoss counts command.execute and gesture.end unanswered when the connection is lost', async () => {
+  const r = rig();
+  const socket = await synced(r);
+  socket.handler = null;
+  const quiet = (p: Promise<unknown>) => p.catch(() => undefined);
+  void quiet(r.client.request('command.execute', { expectedRevision: 'r1', commands: [] }));
+  void quiet(r.client.request('gesture.end', { target: { ref: 'track:t1', param: 'gain' }, value: -3000 }));
+  void quiet(r.client.request('engine.status', {}));
+  socket.serverClose();
+  await settle();
+  assert.equal(r.client.unansweredAtLoss(), 2);
+});
