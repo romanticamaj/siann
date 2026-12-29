@@ -6521,8 +6521,9 @@ MySong.siann/                    a directory
   the engine is away the banner says "The audio engine stopped responding" with a
   sentence built from what the window had at the loss (`model/loss-report.ts`: nothing
   in flight is kept, since a revision seen in `session.changed` or a result is durable,
-  item 11; an unanswered command or gesture may be missing; a recording is kept to the
-  last checkpoint; a running job did not finish), the countdown of the shell's
+  item 11; an unanswered request that commits a revision, or an open gesture, may be
+  missing; a recording is kept to the last checkpoint; a running export or import did
+  not finish), the countdown of the shell's
   `siann:engine:state`, and Retry (`siann:engine:retry` in the shell,
   `SessionClient.reconnectNow()` in a plain tab). What `session.undo` can take back is
   never asked about: the done message offers Undo while that action's revision is the
