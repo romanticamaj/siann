@@ -278,7 +278,8 @@ test('the line is rendered first in .shell-banner, before the connection banner'
   const banner = source.slice(source.indexOf('<div className="shell-banner">'));
   assert.ok(banner.length > 0);
   const line = banner.indexOf('<RecordLine ');
-  const connection = banner.indexOf('connection-banner');
+  // The disconnect banner (ConnectionBanner.tsx, m5c-ui-feedback-window).
+  const connection = banner.indexOf('<ShellConnectionBanner');
   assert.ok(line > 0 && line < connection, 'RecordLine before the connection banner');
 });
 

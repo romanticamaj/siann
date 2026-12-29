@@ -104,12 +104,11 @@ test('with features.planMetadata the toast names a titled plan by its title; M5 
   assert.equal(toasts.getSnapshot()[2]!.text, planArrivedMessage('en', { steps: 3 }));
 });
 
-test('the toast region is a polite status region that never takes the focus', () => {
+test('each message is a polite status (an error an alert) and never takes the focus', () => {
   const toasts = new ToastStore({ schedule: () => () => undefined });
   toasts.push('A plan with 3 steps arrived');
   const markup = renderToStaticMarkup(<Toasts store={toasts} />);
   assert.match(markup, /role="status"/);
-  assert.match(markup, /aria-live="polite"/);
   assert.match(markup, /data-testid="toast"/);
   assert.ok(markup.includes('A plan with 3 steps arrived'));
   assert.ok(!/autofocus/i.test(markup), markup);

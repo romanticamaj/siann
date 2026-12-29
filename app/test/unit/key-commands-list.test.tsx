@@ -139,7 +139,7 @@ test('the dialog: a title, a search field, the groups with their rows, read-only
     assert.ok(html.includes(`<tr data-command="transport.stop"><th scope="row">${commandName(t, 'transport.stop')}</th><td class="keys"><kbd>Num 0</kbd><kbd>Shift+0</kbd></td></tr>`), locale);
     assert.ok(html.includes(`<tr data-command="edit.glue"><th scope="row">${commandName(t, 'edit.glue')}</th><td class="keys"></td></tr>`), locale);
     // Read-only: no control inside the list (the search field and Close are outside it).
-    const list = /<div class="key-commands-list"[^>]*>([\s\S]*)<\/div><div class="confirm-dialog-buttons">/.exec(html)?.[1] ?? '';
+    const list = /<div class="key-commands-list"[^>]*>([\s\S]*)<\/div><div class="key-commands-buttons">/.exec(html)?.[1] ?? '';
     assert.ok(list.length > 0, locale);
     assert.ok(!/<(button|input|select|textarea)\b|tabindex=|contenteditable/.test(list), `${locale}: nothing in the list takes input`);
     assert.match(html, new RegExp(`<button type="button" data-testid="key-commands-close">${say(t, 'keys.close')}</button>`), locale);

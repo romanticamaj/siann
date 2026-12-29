@@ -54,6 +54,16 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
 // The parameters each function message is called with. Strings are sentinels
 // that must come back in every locale; numbers must come back as digits.
 const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
+  // m5c-ui-feedback-window: the folded errors, the removals' counts, Repeat's range and button, the bar's saved words.
+  'toast.fold': { count: 7 },
+  'removed.tracks': { count: 7 },
+  'removed.clipCount': { count: 7 },
+  'removed.laneCount': { count: 7 },
+  'removed.clips': { count: 7 },
+  'repeat.range': { count: 7, first: 'FIRST', last: 'LAST' },
+  'repeat.ok': { count: 7 },
+  'savedBar.lastSaved': { time: 'TIME', count: 7 },
+  'savedBar.changesSinceOpen': { count: 7 },
   // m5c-ui-start-projects: the recent list's count and the saved state's change counts.
   'start.count': { count: 7 },
   'saved.lastSaved': { name: 'NAME', time: 'TIME', count: 7 },
@@ -67,7 +77,6 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   // The history's count (m5c-ui-plans, plans-a).
   'plans.historyCount': { count: 7 },
   'toast.planArrived': { steps: 7 },
-  'confirm.removeTracks': { count: 7 },
   'addTrack.add': { count: 7 },
   'tracklist.count': { tracks: 7, clips: 17 },
   'media.whoUsed': { name: 'NAME', count: 7 },

@@ -522,7 +522,8 @@ test('a proposed track\'s header is th() for the ghost track: .th.ghost, "+", th
     assert.equal(text(r1[0]!), '1');
     assert.equal(styleOf(r1[0]!, 'margin-right'), styleOf(m1[0]!, 'margin-right'));
     assert.equal(text(r1[1]!), 'Pad');
-    assert.equal(text(r1[2]!), text(m1[2]!), locale);
+    // The wording table (11.1) says preview where the mockup says proposed.
+    assert.equal(text(r1[2]!), locale === 'en' ? text(m1[2]!) : zhHant['ghost.proposed'], locale);
     for (const property of ['color', 'font-size', 'white-space']) assert.equal(styleOf(r1[2]!, property), styleOf(m1[2]!, property), property);
     assert.equal(text(find(app, byClass('r2'))), text(find(mockup, byClass('r2'))).trim(), locale);
     // The ids: track-ghost and its colour, number and name, as th() gives them.
@@ -1041,7 +1042,8 @@ test('the lanes arrow takes automation-a\'s .aut size, radius, colour and hover'
   for (const property of ['width', 'height', 'border-radius']) assert.equal(tokenPx(arrow[property] ?? ''), aut[property], property);
   // The generic button's min-height (--control-h) would stretch it past .aut's height.
   assert.equal(arrow['min-height'], '0');
-  assert.equal(arrow.color, aut.color);
+  // The mockup's --tx-3 reads under 4.5:1: --tx-hint (m5c-ui-feedback-window, 11.1 "Contrast and size").
+  assert.equal(arrow.color, aut.color.replace('var(--tx-3)', 'var(--tx-hint)'));
   assert.equal(hover.background, autHover.background);
   assert.equal(hover.color, autHover.color);
 });

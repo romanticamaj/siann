@@ -1199,7 +1199,8 @@ test('shell.css names tokens only and holds nothing pinned for unported zones', 
   const set = new Set([...shell.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
   // --channel-zone-w is a token since m5c-ui-channel-inspector (Shell still sets the live width on .app).
   // --send-fill: a send slot's level (m5b-ui-sends-buses), set inline from the fader's taper.
-  const local = ['--c', '--zoom-at', '--drawer-width', '--send-fill'];
+  // --k: a message's kind (m5c-ui-feedback-window), set inline from the kind's token.
+  const local = ['--c', '--zoom-at', '--drawer-width', '--send-fill', '--k'];
   for (const m of shell.matchAll(/var\((--[\w-]+)/g)) assert.ok(declared.has(m[1]) || set.has(m[1]) || local.includes(m[1]), `shell.css names ${m[1]}, which tokens.css does not declare`);
   // The header says what is left, and nothing is "not ported yet".
   assert.doesNotMatch(read('app', 'renderer', 'shell.css'), /not ported yet|until their alignment/);

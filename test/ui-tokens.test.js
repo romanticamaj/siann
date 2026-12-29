@@ -95,8 +95,8 @@ test('the shared rules name tokens for every colour, font size and radius', () =
   }
   assert.ok(fonts >= 13, `${fonts} font shorthands`);
   for (const m of UI_CSS.matchAll(/var\(--([\w-]+)\)/g)) {
-    // --c is a track's colour, set on the element.
-    if (m[1] !== 'c') assert.ok(tokens.has(m[1]), `tokens.css has no --${m[1]}`);
+    // --c is a track's colour and --k a message's kind (m5c-ui-feedback-window), set on the element.
+    if (m[1] !== 'c' && m[1] !== 'k') assert.ok(tokens.has(m[1]), `tokens.css has no --${m[1]}`);
   }
 });
 
@@ -700,7 +700,7 @@ test('.toast is the one rule m5c-ui-feedback-window adds to the shared styleshee
 });
 
 test('a Chinese name on a canvas is drawn at --fs-cjk-min or more', () => {
-  assert.equal(value('fs-cjk-min').replace(/\s/g, ''), 'calc(11px*var(--scale))');
+  assert.equal(value('fs-cjk-min'), '11px');
   const timeline = read('app', 'src', 'renderer', 'timeline', 'TimelineCanvas.ts');
   // The clip titles and the marker labels go through hanFont, which takes --fs-cjk-min for Han text.
   assert.match(timeline, /import \{[^}]*\bhanFont\b[^}]*\} from '\.\.\/i18n\/han-font'/);
