@@ -182,11 +182,27 @@ code, dd { font-family: var(--font-mono); }
   from { transform: translateY(var(--toast-slide)); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
-/* About SIANN (2.1, 11.1): the shared dialog with its rows of facts. */
-.about-panel .kv2 { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1h) var(--space-3); margin: 0 0 var(--space-3); align-items: baseline; }
-.about-panel .kv2 dt { color: var(--tx-hint); }
-.about-panel .kv2 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; user-select: text; }
-.about-panel .kv2 a { color: var(--tx-1); }
+/* About SIANN (2.1, 11.1), ported from the mix-ai dialogs mockup: its .kv2
+   (a 90 px label column, 6 px by 10 px gaps, the labels dimmed and the values
+   in the text colour at 500) inside the shared dialog. Only a figure (b.num:
+   a version, a commit, a count, an id) is in the monospaced face; the
+   licence, the language and every word are in the UI face. The source is a
+   link, underlined as the mockup draws it. The diagnostics are the mockup's
+   details, closed until asked for, with its small Copy button. */
+.about-panel .kv2 { display: grid; grid-template-columns: minmax(calc(var(--space) * 22.5), max-content) minmax(0, 1fr); gap: var(--space-1h) var(--space-2h); align-items: center; font-size: var(--fs-body); color: var(--tx-hint); }
+.about-panel .kv2 b { min-width: 0; color: var(--tx-1); font-weight: 500; overflow-wrap: anywhere; user-select: text; }
+.about-panel .kv2 b.num { font-family: var(--font-num); }
+.about-panel .kv2 a { color: var(--mute); text-decoration: underline; cursor: pointer; }
+.about-panel .kv2 a:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.about-panel .kv2 .input { width: auto; max-width: 100%; }
+.about-panel .about-diag { margin-top: var(--space-2h); color: var(--tx-2); font-size: var(--fs-body); }
+.about-panel .about-diag > summary { cursor: pointer; }
+.about-panel .about-diag > summary:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.about-panel .about-diag .kv2 { margin-top: var(--space-1h); }
+.about-panel .about-diag .hint { margin: var(--space-2) 0 0; }
+.about-panel .about-diag pre { margin: var(--space) 0 0; max-height: calc(var(--space) * 30); overflow: auto; padding: var(--space-1h) var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-4); background: var(--bg-slot); color: var(--tx-2); font: var(--fw-ui) var(--fs-small) var(--font-num); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.about-panel .about-diag .btn.small { display: inline-flex; margin-top: var(--space-2); height: calc(var(--space) * 6); padding: 0 var(--space-2); font-size: var(--fs-small); font-weight: 500; }
+.about-panel .about-diag .copied { margin-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-small); }
 /* Recent messages, over the status bar's Messages button. */
 .message-list { right: var(--space-2h); bottom: calc(var(--status-bar) + var(--space)); width: calc(var(--space) * 95); max-width: calc(100% - var(--space-4)); max-height: calc(var(--space) * 90); overflow: auto; z-index: 30; }
 .message-list .mi.msg { height: auto; min-height: var(--field-h); padding: var(--space-1h) var(--space-2); white-space: normal; align-items: start; cursor: default; }
@@ -1468,15 +1484,6 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .studio-setup::backdrop, .pending-takes::backdrop, .key-commands::backdrop { background: var(--scrim); }
 .studio-setup h2, .key-commands h2 { margin: 0 0 calc(var(--space) * 2); font-size: var(--fs-plan); font-weight: 600; }
 .key-commands h3 { margin: 0 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
-.about-diagnostics {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--space-half) calc(var(--space) * 2);
-  margin: 0 0 calc(var(--space) * 3);
-  font-size: var(--fs-small);
-}
-.about-diagnostics dt { color: var(--tx-hint); }
-.about-diagnostics dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 
 /* Studio Setup (m5c-ui-device-choice; UI redesign 11.2), ported from
    audio-setup/mockup.html's .setup rules onto the dialogs' chrome (above):

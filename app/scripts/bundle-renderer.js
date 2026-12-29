@@ -30,7 +30,8 @@ async function build(outName, alias) {
     target: TARGET,
     jsx: 'automatic',
     // React reads process.env.NODE_ENV; the sandboxed renderer has no `process`.
-    define: { 'process.env.NODE_ENV': '"production"' },
+    // About's Version row: the app's own version (package.json's).
+    define: { 'process.env.NODE_ENV': '"production"', __SIANN_APP_VERSION__: JSON.stringify(require(path.join(APP_DIR, 'package.json')).version) },
     sourcemap: false,
     logLevel: 'warning',
   });

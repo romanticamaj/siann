@@ -206,6 +206,10 @@ contextBridge.exposeInMainWorld('siann', {
   // The Plans tab's Copy connection settings (m5c-ui-plans): the main process
   // writes the MCP address and key to the clipboard; only whether it did comes back.
   copyAgentConnection: async (): Promise<boolean> => (await ipcRenderer.invoke('siann:agent:copy-connection')) === true,
+  // About's Copy diagnostics (m5c-ui-feedback-window): the main process writes
+  // the text the panel shows, the engine's token and MCP key taken out; only
+  // whether it did comes back.
+  copyDiagnostics: async (text: string): Promise<boolean> => (await ipcRenderer.invoke('siann:diagnostics:copy', text)) === true,
   shell: {
     show: async (target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> => (await ipcRenderer.invoke('siann:shell:show', target)) === true,
   },

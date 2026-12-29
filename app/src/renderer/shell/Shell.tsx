@@ -283,6 +283,9 @@ export interface ShellFeedback {
   readonly loss: LossWatch;
   readonly retry: () => void;
   readonly about: PanelFlag;
+  // About's Version row and Copy diagnostics (the app's version; the shell's clipboard).
+  readonly appVersion?: string | null;
+  readonly copyDiagnostics?: (text: string) => Promise<boolean>;
 }
 
 const NO_ENGINE = new EngineStateStore(null);
@@ -976,7 +979,7 @@ export function Shell({
         engineStatus={engineStatus}
         toasts={toasts}
         {...(saved ? { saved } : {})}
-        {...(feedback ? { about: feedback.about, engineExit: feedback.engine } : {})}
+        {...(feedback ? { about: feedback.about, engineExit: feedback.engine, appVersion: feedback.appVersion ?? null, ...(feedback.copyDiagnostics ? { copyText: feedback.copyDiagnostics } : {}) } : {})}
         {...(devices ? { devices } : {})}
         {...(pendingInput ? { pendingInput } : {})}
         {...(onStudioSetup ? { onStudioSetup } : {})}

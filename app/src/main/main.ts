@@ -80,6 +80,7 @@ import {
 } from 'electron';
 import { keepAudioIo, keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
 import { copyConnectionHandler } from './agent-connection';
+import { copyDiagnosticsHandler } from './diagnostics-copy';
 import { audioMidiSetupHandler } from './audio-midi-setup';
 import { microphoneHandlers } from './microphone';
 import { execFile, spawn } from 'node:child_process';
@@ -140,6 +141,7 @@ const IPC_MENU_SET = 'siann:menu:set';
 const IPC_MENU_COMMAND = 'siann:menu:command';
 const IPC_MENU_TEXT_FOCUS = 'siann:menu:text-focus';
 const IPC_AGENT_COPY_CONNECTION = 'siann:agent:copy-connection';
+const IPC_DIAGNOSTICS_COPY = 'siann:diagnostics:copy';
 // Under SIANN_SHELL_TEST=1 only: when the first ready line was read (epoch ms),
 // the start of the perf scenario's cold start (UI redesign spec 5.6).
 const IPC_TEST_READY_AT = 'siann:test:engine-ready-at';
@@ -403,6 +405,15 @@ ipcMain.handle(IPC_PROJECT_STATE, (event) => (fromApp(event) ? projectState() : 
 ipcMain.handle(
   IPC_AGENT_COPY_CONNECTION,
   copyConnectionHandler({
+    fromApp: (event) => fromApp(event as IpcMainInvokeEvent),
+    current: () => supervisor.current(),
+    writeText: (text) => clipboard.writeText(text),
+  }),
+);
+// About's Copy diagnostics (m5c-ui-feedback-window): the text the panel shows, without the engine's token or MCP key; a boolean back.
+ipcMain.handle(
+  IPC_DIAGNOSTICS_COPY,
+  copyDiagnosticsHandler({
     fromApp: (event) => fromApp(event as IpcMainInvokeEvent),
     current: () => supervisor.current(),
     writeText: (text) => clipboard.writeText(text),

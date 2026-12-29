@@ -14,10 +14,12 @@
 //
 // The source link (ADR-0017 point 4, the source offer of the engine's
 // licence) stays in the bar: its tooltip carries the URL and the exact
-// commit, exactly as the engine reports them. About shows the engine's name,
-// version, whole commit with the mark of a modified tree, licence, the source
-// link, the language (it left the bar; the Window menu's Language submenu
-// changes it too) and the diagnostics. No licence is ever named in the
+// commit, exactly as the engine reports them. About shows the app's version,
+// the engine's name and version with the first 7 characters of its commit,
+// the licence, the source link, the language (it left the bar; the Window
+// menu's Language submenu changes it too) and, closed until asked for, the
+// diagnostics with the whole commit and the mark of a modified tree, which
+// Copy diagnostics puts on the clipboard. No licence is ever named in the
 // renderer's source. Reads the session client and the read model through
 // useSyncExternalStore; no meter or playhead value passes through React state
 // (ADR-0019 point 3). The session id, the head revision, what the read model
@@ -32,11 +34,12 @@
 // while a device runs, in the warning colour with a hint once there are any.
 // Without Studio Setup it is a span of the same class.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 
 import { htmlLang, LOCALE_NAMES, LOCALES, type UserLocale } from '../i18n/locale';
 import { localeStore, translator, useLocale, type T } from '../i18n/t';
 import type { DeviceListSource, DeviceListView } from '../model/device-list';
+import { diagnosticsText, scrubSecrets, type DiagnosticRow } from '../model/diagnostics-text';
 import { deviceSegment, type DeviceSegment } from '../model/device-segment';
 import type { EngineStatusSource } from '../model/engine-status';
 import type { PlanStore } from '../model/plan-store';
@@ -48,10 +51,20 @@ import { Icon } from './icons';
 import type { ToastHistory, ToastStore } from './toast-store';
 import { savedBarLine } from '../model/saved-words';
 
-// About's commit: the whole commit, and +dirty for a modified tree.
-function wholeCommit(about: AboutInfo, t: T): string {
-  const source = about.source ?? {};
-  return source.commit ? source.commit + (source.dirty ? '+dirty' : '') : t('about.unknownCommit');
+// The whole commit, and +dirty for a modified tree: the source link's tooltip
+// and a diagnostic; null when the engine reports none.
+function wholeCommit(about: AboutInfo | null): string | null {
+  const source = about?.source ?? {};
+  return source.commit ? source.commit + (source.dirty ? '+dirty' : '') : null;
+}
+
+// The engine's row in About: its name and version, then the first 7
+// characters of its commit when it reports one ("siann-engine 0.1.0
+// (308d846)", the mockup's).
+export function engineLine(about: AboutInfo, t: T): string {
+  const engine = `${about.name ?? ''} ${about.version ?? ''}`.trim();
+  const commit = about.source?.commit;
+  return commit ? t('about.engineLine', { engine, commit: commit.slice(0, 7) }) : engine;
 }
 
 // The source link: the engine's source URL, its tooltip the URL and the exact
@@ -61,7 +74,7 @@ export function SourceLink({ about }: { about: AboutInfo | null }) {
   const url = about?.source?.url;
   if (!about || !url) return null;
   return (
-    <a className="src" data-part="status-source" data-testid="source-link" href={url} target="_blank" rel="noreferrer" title={`${url} · ${wholeCommit(about, t)}`}>
+    <a className="src" data-part="status-source" data-testid="source-link" href={url} target="_blank" rel="noreferrer" title={`${url} · ${wholeCommit(about) ?? t('about.unknownCommit')}`}>
       {t('status.source')}
     </a>
   );
@@ -93,17 +106,24 @@ function LocaleSelect() {
   );
 }
 
-// About (the mix-ai dialogs mockup's "關於 SIANN"): the engine's name,
-// version, whole commit, licence and source link exactly as it reports them,
-// the language, and the diagnostics below. Its own keydown handler keeps keys
-// (Escape above all) from the shell's dispatcher.
+// About (the mix-ai dialogs mockup's "關於 SIANN"), in the mockup's markup:
+// the title, then div.kv2 with a span per label and a b per value, b.num for
+// the figures alone (shell.css gives only those the monospaced face; no dl,
+// whose dd the shell draws monospaced): the app's version, the engine's name
+// and version with the first 7 characters of its commit, the licence and the
+// source link exactly as the engine reports them, and the language. The
+// diagnostics follow, closed. Its own keydown handler keeps keys (Escape
+// above all) from the shell's dispatcher.
 export function AboutPanel({
   about,
+  appVersion = null,
   open,
   onClose,
   children,
 }: {
   about: AboutInfo | null;
+  // The app's own version (package.json's), null where it is not known.
+  appVersion?: string | null;
   open: boolean;
   onClose: () => void;
   // The diagnostics.
@@ -140,35 +160,40 @@ export function AboutPanel({
     >
       <h3 id="about-panel-title">{t('about.title')}</h3>
       <div className="bd">
-        <dl className="kv2" data-testid="about-panel-line">
+        <div className="kv2" data-testid="about-panel-line">
+          {appVersion ? (
+            <>
+              <span>{t('about.version')}</span>
+              <b className="num" data-testid="about-version">
+                {appVersion}
+              </b>
+            </>
+          ) : null}
           {about ? (
             <>
-              <dt>{t('about.engine')}</dt>
-              <dd className="num">{`${about.name ?? ''} ${about.version ?? ''}`.trim()}</dd>
-              <dt>{t('about.version')}</dt>
-              <dd className="num" data-testid="about-commit">
-                {wholeCommit(about, t)}
-              </dd>
-              <dt>{t('about.license')}</dt>
-              <dd data-testid="about-license">{about.license ?? ''}</dd>
+              <span>{t('about.engine')}</span>
+              <b className="num" data-testid="about-engine">
+                {engineLine(about, t)}
+              </b>
+              <span>{t('about.license')}</span>
+              <b data-testid="about-license">{about.license ?? ''}</b>
               {url ? (
                 <>
-                  <dt>{t('about.sourceLabel')}</dt>
-                  <dd>
-                    <a href={url} target="_blank" rel="noreferrer">
+                  <span>{t('about.sourceLabel')}</span>
+                  <b>
+                    <a data-testid="about-source" href={url} target="_blank" rel="noreferrer" title={url}>
                       {t('about.sourceLink')}
-                    </a>{' '}
-                    <span className="mono">{url}</span>
-                  </dd>
+                    </a>
+                  </b>
                 </>
               ) : null}
             </>
           ) : null}
-          <dt>{t('about.language')}</dt>
-          <dd>
+          <span>{t('about.language')}</span>
+          <b>
             <LocaleSelect />
-          </dd>
-        </dl>
+          </b>
+        </div>
         {children}
       </div>
       <div className="ft">
@@ -186,56 +211,104 @@ export interface EngineExitInfo {
   readonly stderr: string;
 }
 
-// About's diagnostics: the session, the head revision, what the read model
-// holds, and the engine's last exit with its last stderr lines.
-export function AboutDiagnostics({
-  sessionId,
-  revision,
-  tracks,
-  clips,
-  syncs,
-  connections,
-  exit,
-}: {
-  sessionId: string | null;
-  revision: string;
-  tracks: number | null;
-  clips: number | null;
-  syncs: number;
-  connections: number;
-  exit: EngineExitInfo | null;
-}) {
+export interface AboutDiagnosticsProps {
+  readonly about: AboutInfo | null;
+  readonly appVersion?: string | null;
+  readonly sessionId: string | null;
+  readonly revision: string;
+  readonly tracks: number | null;
+  readonly clips: number | null;
+  readonly syncs: number;
+  readonly connections: number;
+  readonly exit: EngineExitInfo | null;
+}
+
+interface ShownRow extends DiagnosticRow {
+  readonly testId: string;
+  // A figure or an identifier: b.num, the monospaced face. Words are not.
+  readonly figure: boolean;
+}
+
+// The rows of the diagnostics: the session, the head revision, what the read
+// model holds, the engine's whole commit and its last exit.
+function diagnosticRows(props: AboutDiagnosticsProps, t: T): ShownRow[] {
+  const rows: ShownRow[] = [
+    { label: t('status.session'), value: props.sessionId ?? '', testId: 'session-id', figure: true },
+    { label: t('status.head'), value: props.revision, testId: 'revision', figure: true },
+    { label: t('status.tracks'), value: props.tracks === null ? '' : String(props.tracks), testId: 'about-track-count', figure: true },
+    { label: t('status.clips'), value: props.clips === null ? '' : String(props.clips), testId: 'clip-count', figure: true },
+    { label: t('status.syncs'), value: String(props.syncs), testId: 'sync-count', figure: true },
+    { label: t('status.connections'), value: String(props.connections), testId: 'connections', figure: true },
+  ];
+  const commit = wholeCommit(props.about);
+  if (commit !== null) rows.push({ label: t('about.diag.commit'), value: commit, testId: 'about-commit', figure: true });
+  const exit = props.exit;
+  if (exit) rows.push({ label: t('about.diag.lastExit'), value: exit.code !== null ? t('about.diag.exitCode', { code: exit.code }) : t('about.diag.exitSignal', { signal: exit.signal ?? '' }), testId: 'about-last-exit', figure: false });
+  return rows;
+}
+
+// The engine's last lines as the panel draws them: nothing that looks like a token.
+function lastLines(exit: EngineExitInfo | null): string | null {
+  return exit && exit.stderr ? scrubSecrets(exit.stderr) : null;
+}
+
+// What Copy diagnostics copies: the panel's rows (the source by its URL) and
+// the diagnostics' rows, a label and its value per line, then the last lines.
+export function aboutDiagnosticsText(props: AboutDiagnosticsProps, t: T): string {
+  const about = props.about;
+  const facts: DiagnosticRow[] = [];
+  if (props.appVersion) facts.push({ label: t('about.version'), value: props.appVersion });
+  if (about) {
+    facts.push({ label: t('about.engine'), value: engineLine(about, t) }, { label: t('about.license'), value: about.license ?? '' }, { label: t('about.sourceLabel'), value: about.source?.url ?? '' });
+  }
+  return diagnosticsText([...facts, ...diagnosticRows(props, t)], lastLines(props.exit));
+}
+
+// About's diagnostics (the mockup's details, closed until asked for): the
+// rows in the mockup's div.kv2, the engine's last stderr lines, and Copy
+// diagnostics (the mockup's button.btn.small) where the window can copy.
+export function AboutDiagnostics(props: AboutDiagnosticsProps & { readonly copy?: ((text: string) => Promise<boolean>) | undefined }) {
   const t = translator(useLocale());
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copy = props.copy;
+  const tail = lastLines(props.exit);
+  const press = () => {
+    if (!copy) return;
+    void copy(aboutDiagnosticsText(props, t)).then(
+      (ok) => setCopied(ok),
+      () => setCopied(false),
+    );
+  };
   return (
-    <>
-      <h4>{t('about.diagnostics')}</h4>
-      <dl className="about-diagnostics">
-        <dt>{t('status.session')}</dt>
-        <dd data-testid="session-id">{sessionId ?? ''}</dd>
-        <dt>{t('status.head')}</dt>
-        <dd data-testid="revision">{revision}</dd>
-        <dt>{t('status.tracks')}</dt>
-        <dd data-testid="about-track-count">{tracks === null ? '' : String(tracks)}</dd>
-        <dt>{t('status.clips')}</dt>
-        <dd data-testid="clip-count">{clips === null ? '' : String(clips)}</dd>
-        <dt>{t('status.syncs')}</dt>
-        <dd data-testid="sync-count">{String(syncs)}</dd>
-        <dt>{t('status.connections')}</dt>
-        <dd data-testid="connections">{String(connections)}</dd>
-        {exit ? (
-          <>
-            <dt>{t('about.diag.lastExit')}</dt>
-            <dd data-testid="about-last-exit">{exit.code !== null ? t('about.diag.exitCode', { code: exit.code }) : t('about.diag.exitSignal', { signal: exit.signal ?? '' })}</dd>
-          </>
-        ) : null}
-      </dl>
-      {exit && exit.stderr ? (
+    <details className="about-diag" data-testid="about-diagnostics">
+      <summary>{t('about.diagnostics')}</summary>
+      <div className="kv2">
+        {diagnosticRows(props, t).map((row) => (
+          <Fragment key={row.testId}>
+            <span>{row.label}</span>
+            <b className={row.figure ? 'num' : undefined} data-testid={row.testId}>
+              {row.value}
+            </b>
+          </Fragment>
+        ))}
+      </div>
+      {tail !== null ? (
         <>
-          <h4>{t('about.diag.stderr')}</h4>
-          <pre data-testid="about-stderr">{exit.stderr}</pre>
+          <p className="hint">{t('about.diag.stderr')}</p>
+          <pre data-testid="about-stderr">{tail}</pre>
         </>
       ) : null}
-    </>
+      {copy ? (
+        <button type="button" className="btn small" data-testid="about-copy" onClick={press}>
+          {t('about.copy')}
+        </button>
+      ) : null}
+      {copied !== null ? (
+        <span className="copied" role="status" data-testid="about-copied" data-ok={String(copied)}>
+          {t(copied ? 'about.copied' : 'about.copyFailed')}
+        </span>
+      ) : null}
+    </details>
   );
 }
 
@@ -380,9 +453,13 @@ export interface StatusBarProps {
   readonly pendingInput?: PendingInputSource;
   // Opens Studio Setup; without it the segment is not a button.
   readonly onStudioSetup?: () => void;
+  // The app's own version, About's Version row; without it there is no row.
+  readonly appVersion?: string | null;
+  // Puts About's diagnostics on the clipboard; without it there is no Copy diagnostics.
+  readonly copyText?: (text: string) => Promise<boolean>;
 }
 
-export function StatusBar({ client, plans, engineStatus, saved, toasts, about, engineExit = NO_EXIT, now = () => new Date(), timeZone, devices = NO_LIST, pendingInput = NO_PENDING, onStudioSetup }: StatusBarProps) {
+export function StatusBar({ client, plans, engineStatus, saved, toasts, about, engineExit = NO_EXIT, now = () => new Date(), timeZone, devices = NO_LIST, pendingInput = NO_PENDING, onStudioSetup, appVersion = null, copyText }: StatusBarProps) {
   const state = {
     status: useClientField(client, 'status'),
     revision: useClientField(client, 'revision'),
@@ -484,8 +561,11 @@ export function StatusBar({ client, plans, engineStatus, saved, toasts, about, e
         <SourceLink about={state.about} />
         <AboutButton onOpen={() => flag.set(true)} />
       </span>
-      <AboutPanel about={state.about} open={aboutOpen} onClose={() => flag.set(false)}>
+      <AboutPanel about={state.about} appVersion={appVersion} open={aboutOpen} onClose={() => flag.set(false)}>
         <AboutDiagnostics
+          about={state.about}
+          appVersion={appVersion}
+          copy={copyText}
           sessionId={state.sessionId}
           revision={revision}
           tracks={snapshot ? snapshot.tracks.length : null}

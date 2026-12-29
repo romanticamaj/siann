@@ -35,10 +35,10 @@ export const en = {
   'status.hearTake': 'take {n}',
   'status.hearTakeTitle': 'Take {n} of {track} is heard, not chosen. {key} stops.',
   'status.source': 'source',
-  'about.diagnostics': 'Diagnostics',
+  'about.diagnostics': 'Diagnostics (for reporting a problem)',
   // The banner over the zones while the engine is away (m5-ui-connection; glossary 6.5).
   'about.unknownCommit': 'unknown',
-  'about.title': 'About',
+  'about.title': 'SIANN',
   'about.close': 'Close',
 
   // The shell (m5-ui-shell): zones, zone buttons, tabs, the left zone.
@@ -1575,6 +1575,12 @@ export const en = {
   'leave.title.new': 'Recording: start a new project?',
   'leave.title.open': 'Recording: open another project?',
   'leave.body': 'The recording stops first, and what was recorded so far is kept in the project.',
+  'leave.recorded.one': '{tracks} has recorded {time}.',
+  'leave.recorded.many': '{tracks} have recorded {time}.',
+  'leave.after.close': 'Closing stops the recording first, and what was recorded is kept in the project.',
+  'leave.after.new': 'Creating a new project stops the recording first, and what was recorded is kept in the project.',
+  'leave.after.open': 'Opening another project stops the recording first, and what was recorded is kept in the project.',
+  'leave.join': '{recorded} {after}',
   'leave.stop.close': 'Stop and close',
   'leave.stop.new': 'Stop and create',
   'leave.stop.open': 'Stop and open',
@@ -1605,6 +1611,11 @@ export const en = {
   'about.diag.exitCode': 'Exit code {code}',
   'about.diag.exitSignal': 'Signal {signal}',
   'about.diag.stderr': 'Its last lines',
+  'about.diag.commit': 'Engine commit',
+  'about.engineLine': '{engine} ({commit})',
+  'about.copy': 'Copy diagnostics',
+  'about.copied': 'Copied',
+  'about.copyFailed': 'Could not copy the diagnostics',
   'menu.language': 'Language',
   'savedBar.saved': 'Saved {time}',
   'savedBar.lastSaved': ({ time, count }: { time: string; count: number }): string =>
