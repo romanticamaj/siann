@@ -129,6 +129,10 @@ const STEPS = {
   markerRename: { op: 'marker.rename', markerId: 'mk_3', name: 'Outro' },
   markerRemove: { op: 'marker.remove', markerId: 'mk_3' },
   markerRemoveUnknown: { op: 'marker.remove', markerId: 'mk_x' },
+  // m6c-ui-master-channel: the master's mute and a slot on the master.
+  masterMute: { op: 'master.set_mute', muted: true },
+  masterUnmute: { op: 'master.set_mute', muted: false },
+  masterInsert: { op: 'plugin.insert', master: true, index: 0, slotId: 'slt_m', descriptor: { format: 'clap', uid: 'org.test.lim', name: 'Limiter' }, stateBlob: null },
   unknown: { op: 'track.set_colour', trackId: 'trk_a', colour: '#ff0000' },
 } as const satisfies Record<string, Record<string, unknown>>;
 
@@ -217,6 +221,9 @@ test('English wording for every op the engine accepts, and a generic line for an
     markerRename: `Rename marker 3 ${n('Chorus')} to ${n('Outro')}`,
     markerRemove: `Remove marker 3 ${n('Chorus')}`,
     markerRemoveUnknown: 'Remove a marker',
+    masterMute: 'Mute the master',
+    masterUnmute: 'Unmute the master',
+    masterInsert: `Insert ${n('Limiter')} on the master`,
     unknown: 'Change (details below)',
   };
   for (const [step, text] of Object.entries(expected)) assert.equal(describe('en', step as StepName), text, step);
@@ -302,8 +309,8 @@ test('no step description shows an entity id, a raw pan value or a milli-dB inte
 
 test('Chinese step descriptions use the glossary terms', () => {
   const terms: Record<'zh-Hant' | 'zh-Hans', Partial<Record<StepName, string>>> = {
-    'zh-Hant': { add: '音軌', removeUnknown: '音軌', gain: '音量', pan: '聲相', mute: '靜音', unmute: '靜音', solo: '獨奏', unsolo: '獨奏', move: '片段', clipRemove: '片段', insert: '外掛', tempo: '速度', inputMono: '輸入', inputClear: '輸入', monitorOff: '監聽', monitorAuto: '監聽', monitorInput: '監聽', notes: '記事本', notesClear: '記事本', fadeIn: '淡入', fadeOut: '淡出', fades: '淡出', fadeInRemove: '淡入', fadesRemove: '淡入', fadeOutRemoveIn: '淡出', busAdd: '匯流排', busRemoveUnknown: '匯流排', busGain: '音量', busPan: '聲相', sendAdd: '傳送', sendLevel: '傳送', sendRemoveUnknown: '傳送', busOutputMaster: '主輸出', trackOutputMaster: '主輸出', markerAdd: '標記', cycleAdd: '循環標記', markerMove: '標記', cycleResize: '循環標記', markerRename: '標記', markerRemoveUnknown: '標記' },
-    'zh-Hans': { add: '音轨', removeUnknown: '音轨', gain: '音量', pan: '声像', mute: '静音', unmute: '静音', solo: '独奏', unsolo: '独奏', move: '片段', clipRemove: '片段', insert: '插件', tempo: '速度', inputMono: '输入', inputClear: '输入', monitorOff: '监听', monitorAuto: '监听', monitorInput: '监听', notes: '记事本', notesClear: '记事本', fadeIn: '淡入', fadeOut: '淡出', fades: '淡出', fadeInRemove: '淡入', fadesRemove: '淡入', fadeOutRemoveIn: '淡出', busAdd: '总线', busRemoveUnknown: '总线', busGain: '音量', busPan: '声像', sendAdd: '发送', sendLevel: '发送', sendRemoveUnknown: '发送', busOutputMaster: '主输出', trackOutputMaster: '主输出', markerAdd: '标记', cycleAdd: '循环标记', markerMove: '标记', cycleResize: '循环标记', markerRename: '标记', markerRemoveUnknown: '标记' },
+    'zh-Hant': { add: '音軌', removeUnknown: '音軌', gain: '音量', pan: '聲相', mute: '靜音', unmute: '靜音', solo: '獨奏', unsolo: '獨奏', move: '片段', clipRemove: '片段', insert: '外掛', tempo: '速度', inputMono: '輸入', inputClear: '輸入', monitorOff: '監聽', monitorAuto: '監聽', monitorInput: '監聽', notes: '記事本', notesClear: '記事本', fadeIn: '淡入', fadeOut: '淡出', fades: '淡出', fadeInRemove: '淡入', fadesRemove: '淡入', fadeOutRemoveIn: '淡出', busAdd: '匯流排', busRemoveUnknown: '匯流排', busGain: '音量', busPan: '聲相', sendAdd: '傳送', sendLevel: '傳送', sendRemoveUnknown: '傳送', busOutputMaster: '主輸出', trackOutputMaster: '主輸出', markerAdd: '標記', cycleAdd: '循環標記', markerMove: '標記', cycleResize: '循環標記', markerRename: '標記', markerRemoveUnknown: '標記', masterMute: '主輸出', masterUnmute: '靜音', masterInsert: '主輸出' },
+    'zh-Hans': { add: '音轨', removeUnknown: '音轨', gain: '音量', pan: '声像', mute: '静音', unmute: '静音', solo: '独奏', unsolo: '独奏', move: '片段', clipRemove: '片段', insert: '插件', tempo: '速度', inputMono: '输入', inputClear: '输入', monitorOff: '监听', monitorAuto: '监听', monitorInput: '监听', notes: '记事本', notesClear: '记事本', fadeIn: '淡入', fadeOut: '淡出', fades: '淡出', fadeInRemove: '淡入', fadesRemove: '淡入', fadeOutRemoveIn: '淡出', busAdd: '总线', busRemoveUnknown: '总线', busGain: '音量', busPan: '声像', sendAdd: '发送', sendLevel: '发送', sendRemoveUnknown: '发送', busOutputMaster: '主输出', trackOutputMaster: '主输出', markerAdd: '标记', cycleAdd: '循环标记', markerMove: '标记', cycleResize: '循环标记', markerRename: '标记', markerRemoveUnknown: '标记', masterMute: '主输出', masterUnmute: '静音', masterInsert: '主输出' },
   };
   for (const [locale, table] of Object.entries(terms) as Array<['zh-Hant' | 'zh-Hans', Record<string, string>]>) {
     for (const [step, term] of Object.entries(table)) {

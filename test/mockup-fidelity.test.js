@@ -129,10 +129,10 @@ test('each component of M5 has the port feature that owns its parts', () => {
   };
   for (const [id, gate] of Object.entries(owner)) assert.equal(ruleOf(id).gate, gate, id);
   for (const gate of PORTS) assert.ok(Object.values(owner).includes(gate), gate);
-  // Parts of a later feature inside a ported component stay that feature's, pending.
+  // Parts of a later feature inside a ported component stay that feature's; m6c-ui-master-channel landed them (report).
   for (const [id, gate] of Object.entries({ 'strip-master-mute': 'm6c-ui-master-channel', 'strip-master-edit': 'm6c-ui-master-channel' })) {
     assert.equal(ruleOf(id).gate, gate, id);
-    assert.equal(MANIFEST.gates[gate], 'pending', gate);
+    assert.equal(MANIFEST.gates[gate], 'report', gate);
   }
   // A later feature that landed its parts keeps them, its gate report (m5b-ui-plan-metadata, m5b-ui-inserts-master, m5b-ui-edit-more).
   assert.equal(ruleOf('agent-row').gate, 'm5b-ui-plan-metadata');
@@ -668,8 +668,8 @@ test('the tools M5b leaves out, the master\'s mute, rack and e, and the strips\'
     'strip-master-fader': 'm5b-ui-inserts-master', 'strip-master-cap': 'm5b-ui-inserts-master', 'strip-3-inserts': 'm5b-ui-inserts-master', 'inspector-inserts': 'm5b-ui-inserts-master', 'mixer-racks': 'm5b-ui-inserts-master',
     'strip-3-edit': 'm5b-ui-editor-channel', 'inspector-edit': 'm5b-ui-editor-channel', 'tab-editor': 'm5b-ui-editor-channel',
   };
-  // m5b-ui-inserts-master and m5b-ui-edit-more landed their parts (report); the others are pending.
-  const landed = new Set(['m5b-ui-inserts-master', 'm5b-ui-edit-more', 'm5b-ui-editor-channel', 'm6a-ui-tools', 'm6a-ui-automation']);
+  // Every owner landed its parts (report): m6c-ui-master-channel the master's M, rack, e and button row last.
+  const landed = new Set(['m5b-ui-inserts-master', 'm5b-ui-edit-more', 'm5b-ui-editor-channel', 'm6a-ui-tools', 'm6a-ui-automation', 'm6c-ui-master-channel']);
   for (const [id, gate] of Object.entries(owners)) {
     assert.equal(ruleOf(id).gate, gate, id);
     assert.equal(ruleOf(id).feature, gate, id);

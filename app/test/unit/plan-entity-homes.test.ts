@@ -22,6 +22,9 @@ const preview = (entities: PlanPreview['entities'], stale: PlanPreview['stale'] 
 test('refsOf names the target of each kind of step', () => {
   assert.deepEqual(refsOf({ op: 'track.remove', trackId: 't1' }), ['track:t1', 'root:root']);
   assert.deepEqual(refsOf({ op: 'master.set_gain', gainMilliDb: -1000 }), ['master:master']);
+  // m6c-ui-master-channel: the master's mute, and a slot inserted on the master names the master too.
+  assert.deepEqual(refsOf({ op: 'master.set_mute', muted: true }), ['master:master']);
+  assert.deepEqual(refsOf({ op: 'plugin.insert', master: true, index: 0, slotId: 'slt_m', descriptor: { format: 'clap', uid: 'u' } }), ['plugin_slot:slt_m', 'master:master']);
   assert.deepEqual(refsOf({ op: 'bus.remove', busId: 'b1' }), ['bus:b1']);
   assert.deepEqual(refsOf({ op: 'send.set_level', sendId: 's1' }), ['send:s1']);
   assert.deepEqual(idsOf({ op: 'clip.place', clipId: 'c1', trackId: 't1', mediaId: 'm1', name: 'x' }), ['c1', 't1', 'm1']);

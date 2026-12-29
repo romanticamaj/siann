@@ -20,7 +20,8 @@
 //   the left zone hides while the Channel zone stays; at 1080 px it starts
 //   collapsed with the left zone; a shrinking window hides it after the left.
 // - e on strip 2 selects track 2, shows the zone on it and is lit; again
-//   hides it; the Inspector's e likewise; the master has no e.
+//   hides it; the Inspector's e likewise; the master's e is not lit by a
+//   track (master-channel.spec.ts shows the zone on the master).
 // - Ctrl+Alt+Right / Left step the focused zone's tabs: MixConsole and Editor
 //   in the lower zone, the right zone's tabs, nothing in the left zone.
 
@@ -287,7 +288,7 @@ test('small windows: at 1080 px it starts collapsed with the left zone; a shrink
   expect(stored.sizes).toMatchObject({ left: 420, channel: 240 });
 });
 
-test('e on a strip selects its track, shows the zone on it and is lit; again it hides it; the Inspector\'s e likewise; the master has none', async () => {
+test('e on a strip selects its track, shows the zone on it and is lit; again it hides it; the Inspector\'s e likewise; the master\'s e stays unlit', async () => {
   await launch(seedBundle(scratch, TRACKS));
   const e2 = page.getByTestId('edit-trk_bass');
   await expect(e2).toHaveAttribute('aria-pressed', 'false');
@@ -318,8 +319,9 @@ test('e on a strip selects its track, shows the zone on it and is lit; again it 
   await inspectorE.click();
   await expect(channel()).toBeVisible();
   await expect(inspectorE).toHaveClass('msr e on');
-  // The master has no e.
-  await expect(page.getByTestId('mixer-strip-master').locator('.msr.e')).toHaveCount(0);
+  // The master's e (m6c-ui-master-channel) is not lit while the zone shows a track.
+  await expect(page.getByTestId('strip-master-edit')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('strip-master-edit')).toHaveClass('msr e');
 });
 
 test('Ctrl+Alt+Right and Left step the focused zone\'s tabs; nothing in the left zone', async () => {

@@ -10,9 +10,9 @@
 //   seven labels at the taper's positions, .ftrack with .unity and .cap, .meter
 //   with two .ch), .readout (the level and .pk), the second .btns, .nametag;
 //   the track colour as --c; muted and sel; .on from mute and solo;
-// - the master: .strip.master with .fad (.scale, an empty fader column,
-//   .meter), the readout's peak value only and its name; every other row an
-//   empty box;
+// - the master: .strip.master with its insert rack, the loudness row, M and
+//   e (m6c-ui-master-channel; master-strip-port.test.tsx), .fad (.scale, the
+//   fader, .meter), the readout, R and W and its name;
 // - the ids of the fidelity run (data-part-item / data-part-of, counted as
 //   mockup-fidelity.spec.ts counts them) are the mockup's minus the pending
 //   parts', and an empty box carries no id, role, focus or text.
@@ -222,9 +222,9 @@ test('the buttons row: M and S as .msr.m and .msr.s, .on from the track, then e 
 
 // m5b-ui-editor-channel (UI redesign 3.4, 10.11): e is lit while the Channel
 // zone shows its track (.on and aria-pressed="true", the app-only rule of
-// shell.css), and a press reports the strip's track. The master's e is
-// M6c's and a proposed track has none.
-test('e is lit while the Channel zone shows its track; the master and a proposed track have no e', () => {
+// shell.css), and a press reports the strip's track. The master's e is lit
+// by its own prop (m6c-ui-master-channel), not by a track's; a proposed track has none.
+test('e is lit while the Channel zone shows its track; the master\'s e is not lit by a track; a proposed track has no e', () => {
   const lit = render([kick(), snare()], { channelTrackId: 'trk_b' });
   const [a, b] = strips(lit);
   const e = (strip: Element) => find(find(strip, byClass('btns')), (el) => classes(el).includes('e'));
@@ -234,8 +234,9 @@ test('e is lit while the Channel zone shows its track; the master and a proposed
   assert.equal(e(a!).attrs['aria-pressed'], 'false');
   assert.ok(e(a!).attrs['aria-label']!.includes('Kick'), 'named for its track');
   const master = find(lit, (el) => classes(el).includes('master'));
-  assert.equal(findAll(master, (el) => classes(el).includes('e')).length, 0, 'the master has no e');
-  assert.equal(findAll(master, byAttr('data-part-of')).filter((el) => el.attrs['data-part-of'] === 'edit').length, 0);
+  const masterE = find(master, byAttr('data-part-of', 'edit'));
+  assert.deepEqual(classes(masterE).sort(), ['e', 'msr'], 'the master\'s e is unlit while the zone shows a track');
+  assert.equal(masterE.attrs['aria-pressed'], 'false');
 });
 
 // The Channel zone is no MixConsole strip since m5c-ui-channel-inspector
@@ -327,7 +328,7 @@ test('the selected track\'s strip is .sel', () => {
   assert.ok(classes(b!).includes('sel'));
 });
 
-test('the master strip is the mockup\'s .strip.master: its loudness row, scale, fader and meter, the level and the peak value, its name; the rest empty', () => {
+test('the master strip is the mockup\'s .strip.master: its rack, loudness row, M and e, scale, fader and meter, the level and the peak value, R and W, its name', () => {
   const root = render([kick()]);
   const master = find(root, (el) => classes(el).includes('master'));
   const mockup = mockupMaster();
@@ -335,8 +336,8 @@ test('the master strip is the mockup\'s .strip.master: its loudness row, scale, 
   assert.deepEqual(elements(master).map(sig), elements(mockup).map(sig));
   assert.equal(styleOf(master, '--c'), 'var(--lit-1)');
   const [ins, loudness, buttons, fad, readout, automation, name] = elements(master);
-  // The master's M, rack and e are M6c's.
-  assertEmptyBox(ins!, 'master .ins');
+  // The master's rack, M and e (m6c-ui-master-channel; master-strip-port.test.tsx).
+  assert.equal(ins!.attrs['data-part-of'], 'inserts');
   // m5b-ui-meter (mockup.html line 201): the LUFS-S label and the value the meter surface writes.
   assert.equal(loudness!.attrs['data-part-of'], 'loudness');
   assert.equal(loudness!.attrs['data-testid'], 'strip-master-loudness');
@@ -349,7 +350,8 @@ test('the master strip is the mockup\'s .strip.master: its loudness row, scale, 
   assert.equal(styleOf(value!, 'color'), styleOf(elements(mockLoudness)[1]!, 'color'));
   assert.equal(text(value!), '', 'the value is written by the meter surface, not React');
   assert.equal(value!.attrs['data-testid'], 'strip-master-lufs');
-  assertEmptyBox(buttons!, 'master buttons');
+  assert.equal(buttons!.attrs['data-part-of'], 'buttons');
+  assert.deepEqual(elements(buttons!).map((el) => el.attrs['data-part-of']), ['mute', 'edit']);
   // R and W (m6a-ui-automation): the mockup's two spans, which carry no id.
   const mAutomation = find(mockup, byAttr('data-part', 'strip-master-automation'));
   assert.equal(automation!.attrs['data-part-of'], 'automation');
@@ -411,7 +413,7 @@ test('without features.masterGain, master.set_gain or the gesture methods the ma
     const [, column] = elements(find(master, byClass('fad')));
     assertEmptyBox(column!, 'the master fader column');
     assert.deepEqual(elements(find(master, byClass('readout'))).map(sig), ['button.pk']);
-    assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-fader-area', 'strip-master-loudness', 'strip-master-meter', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
+    assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-buttons', 'strip-master-edit', 'strip-master-fader-area', 'strip-master-inserts', 'strip-master-loudness', 'strip-master-meter', 'strip-master-mute', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
   }
 });
 
