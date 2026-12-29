@@ -3,8 +3,10 @@
 // the moment of the loss. A revision the window saw in session.changed or a
 // command's result is durable (Protocol v0 item 11), so with nothing in
 // flight every change is kept. An unanswered request that commits a revision
-// (session-client.ts, COMMITTING) or an open gesture may be missing; a recording is kept up to the engine's last
-// checkpoint and offered when it is back; a running job did not finish. It
+// (session-client.ts, COMMITTING) or an open gesture may be missing; a
+// recording, and takes still being committed, are kept up to the engine's
+// last checkpoint and offered when it is back; a running job (an export, a
+// file still importing, a pending take's accepted Keep) did not finish. It
 // never names a revision.
 
 import type { T } from '../i18n/t';
@@ -15,23 +17,28 @@ export interface LossWitness {
   // A gesture (a fader drag, a clip drag) begun and not committed.
   readonly gesture: boolean;
   readonly recording: boolean;
-  // Jobs running: an export, each file still importing.
+  // Jobs running: an export, each file still importing, each accepted Keep of a pending take.
   readonly jobs: number;
 }
 
 export const NOTHING_IN_FLIGHT: LossWitness = Object.freeze({ commands: 0, gesture: false, recording: false, jobs: 0 });
 
 // What the window has in flight, as the witness counts it: an export queued
-// or running and every file still importing are unfinished jobs.
+// or running, every file still importing and every accepted Keep whose job
+// has not ended are unfinished jobs; takes being committed are the recording's.
 export interface LiveSources {
   readonly unanswered: number;
   readonly gestureActive: boolean;
   readonly gestureOpenAtLoss: boolean;
   readonly recording: boolean;
+  // The recording ended and its takes are not committed yet (record.changed, `committing`).
+  readonly committing: boolean;
   // The export job's state, or null without one.
   readonly exportState: string | null;
   // Files whose media.import has not ended.
   readonly importing: number;
+  // Accepted record.recover_take jobs that have not ended.
+  readonly recovering: number;
 }
 
 export function liveWitness(sources: LiveSources): LossWitness {
@@ -39,8 +46,8 @@ export function liveWitness(sources: LiveSources): LossWitness {
   return {
     commands: sources.unanswered,
     gesture: sources.gestureActive || sources.gestureOpenAtLoss,
-    recording: sources.recording,
-    jobs: exporting + sources.importing,
+    recording: sources.recording || sources.committing,
+    jobs: exporting + sources.importing + sources.recovering,
   };
 }
 

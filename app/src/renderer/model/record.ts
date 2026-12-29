@@ -440,6 +440,8 @@ export class RecordController {
   readonly #options: RecordControllerOptions;
   readonly #decided = new Set<string>();
   readonly #pendingListeners = new Set<() => void>();
+  // Accepted Keeps whose job has not ended.
+  #recovering = 0;
   readonly #blockedListeners = new Set<(card: CardCase, anchor: CardAnchor) => void>();
   // The deferred input is being opened: another click waits for it.
   #openingInput = false;
@@ -668,6 +670,13 @@ export class RecordController {
     };
   }
 
+  // The accepted Keeps whose job has not ended: jobs in flight for the
+  // disconnect banner's witness (model/loss-report.ts). A Keep not answered
+  // yet is the client's to count (session-client.ts, COMMITTING).
+  get recovering(): number {
+    return this.#recovering;
+  }
+
   // Keep (accept) or Discard a pending take; resolves true when the engine took
   // it, which for Keep is the end of the job it answers with. Keep commits the take onto main, so the edit guard holds it.
   async recoverTake(takeId: string, accept: boolean): Promise<boolean> {
@@ -676,7 +685,14 @@ export class RecordController {
     let ok = await this.#request('record.recover_take', { takeId, accept }, (result) => {
       jobId = (result as { jobId?: unknown } | null)?.jobId;
     });
-    if (ok && typeof jobId === 'string') ok = await this.#jobDone(jobId);
+    if (ok && typeof jobId === 'string') {
+      this.#recovering += 1;
+      try {
+        ok = await this.#jobDone(jobId);
+      } finally {
+        this.#recovering -= 1;
+      }
+    }
     if (ok) {
       this.#decided.add(takeId);
       for (const listener of [...this.#pendingListeners]) listener();
