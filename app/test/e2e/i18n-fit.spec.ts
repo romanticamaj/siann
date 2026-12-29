@@ -3217,3 +3217,200 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
   expect(failures).toEqual([]);
 });
 
+
+// m5c-ui-feedback-window, fix round 1 (UI redesign 11.1 "Contrast and size",
+// 11.2; acceptance 3's e2e sample): in the fidelity session at 1440x900, with
+// every zone shown, the window's text that carries meaning reads at 4.5:1 or
+// more on what it is drawn on, and its Chinese text is at least 11 px. Left
+// out, as 11.1 lets them: what is disabled, a display value's separators and
+// an empty locator's dash (decoration), an empty insert slot's +, a strip's
+// name tag (on the track's colour, which the computed styles do not see), a
+// muted track's header and strip (the mute's dimming is its signal), and the
+// shared .msr rule of M, S, R and e, which shell.css never restates. The
+// sample names the rows the review measured, so the scan is never empty.
+test('the window\'s meaningful text reads at 4.5:1 and its Chinese text at 11 px or more (an e2e sample, en and zh-TW)', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-contrast-'));
+  const sessionDir = prepareBundle(scratch);
+  const SAMPLE = ['.lcd .lbl', '[data-testid=track-count]', '.th .idx', '.th .r2 .pan', '.zone-lower .tabs .tab:not(.on)', '.zone-right .p-head .tab:not(.on)', '.statusbar .devseg', '[data-part=status-xruns]', '.z-head .k', '.zone-lower .tabs kbd'];
+  const failures: string[] = [];
+  for (const language of ['zh-TW', 'en-US']) {
+    await app?.close().catch(() => undefined);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, `user-data-${language}`), languages: [language] });
+    page = await app.firstWindow();
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await layOut(SIZES[0]!, ['left', 'lower', 'right']);
+    await expect(page.getByTestId('xruns')).toBeVisible();
+    for (const selector of SAMPLE) await expect(page.locator(selector).first(), selector).toBeVisible();
+    const found = await page.evaluate((sample) => {
+      type Rgba = [number, number, number, number];
+      const parse = (value: string): Rgba => {
+        if (value === 'transparent') return [0, 0, 0, 0];
+        const [r = 0, g = 0, b = 0, a = 1] = (value.match(/[\d.]+/g) ?? []).map(Number);
+        return [(r / 255) * a, (g / 255) * a, (b / 255) * a, a];
+      };
+      const over = (src: Rgba, dst: Rgba): Rgba => src.map((c, i) => c + dst[i]! * (1 - src[3])) as Rgba;
+      const fade = (c: Rgba, o: number): Rgba => c.map((v) => v * o) as Rgba;
+      const ratio = (el: Element) => {
+        const chain: Element[] = [];
+        for (let at: Element | null = el; at; at = at.parentElement) chain.push(at);
+        const drawn = (withText: boolean): Rgba => {
+          let inside: Rgba = withText ? parse(getComputedStyle(el).color) : [0, 0, 0, 0];
+          for (const at of chain) {
+            const style = getComputedStyle(at);
+            inside = fade(over(inside, parse(style.backgroundColor)), Number(style.opacity));
+          }
+          return over(inside, [1, 1, 1, 1]);
+        };
+        const luminance = ([r, g, b]: Rgba) => {
+          const [lr, lg, lb] = [r, g, b].map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * lr! + 0.7152 * lg! + 0.0722 * lb!;
+        };
+        const [a, b] = [luminance(drawn(true)), luminance(drawn(false))];
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      };
+      const EXEMPT = '[disabled], [aria-disabled="true"], .lcd .val > em, .lcd .loc > em, .slot.empty, .nametag, .th.muted, .strip.muted, .msr';
+      const out: string[] = [];
+      const sampled = new Set<string>();
+      for (const el of document.querySelectorAll('body *')) {
+        const text = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? '').join('').trim();
+        if (!text || el.getClientRects().length === 0 || el.closest(EXEMPT)) continue;
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 || box.bottom < 0 || box.top > window.innerHeight || box.right < 0 || box.left > window.innerWidth) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility === 'hidden') continue;
+        for (const selector of sample) if (el.matches(selector)) sampled.add(selector);
+        const name = `${el.tagName.toLowerCase()}${(el as HTMLElement).dataset.testid ? `[data-testid=${(el as HTMLElement).dataset.testid}]` : ''}.${String(el.className).trim().split(/\s+/).join('.')} "${text.slice(0, 24)}"`;
+        const contrast = ratio(el);
+        if (contrast < 4.5) out.push(`${name}: contrast ${contrast.toFixed(2)} under 4.5`);
+        if (/[\u3400-\u9fff]/.test(text) && parseFloat(style.fontSize) < 11) out.push(`${name}: ${style.fontSize} under 11px`);
+      }
+      for (const selector of sample) if (!sampled.has(selector)) out.push(`the sample ${selector} was not measured`);
+      return out;
+    }, SAMPLE);
+    for (const entry of found) failures.push(`${language}: ${entry}`);
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-feedback-window, fix round 1 (UI redesign 11.1 "Messages", "The
+// disconnect banner", "What is asked", "The status bar and About"; agent
+// rules, test matrix rule 3): the feature's controls fit in en, zh-Hant,
+// zh-Hans and the pseudo-locale at 1440x900 and 1024x700: Recent messages,
+// About with its rows and its language select, the disconnect banner (its
+// title, sentence, Retry now and Details), the close question while
+// recording and the missing project's question. On the way, the user path of
+// closing a project while it records: Enter on Stop and close does nothing,
+// Escape keeps recording, Stop and close stops it and closes the project.
+test('Recent messages, About, the disconnect banner, the close question while recording and the missing project fit in every locale at either window size', async () => {
+  test.setTimeout(480_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-feedback-'));
+  const sessionDir = seedBundle(path.join(scratch, 'run'), [
+    { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+    { id: 'trk_keys', name: 'Keys' },
+  ]);
+  const userData = path.join(scratch, 'user-data');
+  fs.mkdirSync(userData, { recursive: true });
+  // A recent project whose folder is gone, for the missing project's question.
+  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(scratch, 'Gone', 'Gone Song.siann'), openedAt: null }] }));
+  // A long wait before the shell starts a stopped engine again, so the banner's countdown holds still.
+  app = await launchApp({ sessionDir, userData, languages: ['en-US'], audio: FAKE_INPUT, backoffMs: 600_000 });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const failures: string[] = [];
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const check = async (what: string, fits: string, lines: string) => {
+    for (const next of LOCALES) {
+      await locale(next);
+      for (const size of SIZES) {
+        await layOut(size);
+        for (const entry of [...(await overflowing(fits)), ...(await wrapped(lines))]) failures.push(`${what} ${next} ${size.width}x${size.height}: ${entry}`);
+        // Nothing of it leaves the window.
+        const out = await page.locator(fits).evaluateAll((els) =>
+          els.filter((el) => el.getClientRects().length > 0).flatMap((el) => {
+            const r = el.getBoundingClientRect();
+            return r.left < -0.5 || r.right > window.innerWidth + 0.5 || r.bottom > window.innerHeight + 0.5 ? [`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 30)}" leaves the window`] : [];
+          }),
+        );
+        for (const entry of out) failures.push(`${what} ${next} ${size.width}x${size.height}: ${entry}`);
+      }
+    }
+    await locale('en');
+    await layOut(SIZES[0]!);
+  };
+
+  // Recent messages, with a message of each kind and a detail.
+  await page.evaluate(({ removed, error, detail }) => {
+    const toasts = (window as unknown as { __siannToasts: { push(m: string, reword?: undefined, options?: { kind?: string; detail?: string }): number } }).__siannToasts;
+    toasts.push(removed, undefined, { kind: 'done' });
+    toasts.push(error, undefined, { kind: 'error', detail });
+  }, { removed: translator('en')('removed.tracks', { count: 2 }), error: translator('en')('toast.engineBackMoved'), detail: 'invalid_state' });
+  await page.getByTestId('messages-button').click();
+  await expect(page.getByTestId('message-list')).toBeVisible();
+  await check('Recent messages', '.message-list, .message-list .mh', '.message-list .mh, .message-list .mi > small');
+  await page.getByTestId('messages-button').click();
+  await expect(page.getByTestId('message-list')).toHaveCount(0);
+
+  // About: the engine, its version and whole commit, the licence, the source, the language select.
+  await page.getByTestId('about').click();
+  await expect(page.getByTestId('about-panel')).toBeVisible();
+  await check('About', '.about-panel h3, .about-panel dt, .about-panel select, .about-panel .ft .btn', '.about-panel h3, .about-panel dt, .about-panel .ft .btn');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('about-panel')).toBeHidden();
+
+  // The disconnect banner: the engine stops; the shell waits before the next start.
+  const pid = await app.evaluate(() => (globalThis as unknown as { __siannShell: { pid(): number | null } }).__siannShell.pid());
+  process.kill(pid!);
+  await expect(page.getByTestId('connection-banner')).toBeVisible();
+  await expect(page.getByTestId('connection-banner-seconds')).toBeVisible();
+  await check('the disconnect banner', '.connection-banner, .connection-banner .btn, [data-testid=connection-banner-title]', '.connection-banner .btn, [data-testid=connection-banner-title]');
+  await page.getByTestId('connection-retry').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: 60_000 });
+  await expect(page.getByTestId('connection-banner')).toHaveCount(0);
+
+  // Closing while recording: the question, and its keys.
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
+  await page.getByTestId('track-record-trk_vox').click();
+  await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('transport-record').click();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  const closeProject = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('project.close')?.enabled ?? false)).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('project.close')!.click());
+  };
+  await closeProject();
+  const leave = page.locator('dialog[open][data-testid="leave-dialog"]');
+  await expect(leave).toBeVisible();
+  // Keep recording is the default and has the focus; Stop and close cannot be undone.
+  await expect(leave.getByTestId('leave-dialog-1')).toBeFocused();
+  await expect(leave.getByTestId('leave-dialog-0')).toHaveAttribute('data-unsafe', 'true');
+  await check('the close question', 'dialog[open].dlg.ask h3, dialog[open].dlg.ask .ft .btn', 'dialog[open].dlg.ask .ft .btn');
+  // Enter on Stop and close does nothing: the question stays and the recording goes on.
+  await leave.getByTestId('leave-dialog-0').focus();
+  await page.keyboard.press('Enter');
+  await expect(leave).toBeVisible();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  // Escape is Keep recording.
+  await page.keyboard.press('Escape');
+  await expect(leave).toHaveCount(0);
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  // Stop and close, pressed: the recording stops, its take is kept, the project closes.
+  await closeProject();
+  await expect(leave).toBeVisible();
+  await leave.getByTestId('leave-dialog-0').click();
+  await expect(page.getByTestId('start-view')).toBeVisible({ timeout: 30_000 });
+
+  // The missing project's question, from Enter on its row.
+  const missingRow = page.locator('[data-testid^="start-recent-"].missing').first();
+  await missingRow.click();
+  await page.keyboard.press('Enter');
+  const missing = page.locator('dialog[open][data-testid="missing-project"]');
+  await expect(missing).toBeVisible();
+  await check('the missing project', 'dialog[open].dlg.ask h3, dialog[open].dlg.ask .ft .btn', 'dialog[open].dlg.ask .ft .btn');
+  await missing.getByTestId('missing-project-1').click();
+  await expect(missing).toHaveCount(0);
+  expect(failures).toEqual([]);
+});

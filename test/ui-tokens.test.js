@@ -669,7 +669,7 @@ test('meaningful text reads at 4.5:1: --tx-hint on --bg-0 to --bg-4, --tx-2 on -
 // disabled (WCAG's exception for inactive controls), a placeholder, and the
 // decorative units and separators the mockups draw in it. Each is a selector
 // fragment of the rule.
-const DIM_ALLOWED = [':disabled', '[aria-disabled="true"]', '::placeholder', '.off', '[readonly]', '.record-bars-unit', '.lcd .loc > em', '.lcd .cell.static .val', '.muted .nametag'];
+const DIM_ALLOWED = [':disabled', '[aria-disabled="true"]', '::placeholder', '.off', '[readonly]', '.record-bars-unit', '.lcd .loc > em', '.muted .nametag'];
 
 test('no rule of shell.css nor renderer code colours text --tx-3 or --tx-4 outside the short list', () => {
   const shell = noComments(read('app', 'renderer', 'shell.css'));
@@ -705,4 +705,46 @@ test('a Chinese name on a canvas is drawn at --fs-cjk-min or more', () => {
   // The clip titles and the marker labels go through hanFont, which takes --fs-cjk-min for Han text.
   assert.match(timeline, /import \{[^}]*\bhanFont\b[^}]*\} from '\.\.\/i18n\/han-font'/);
   assert.ok(!timeline.includes("ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;"), 'no name font is a bare --fs-micro');
+});
+
+// m5c-ui-feedback-window, fix round 1 (UI redesign 11.1 "Contrast and size";
+// 11.2): text that carries meaning and that a shared rule of
+// app/renderer/ui/*.css draws in --tx-3 or --tx-4, or under 11 px in
+// Chinese, is set right by a shell.css rule under its module's root: the
+// colour --tx-hint in every locale, the size max(<its size>,
+// var(--fs-cjk-min)) under :lang(zh). The shared rules are not edited. Each
+// row: the shared rule's selector, what it draws, and the shell.css selector
+// that sets it right (a fragment of the rule's selector).
+const MEANING = [
+  { shared: '.lcd .lbl', what: 'the top bar display\'s labels', shell: '.topbar .lcd .lbl', size: 'fs-micro' },
+  { shared: '.z-head .k', what: 'the left zone\'s key hint', shell: '.zone-left .z-head .k' },
+  { shared: '.tabs kbd', what: 'the lower zone tabs\' key hints', shell: '.zone-lower .tabs kbd' },
+  { shared: '.tabs', what: 'the lower zone\'s tabs at rest', shell: '.zone-lower .tabs' },
+  { shared: '.p-head', what: 'the right zone\'s tabs at rest', shell: '.zone-right .p-head' },
+  { shared: '.corner .cnt', what: 'the track list\'s count', shell: '.zone-project .corner .cnt', size: 'fs-10h' },
+  { shared: '.th .idx', what: 'the track numbers', shell: '.zone-project .th .idx' },
+  { shared: '.th .r2', what: 'the track header\'s pan and channels', shell: '.zone-project .th .r2' },
+  { shared: '.statusbar', what: 'the status bar\'s words and figures', shell: '.app > .statusbar' },
+  { shared: '.devseg', what: 'the device segment', shell: '.statusbar .devseg' },
+];
+
+test('the shared rules\' dim or small meaningful text is set right in shell.css: --tx-hint, and --fs-cjk-min under :lang(zh)', () => {
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const rules = [...shell.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
+  for (const row of MEANING) {
+    // The shared rule still draws it dim, or small (else the row is stale).
+    const shared = new RegExp(`(^|[}\\s,])${row.shared.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(UI_CSS);
+    assert.ok(shared, `app/renderer/ui has ${row.shared}`);
+    assert.match(shared[2], /color:var\(--tx-[34]\)/, `${row.shared} draws ${row.what} in --tx-3 or --tx-4`);
+    const coloured = rules.some((r) => r.selector.split(',').some((s) => s.trim() === row.shell) && /(^|[;\s])color:\s*var\(--tx-hint\)/.test(r.body));
+    assert.ok(coloured, `shell.css sets ${row.what} (${row.shell}) in --tx-hint`);
+    if (row.size) {
+      const sized = rules.some(
+        (r) => r.selector.split(',').some((s) => s.trim() === `:lang(zh) ${row.shell}`) && new RegExp(`font-size:\\s*max\\(var\\(--${row.size}\\),\\s*var\\(--fs-cjk-min\\)\\)`).test(r.body),
+      );
+      assert.ok(sized, `shell.css sets ${row.what} at max(var(--${row.size}), var(--fs-cjk-min)) under :lang(zh)`);
+    }
+  }
+  // Every token under 11 px the rows name is under --fs-cjk-min, so the max() is what sets it.
+  for (const row of MEANING.filter((r) => r.size)) assert.ok(parseFloat(value(row.size)) < 11, `--${row.size} is under 11 px`);
 });
