@@ -35,6 +35,7 @@ import { ProjectController, type RecentProject, type ShellPort, type ShellProjec
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { NewProjectForm, RecentColumn, RecentMenu, StartAudioRow, StartView, type NewProjectFormProps, type RecentColumnProps, type StartAudioProps } from '../../src/renderer/shell/StartView';
 import { MAC, SHARED, statusOf, WINDOWS } from './support/devices';
+import { onPlatform, PLATFORMS } from './support/platform';
 
 function fixedLocale(locale: Locale): LocaleStore {
   return { subscribe: () => () => undefined, getSnapshot: () => locale, setLocale: () => undefined } as unknown as LocaleStore;
@@ -195,8 +196,11 @@ test('the form: start-a\'s fields without the time signature, the sample rate re
       assert.ok(markup.includes(`<div class="ro" data-testid="start-rate"><span class="mono">48 kHz</span><span class="hint">${t('start.rateDevice', { device: 'Scarlett 4i4' })}</span></div>`), markup);
       assert.ok(!markup.includes('4/4'), 'no time signature');
       assert.ok(!/signature|拍號/i.test(markup), 'no time signature label');
-      // Create: the ordinary lit primary button, with Enter beside it.
-      assert.ok(markup.includes(`<div class="create"><button type="submit" class="btn primary" data-testid="start-create">${t('start.create')}</button><span class="hint">Enter</span></div>`), markup);
+      // Create: the ordinary lit primary button, with Enter beside it, written for the window's platform (Return's glyph on a Mac).
+      for (const platform of PLATFORMS) {
+        const create = `<div class="create"><button type="submit" class="btn primary" data-testid="start-create">${t('start.create')}</button><span class="hint">${{ other: 'Enter', mac: '\u21a9' }[platform]}</span></div>`;
+        assert.ok(onPlatform(platform, () => form()).includes(create), `${locale} ${platform}`);
+      }
     } finally {
       installLocaleStore(fixedLocale('en'));
     }

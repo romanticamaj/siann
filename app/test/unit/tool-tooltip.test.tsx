@@ -19,6 +19,7 @@ import { toolTip } from '../../src/renderer/timeline/tool-hints';
 import type { Tool } from '../../src/renderer/timeline/TimelineCanvas';
 import { TOOLS, tooltipMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, elements, find, findAll, parse, text, type Element } from './support/mockup';
+import { onPlatform } from './support/platform';
 
 const noop = () => undefined;
 const en = translator('en');
@@ -58,7 +59,9 @@ const small = (tip: Element) => text(find(tip, (el) => el.tag === 'small'));
 
 test('the tooltip of an open tool: .tooltip with the name, the preset\'s key in kbd, the sentence in small', () => {
   for (const [i, tool] of ORDER.entries()) {
-    const root = render({ openTip: tool });
+    // The sentence's keys are written for the window's platform (keys/chord-label.ts).
+    assert.equal(small(find(onPlatform('mac', () => render({ openTip: tool })), byClass('tooltip'))), toolTip(tool, en, 'mac', null).sentence, `${tool} on a Mac`);
+    const root = onPlatform('other', () => render({ openTip: tool }));
     const tip = find(root, byClass('tooltip'));
     const mockup = tooltipMarkup(i);
     assert.equal(tip.attrs.role, 'tooltip');

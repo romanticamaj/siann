@@ -17,6 +17,7 @@ import { zoomValue } from '../../src/renderer/timeline/Timeline';
 import { ZoomerView, type ZoomerProps } from '../../src/renderer/timeline/Zoomer';
 import { zoomerMarkup } from './support/arrange-mockup';
 import { classes, elements, parse, type Element } from './support/mockup';
+import { onPlatform, PLATFORMS } from './support/platform';
 
 const en = translator('en');
 const zh = translator('zh-Hant');
@@ -51,11 +52,15 @@ test('the seven controls in the mockup\'s order and classes, with the separator'
 });
 
 test('each button names its key through tipWithKey and runs its command', () => {
-  const app = render();
-  for (const el of elements(app).filter((x) => x.tag === 'button')) {
-    const id = el.attrs['data-command'] as Parameters<typeof tipWithKey>[2];
-    assert.equal(el.attrs.title, tipWithKey(en, en(`command.${id}` as MessageKey), id, 'other'), id);
-    assert.ok(el.attrs['aria-label'], id);
+  // The key is written for the window's platform (keys/chord-label.ts).
+  for (const platform of PLATFORMS) {
+    const app = onPlatform(platform, () => render());
+    for (const el of elements(app).filter((x) => x.tag === 'button')) {
+      const id = el.attrs['data-command'] as Parameters<typeof tipWithKey>[2];
+      assert.equal(el.attrs.title, tipWithKey(en, en(`command.${id}` as MessageKey), id, platform), `${id} ${platform}`);
+      assert.ok(el.attrs['aria-label'], id);
+    }
+    assert.equal(elements(app).find((el) => el.attrs['data-command'] === 'view.zoomFull')!.attrs.title, { other: 'Zoom Full (Shift+F)', mac: 'Zoom Full (\u21e7F)' }[platform]);
   }
   const ran: string[] = [];
   for (const el of walk(ZoomerView(props({ onCommand: (id) => ran.push(id) })))) {
