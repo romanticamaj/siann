@@ -18,8 +18,11 @@
 #include <ixwebsocket/IXHttp.h>
 #include <ixwebsocket/IXNetSystem.h>
 #include <ixwebsocket/IXSocket.h>
+#include <ixwebsocket/IXSocketTLSOptions.h>
 #include <ixwebsocket/IXWebSocket.h>
 #include <ixwebsocket/IXWebSocketServer.h>
+
+#include "tls.hpp"
 
 namespace siann::protocol {
 
@@ -55,6 +58,8 @@ std::string reasonPhrase(int status) {
         case 403: return "Forbidden";
         case 404: return "Not Found";
         case 405: return "Method Not Allowed";
+        case 421: return "Misdirected Request";
+        case 429: return "Too Many Requests";
         case 500: return "Internal Server Error";
         default: return "Error";
     }
@@ -95,7 +100,8 @@ struct IxTransport::Impl {
     // HTTP and refuses an upgrade before any socket is created.
     class Server final : public ix::WebSocketServer {
     public:
-        Server(Impl& owner, int port, const std::string& host) : ix::WebSocketServer(port, host), owner_(owner) {}
+        Server(Impl& owner, int port, const std::string& host, std::size_t maxConnections)
+            : ix::WebSocketServer(port, host, ix::SocketServer::kDefaultTcpBacklog, maxConnections), owner_(owner) {}
         ~Server() override = default;
 
     private:
@@ -122,7 +128,8 @@ struct IxTransport::Impl {
             if (!ok || !request) {
                 return;
             }
-            const HttpRequest converted = toRequest(*request);
+            HttpRequest converted = toRequest(*request);
+            converted.remoteAddress = state->getRemoteIp();
             auto upgrade = converted.headers.find("upgrade");
             if (upgrade != converted.headers.end() && lower(upgrade->second) == "websocket") {
                 if (auto rejection = owner_.handlers.onUpgrade(converted)) {
@@ -267,6 +274,17 @@ void IxTransport::setHandlers(TransportHandlers handlers) {
 }
 
 Listening IxTransport::listen(const std::string& host, std::uint16_t port) {
+    return listenWith(host, port, nullptr);
+}
+
+Listening IxTransport::listenTls(const std::string& host, std::uint16_t port, const TlsListenOptions& tls) {
+    // PSA and, on Windows, the threading primitives before IXWebSocket's first
+    // Mbed TLS call (ADR-0020, decision 3).
+    detail::initTls();
+    return listenWith(host, port, &tls);
+}
+
+Listening IxTransport::listenWith(const std::string& host, std::uint16_t port, const TlsListenOptions* tls) {
     if (impl_->server) {
         throw std::runtime_error("the transport is already listening");
     }
@@ -275,8 +293,20 @@ Listening IxTransport::listen(const std::string& host, std::uint16_t port) {
     // and retry if another process takes it in between.
     for (int attempt = 0; attempt < (port == 0 ? kListenAttempts : 1); ++attempt) {
         const int chosen = port == 0 ? ix::getFreePort() : static_cast<int>(port);
-        auto server = std::make_unique<Impl::Server>(*impl_, chosen, host);
+        auto server = std::make_unique<Impl::Server>(
+            *impl_, chosen, host, tls != nullptr ? tls->maxConnections : ix::SocketServer::kDefaultMaxConnections);
         server->disablePerMessageDeflate();
+        if (tls != nullptr) {
+            ix::SocketTLSOptions options;
+            options.tls = true;
+            options.certFile = tls->certificatePem;  // PEM text: IXWebSocket reads it from memory
+            options.keyFile = tls->privateKeyPem;
+            options.caFile = "NONE";  // no client certificates
+            server->setTLSOptions(options);
+            server->setMaxMessageSize(tls->maxMessageBytes);
+            // A failed or timed-out handshake is the peer's: nothing to report.
+            server->setLogCallback([](ix::LogLevel, const std::string&) {});
+        }
         Impl* impl = impl_.get();
         server->setOnConnectionCallback(
             [impl](std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<ix::ConnectionState> state) {

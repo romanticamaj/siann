@@ -110,7 +110,7 @@ cmake -S native -B native/build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C
 S=$PWD/native/tools/sanitizer-suppressions
 cmake --build native/build/asan && ASAN_OPTIONS=halt_on_error=1:suppressions=$S/asan.supp UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1:suppressions=$S/ubsan.supp LSAN_OPTIONS=suppressions=$S/lsan.supp ctest --test-dir native/build/asan --output-on-failure
 # libFuzzer targets: siann_fuzz_<target> for protocol_frame, ws_request, meter_frame,
-# loudness_frame, mcp_http and command_json, each from native/fuzz/corpus/<target>/
+# loudness_frame, mcp_http, command_json, lan_static_path and lan_pair_body, each from native/fuzz/corpus/<target>/
 # (regenerated from the fixtures by node scripts/generate-fuzz-corpus.js)
 cmake -S native -B native/build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-20 -DSIANN_FUZZ=ON -DSIANN_BUILD_TESTS=OFF
 cmake --build native/build/fuzz && native/build/fuzz/fuzz/siann_fuzz_command_json -max_total_time=60 native/fuzz/corpus/command_json

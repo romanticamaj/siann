@@ -64,6 +64,12 @@
 // sets from the credential and the client's name ({type:"auth", ..., client:
 // {name}} or MCP clientInfo.name), plan.changed with the metadata and the
 // rejection note, the agents in engine.status and agent.changed, DELETE /v0/mcp.
+//
+// m7-lan-mode (docs/schemas/protocol-lan-v0.md; spec, M7 amendments
+// (m7-lan-mode)): ServerOptions::lan opens a second, TLS listener with its own
+// credentials (paired LAN client tokens, never the UI or MCP token), POST
+// /v0/pair, the served UI, the scope table and the lan.* methods. The
+// idempotency cache is keyed by (credential, requestId).
 
 #include <chrono>
 #include <cstddef>
@@ -83,6 +89,7 @@
 #include "siann/protocol/bounce_port.hpp"
 #include "siann/protocol/event_stream.hpp"
 #include "siann/protocol/gesture_port.hpp"
+#include "siann/protocol/lan.hpp"
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/realtime_channel.hpp"
 #include "siann/protocol/record_port.hpp"
@@ -191,6 +198,10 @@ struct ServerOptions {
                                         const std::atomic<bool>* cancel)>
         prepareTake;
     JobOptions jobs{};
+    // LAN mode (docs/schemas/protocol-lan-v0.md): the second, TLS listener.
+    // Absent: no second listener, no certificate, and the lan.* methods are
+    // not_supported. The constructor reads or makes the state (LanLaunchError).
+    std::optional<LanOptions> lan;
 };
 
 class ProtocolServer {
@@ -219,6 +230,10 @@ public:
     const std::string& sessionId() const noexcept;
     // The bound port after start().
     std::uint16_t port() const noexcept;
+    // LAN mode after start(): the ready line's lan member (protocol-lan-v0.md,
+    // Opt-in); nullopt without ServerOptions::lan. start() throws LanLaunchError
+    // lan_bind_failed when the LAN listener cannot bind.
+    std::optional<LanReady> lanReady() const;
 
     // A revision committed on the command thread outside the protocol (the
     // engine's own commands): moves the stream's head and publishes

@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +33,17 @@ public:
         listening_ = true;
         host_ = host;
         return Listening{port == 0 ? std::uint16_t{40000} : port};
+    }
+
+    // The LAN listener (m7-lan-mode): records the certificate it was given.
+    Listening listenTls(const std::string& host, std::uint16_t port, const TlsListenOptions& tls) override {
+        if (refuseListen_) {
+            throw std::runtime_error("address in use");
+        }
+        listening_ = true;
+        host_ = host;
+        tls_ = tls;
+        return Listening{port == 0 ? std::uint16_t{40443} : port};
     }
 
     void stop() override { listening_ = false; }
@@ -157,6 +169,9 @@ public:
     }
 
     bool listening() const noexcept { return listening_; }
+    const std::optional<TlsListenOptions>& tls() const noexcept { return tls_; }
+    // listenTls throws, as a port in use would.
+    void refuseListen() noexcept { refuseListen_ = true; }
     const std::string& host() const noexcept { return host_; }
 
 private:
@@ -175,6 +190,8 @@ private:
     ConnectionId nextId_ = 1;
     bool listening_ = false;
     std::string host_;
+    std::optional<TlsListenOptions> tls_;
+    bool refuseListen_ = false;
 };
 
 }  // namespace siann::protocol::testing

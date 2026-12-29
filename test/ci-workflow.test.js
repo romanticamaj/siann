@@ -876,7 +876,9 @@ const NIGHTLY_JOBS = ['tour', 'asan-ubsan', 'fuzz', 'coverage', 'perf'];
 const LOCALES = ['en', 'zh-Hant', 'zh-Hans'];
 // The libFuzzer targets of native/fuzz/CMakeLists.txt (harness.hpp has one
 // function per target).
-const FUZZ_TARGETS = ['protocol_frame', 'ws_request', 'meter_frame', 'loudness_frame', 'mcp_http', 'command_json'];
+const FUZZ_TARGETS = ['protocol_frame', 'ws_request', 'meter_frame', 'loudness_frame', 'mcp_http', 'command_json',
+  // m7-lan-mode: the served UI's path parser and the pairing body.
+  'lan_static_path', 'lan_pair_body'];
 const SUPPRESSIONS = 'native/tools/sanitizer-suppressions';
 
 const nightlyText = () => {

@@ -8,6 +8,8 @@ add_library(siann_fuzz_harness STATIC src/harness.cpp)
 target_include_directories(siann_fuzz_harness PUBLIC include)
 # The in-memory transport of the protocol tests, shared rather than copied.
 target_include_directories(siann_fuzz_harness PRIVATE "${PROJECT_SOURCE_DIR}/libs/protocol/tests")
+# The LAN listener's parsers (lan_internal.hpp, m7-lan-mode).
+target_include_directories(siann_fuzz_harness PRIVATE "${PROJECT_SOURCE_DIR}/libs/protocol/src")
 target_link_libraries(siann_fuzz_harness PUBLIC siann::protocol siann::session siann::command siann::model
   siann::hash)
 target_compile_features(siann_fuzz_harness PUBLIC cxx_std_20)
@@ -29,7 +31,9 @@ set(SIANN_FUZZ_TARGETS
   meter_frame=meterFrame
   loudness_frame=loudnessFrame
   mcp_http=mcpHttp
-  command_json=commandJson)
+  command_json=commandJson
+  lan_static_path=lanStaticPath
+  lan_pair_body=lanPairBody)
 
 if(SIANN_FUZZ)
   foreach(entry IN LISTS SIANN_FUZZ_TARGETS)

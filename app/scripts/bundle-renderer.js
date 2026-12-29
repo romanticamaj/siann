@@ -10,6 +10,14 @@
 // react-dom never calls a <Profiler>'s onRender, so the e2e's count of React
 // commits (UI redesign spec 5.6) needs this one. main.ts serves it in place of
 // renderer.js only under SIANN_SHELL_TEST=1 with SIANN_SHELL_PROFILING=1.
+//
+// Then the LAN bundle (m7-lan-mode; docs/schemas/protocol-lan-v0.md, Served
+// UI), dist/lan, the directory siann-engine --ui-dir serves: renderer.js, the
+// stylesheets and the fonts of app/renderer, and its index.html without the
+// Content-Security-Policy meta element (it names 127.0.0.1 and would forbid the
+// same-origin wss socket; the engine's header is the policy there). Only the
+// extensions the engine's static table serves are copied.
+const fs = require('node:fs');
 const path = require('node:path');
 const esbuild = require('esbuild');
 
@@ -36,9 +44,37 @@ async function build(outName, alias) {
   });
 }
 
+const LAN_DIR = path.join(APP_DIR, 'dist', 'lan');
+const LAN_EXTENSIONS = new Set(['.html', '.js', '.css', '.json', '.woff2', '.png', '.svg', '.ico']);
+const CSP_META = /\s*<meta http-equiv="Content-Security-Policy"[^>]*>/i;
+
+function copyServed(from, to) {
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (entry.isDirectory()) {
+      copyServed(source, target);
+    } else if (LAN_EXTENSIONS.has(path.extname(entry.name)) && entry.name !== 'index.html') {
+      fs.mkdirSync(to, { recursive: true });
+      fs.copyFileSync(source, target);
+    }
+  }
+}
+
+function writeLanBundle() {
+  fs.rmSync(LAN_DIR, { recursive: true, force: true });
+  fs.mkdirSync(LAN_DIR, { recursive: true });
+  copyServed(path.join(APP_DIR, 'renderer'), LAN_DIR);
+  const html = fs.readFileSync(path.join(APP_DIR, 'renderer', 'index.html'), 'utf8');
+  if (!CSP_META.test(html)) throw new Error('renderer/index.html has no Content-Security-Policy meta element to leave out');
+  fs.writeFileSync(path.join(LAN_DIR, 'index.html'), html.replace(CSP_META, ''));
+  fs.copyFileSync(path.join(APP_DIR, 'dist', 'src', 'renderer', 'renderer.js'), path.join(LAN_DIR, 'renderer.js'));
+}
+
 async function main() {
   await build('renderer.js', {});
   await build('renderer.profiling.js', { 'react-dom/client': 'react-dom/profiling' });
+  writeLanBundle();
 }
 
 main().catch((error) => {

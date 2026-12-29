@@ -7,12 +7,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "support/protocol_fixture.hpp"
+#include "../src/lan_internal.hpp"  // the LAN scope table (m7-lan-mode)
 #include "../src/mcp_adapter.hpp"  // the tool table, kNotMcp and kMethods
 
 using namespace siann;
@@ -125,6 +127,30 @@ TEST_CASE("automation.arm and automation.arm_state are served and in kNotMcp", "
     const auto served = servedMethodNames();
     const auto excluded = excludedMethodNames();
     for (const char* method : {"automation.arm", "automation.arm_state"}) {
+        INFO(method);
+        CHECK(std::find(served.begin(), served.end(), method) != served.end());
+        CHECK(std::find(excluded.begin(), excluded.end(), method) != excluded.end());
+    }
+}
+
+// m7-lan-mode (docs/schemas/protocol-lan-v0.md, Scopes): a new method's LAN
+// scope is a choice, never a default.
+TEST_CASE("every method of kMethods has exactly one row in the LAN scope table", "[protocol][lan][parity]") {
+    std::map<std::string, int> rows;
+    for (const protocol::detail::LanScopeEntry& entry : protocol::detail::lanScopeTable()) {
+        ++rows[std::string(entry.method)];
+    }
+    for (const std::string_view method : protocol::detail::protocolMethods()) {
+        INFO(std::string(method) << " has no row (or more than one) in kLanScopes, lan_scopes.cpp");
+        CHECK(rows[std::string(method)] == 1);
+    }
+    CHECK(rows.size() == protocol::detail::protocolMethods().size());
+}
+
+TEST_CASE("the lan client methods are served and in kNotMcp", "[protocol][lan][parity]") {
+    const auto served = servedMethodNames();
+    const auto excluded = excludedMethodNames();
+    for (const char* method : {"lan.pairing_start", "lan.pairing_cancel", "lan.clients", "lan.revoke"}) {
         INFO(method);
         CHECK(std::find(served.begin(), served.end(), method) != served.end());
         CHECK(std::find(excluded.begin(), excluded.end(), method) != excluded.end());

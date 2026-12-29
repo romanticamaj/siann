@@ -8,7 +8,8 @@
 // - GPL-2.0.txt: SIANN's own sources (the repository's LICENSE);
 // - JUCE's licence, and the notices of the Steinberg SDKs JUCE carries (ASIO,
 //   VST3), from the JUCE source the engine build used;
-// - CLAP, IXWebSocket, r8brain and dr_libs, linked into siann-engine;
+// - CLAP, IXWebSocket, Mbed TLS and TF-PSA-Crypto (m7-lan-mode, ADR-0020),
+//   r8brain and dr_libs, linked into siann-engine;
 // - the OFL texts of the fonts the renderer ships;
 // - <package>-LICENSE.txt for every npm package app/package-lock.json installs
 //   for run time (React, react-dom and its scheduler: all
@@ -70,6 +71,9 @@ function sources(buildDir) {
       'LICENSE.txt'),
     'CLAP-LICENSE.txt': path.join(dep('clap'), 'LICENSE'),
     'IXWebSocket-LICENSE.txt': path.join(dep('ixwebsocket'), 'LICENSE.txt'),
+    // The release archive carries both notices (Apache-2.0 OR GPL-2.0-or-later).
+    'MbedTLS-LICENSE.txt': path.join(dep('mbedtls'), 'LICENSE'),
+    'TF-PSA-Crypto-LICENSE.txt': path.join(dep('mbedtls'), 'tf-psa-crypto', 'LICENSE'),
     'r8brain-LICENSE.txt': path.join(dep('r8brain'), 'LICENSE'),
     'dr_libs-LICENSE.txt': path.join(dep('dr_libs'), 'LICENSE'),
     'Inter-OFL.txt': path.join(APP, 'renderer', 'fonts', 'Inter-OFL.txt'),

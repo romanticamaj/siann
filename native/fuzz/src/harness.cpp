@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "fake_transport.hpp"
+#include "lan_internal.hpp"
 #include "siann/command/command.hpp"
 #include "siann/command/plan.hpp"
 #include "siann/hash/jcs.hpp"
@@ -257,6 +258,22 @@ bool loudnessFrameDecodes(const std::uint8_t* data, std::size_t size) {
 void mcpHttp(const std::uint8_t* data, std::size_t size) {
     Server& s = *mcpServer();
     (void)s.mcp(std::string(view(data, size)));
+}
+
+void lanStaticPath(const std::uint8_t* data, std::size_t size) {
+    const std::string_view path = view(data, size);
+    if (const std::optional<std::string> relative = protocol::detail::staticRelativePath(path)) {
+        const std::size_t dot = relative->rfind('.');
+        if (dot != std::string::npos) {
+            (void)protocol::detail::staticContentType(std::string_view(*relative).substr(dot));
+        }
+    }
+}
+
+void lanPairBody(const std::uint8_t* data, std::size_t size) {
+    if (const std::optional<protocol::detail::PairBody> body = protocol::detail::parsePairBody(view(data, size))) {
+        (void)protocol::detail::normalizePairingCode(body->code);
+    }
 }
 
 void commandJson(const std::uint8_t* data, std::size_t size) {

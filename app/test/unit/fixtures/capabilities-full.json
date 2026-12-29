@@ -34,7 +34,8 @@
     "agent.request", "agent.cancel_request", "agent.requests", "agent.next_request", "agent.answer_request",
     "automation.arm", "automation.arm_state",
     "engine.set_main_output", "engine.test_tone", "engine.input_meters",
-    "render.bounce"
+    "render.bounce",
+    "lan.pairing_start", "lan.pairing_cancel", "lan.clients", "lan.revoke"
   ],
   "features": {
     "plans": true,
@@ -86,6 +87,7 @@
     "markers": true,
     "automationLanes": true,
     "automationWritePasses": true,
+    "lan": true,
     "automation": {"precision": {"builtin": "sample", "clap": "sample"}}
   },
   "limits": { "syncChunkEntities": 256, "inboxCapacity": 256, "idempotencyCapacity": 1024, "agentIdleMs": 300000, "agentsRetained": 32,

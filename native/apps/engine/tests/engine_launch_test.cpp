@@ -57,6 +57,7 @@
 #include "siann/media/audio.hpp"
 #include "support/peaks_fixtures.hpp"
 #include "support/piped_process.hpp"
+#include "support/tls_client.hpp"  // the protocol tests' TLS client (m7-lan-mode)
 #include "support/ws_clients.hpp"
 
 #if defined(SIANN_ENGINE_WITH_JUCE)
@@ -595,6 +596,132 @@ TEST_CASE("a bad --session exits 1 with a JSON error on stderr and nothing on st
     }
     // Nothing was created for the rejected launches.
     CHECK_FALSE(fs::exists(dir.path() / "Other.siann"));
+}
+
+// m7-lan-mode (docs/schemas/protocol-lan-v0.md, Opt-in): the LAN flags, the
+// launch errors and the ready line's lan member. The certificate is made at
+// run time in the test's temporary directory; the TLS client pins its
+// fingerprint and adds nothing to a trust store.
+TEST_CASE("a --host address that is not loopback is host_not_loopback, with and without --lan",
+          "[engine][launch][lan]") {
+    TempDir dir;
+    const std::string bundle = utf8(dir.path() / "Song.siann");
+    const std::string state = utf8(dir.path() / "lan");
+    for (const char* host : {"0.0.0.0", "192.168.1.20", "::", "example.com"}) {
+        for (const bool lan : {false, true}) {
+            INFO(host << (lan ? " with --lan" : ""));
+            std::vector<std::string> args{"--session", bundle, "--port", "0", "--host", host};
+            if (lan) {
+                args = withArgs(args, {"--lan", "--lan-state", state});
+            }
+            PipedProcess child(SIANN_ENGINE_EXE, args);
+            CHECK(child.wait() == 1);
+            CHECK(child.stdoutText().empty());
+            CHECK(errorCode(child) == "host_not_loopback");
+        }
+    }
+    CHECK_FALSE(fs::exists(dir.path() / "Song.siann"));
+    CHECK_FALSE(fs::exists(dir.path() / "lan"));
+}
+
+TEST_CASE("the LAN flags without --lan, --lan without --lan-state and a state inside the bundle are usage errors",
+          "[engine][launch][lan]") {
+    TempDir dir;
+    const std::string bundle = utf8(dir.path() / "Song.siann");
+    const std::string state = utf8(dir.path() / "lan");
+    const std::vector<std::vector<std::string>> launches{
+        {"--lan"},
+        {"--lan", "--lan-state", utf8(dir.path() / "Song.siann" / "lan")},
+        {"--lan-state", state},
+        {"--lan-host", "0.0.0.0"},
+        {"--lan-port", "8443"},
+        {"--ui-dir", utf8(dir.path())},
+        {"--lan-forget-clients"},
+        {"--lan", "--lan-state", state, "--lan-port", "seventy"},
+        {"--lan", "--lan-state", state, "--lan-port", "70000"},
+        {"--lan", "--lan-state"},
+    };
+    for (const auto& extra : launches) {
+        INFO("args: " << extra.front() << " ... " << extra.back());
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs({"--session", bundle, "--port", "0"}, extra));
+        CHECK(child.wait() == 1);
+        CHECK(child.stdoutText().empty());
+        CHECK(errorCode(child) == "usage");
+    }
+    CHECK_FALSE(fs::exists(dir.path() / "lan"));
+}
+
+TEST_CASE("without --lan the ready line has exactly its members of today", "[engine][launch][lan]") {
+    ix::initNetSystem();
+    TempDir dir;
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(dir.path() / "Song.siann"));
+    const Value ready = readyLine(child);
+    std::set<std::string> members;
+    for (const auto& member : ready.asObject()) {
+        members.insert(member.first);
+    }
+    CHECK(members == std::set<std::string>{"about", "mcpToken", "pid", "port", "schema", "sessionId", "token"});
+    {
+        WsClient ws(static_cast<std::uint16_t>(at(ready, "port").asNumber()));
+        REQUIRE(ws.start());
+        const Value capabilities = ws.call(authFrame(at(ready, "token").asString()));
+        REQUIRE(at(capabilities, "ok").asBool());
+        CHECK(capabilities.find("lan") == nullptr);
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
+TEST_CASE("with --lan the ready line gains lan, and the bootstrap code only while no client holds approve",
+          "[engine][launch][lan]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path state = dir.path() / "lan-state";
+    const std::vector<std::string> lanArgs{"--lan", "--lan-state", utf8(state), "--lan-host", "127.0.0.1"};
+    std::string fingerprint;
+    {
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), lanArgs));
+        const Value ready = readyLine(child);
+        const Value& lan = at(ready, "lan");
+        const auto lanPort = static_cast<std::uint16_t>(at(lan, "port").asNumber());
+        CHECK(lanPort != 0);
+        CHECK(lanPort != static_cast<std::uint16_t>(at(ready, "port").asNumber()));
+        fingerprint = at(lan, "fingerprint").asString();
+        CHECK(fingerprint.rfind("sha256:", 0) == 0);
+        const auto& origins = at(lan, "origins").asArray();
+        REQUIRE_FALSE(origins.empty());
+        for (const Value& origin : origins) {
+            INFO(origin.asString());
+            CHECK(origin.asString().rfind("https://", 0) == 0);
+            CHECK(origin.asString().find("127.0.0.1") == std::string::npos);
+        }
+        const std::string code = at(lan, "pairingCode").asString();
+        CHECK(code.size() == 9);
+        CHECK(at(lan, "pairingExpiresInMs").asNumber() > 290000);
+        CHECK(at(lan, "pairingExpiresInMs").asNumber() <= 300000);
+
+        // The listener presents that certificate and pairs with that code.
+        const std::string origin = origins[0].asString();
+        const std::string host = origin.substr(std::string("https://").size());
+        protocol::testing::TlsClient tls;
+        REQUIRE(tls.connect(lanPort));
+        CHECK(tls.peerFingerprint() == fingerprint);
+        const auto paired = tls.http("POST", "/v0/pair", host, {"Content-Type: application/json"},
+                                     jcs::canonicalize(Value(Object{{"code", Value(code)}})));
+        REQUIRE(paired.has_value());
+        INFO(paired->body);
+        CHECK(paired->status == 200);
+        CHECK(at(json::parse(paired->body), "scope").asString() == "approve");
+        CHECK(paired->head.find("content-security-policy:") != std::string::npos);
+        CHECK(stopEngine(child) == 0);
+    }
+    // A client holds approve now: no bootstrap code, the same certificate.
+    PipedProcess again(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), lanArgs));
+    const Value ready = readyLine(again);
+    const Value& lan = at(ready, "lan");
+    CHECK(at(lan, "fingerprint").asString() == fingerprint);
+    CHECK(lan.find("pairingCode") == nullptr);
+    CHECK(lan.find("pairingExpiresInMs") == nullptr);
+    CHECK(stopEngine(again) == 0);
 }
 
 TEST_CASE("a client on the fake device plays, sees an advancing playhead in binary frames, locates and stops",

@@ -199,7 +199,46 @@ struct Options {
     // devices in place of the build's, and each opens the fake device.
     std::optional<fs::path> testDeviceListFile;
     std::shared_ptr<TestDeviceList> testDeviceList;
+    // LAN mode (m7-lan-mode; docs/schemas/protocol-lan-v0.md, Opt-in).
+    bool lan = false;
+    std::optional<fs::path> lanState;
+    std::optional<std::string> lanHost;
+    std::optional<std::uint16_t> lanPort;
+    std::optional<fs::path> uiDir;
+    bool lanForgetClients = false;
 };
+
+// A port option: an integer from 0 to 65535.
+std::uint16_t parsePort(const std::string& option, const std::string& text) {
+    std::size_t used = 0;
+    unsigned long parsed = 0;
+    try {
+        parsed = std::stoul(text, &used);
+    } catch (const std::exception&) {
+        used = 0;
+    }
+    if (used == 0 || used != text.size() || parsed > 65535 || text.front() == '-' || text.front() == '+') {
+        throw LaunchError("usage", option + " must be an integer from 0 to 65535");
+    }
+    return static_cast<std::uint16_t>(parsed);
+}
+
+// True when `inner`, made absolute and normal, is `outer` or inside it.
+bool lexicallyInside(const fs::path& inner, const fs::path& outer) {
+    std::error_code ec;
+    const fs::path a = fs::absolute(inner, ec).lexically_normal();
+    const fs::path b = fs::absolute(outer, ec).lexically_normal();
+    auto ai = a.begin();
+    for (auto bi = b.begin(); bi != b.end(); ++bi, ++ai) {
+        if (bi->empty() && std::next(bi) == b.end()) {
+            break;  // a trailing separator
+        }
+        if (ai == a.end() || *ai != *bi) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // --test-midi-script: a JSON list of {nanos, bytes}, nanos a non-negative integer
 // (or its decimal string) in non-decreasing order, bytes one to three of 0..255.
@@ -460,7 +499,7 @@ Options parseOptions(const std::vector<std::string>& args) {
         } else if (arg == "--host") {
             options.host = value();
         } else if (arg == "--port") {
-            const std::string& text = value();
+            const std::string& text = value();  // parsed as before (Protocol v0 item 17)
             std::size_t used = 0;
             unsigned long parsed = 0;
             try {
@@ -519,6 +558,18 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.testMidiScript = pathFromUtf8(value());
         } else if (arg == "--test-device-list") {
             options.testDeviceListFile = pathFromUtf8(value());
+        } else if (arg == "--lan") {
+            options.lan = true;
+        } else if (arg == "--lan-state") {
+            options.lanState = pathFromUtf8(value());
+        } else if (arg == "--lan-host") {
+            options.lanHost = value();
+        } else if (arg == "--lan-port") {
+            options.lanPort = parsePort("--lan-port", value());
+        } else if (arg == "--ui-dir") {
+            options.uiDir = pathFromUtf8(value());
+        } else if (arg == "--lan-forget-clients") {
+            options.lanForgetClients = true;
         } else {
             throw LaunchError("usage", "unknown option " + arg +
                                            "; usage: siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] "
@@ -530,11 +581,37 @@ Options parseOptions(const std::vector<std::string>& args) {
                                            "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
                                            "[--record-ring-frames N] [--test-writer-stall-millis M] "
                                            "[--test-hold-commit <file>] [--test-midi-script <file>] "
-                                           "[--test-device-list <file>]");
+                                           "[--test-device-list <file>] "
+                                           "[--lan --lan-state <dir> [--lan-host 0.0.0.0] [--lan-port 0] "
+                                           "[--ui-dir <dir>] [--lan-forget-clients]]");
         }
     }
     if (!haveSession || options.session.empty()) {
         throw LaunchError("usage", "--session <bundle> is required");
+    }
+    // --host names the loopback listener only; the LAN listener has its own flags
+    // (docs/schemas/protocol-lan-v0.md, Opt-in).
+    if (!protocol::isLoopbackAddress(options.host)) {
+        throw LaunchError("host_not_loopback",
+                          "--host " + options.host + " is not a loopback address; use --lan and --lan-host to serve the network");
+    }
+    if (!options.lan) {
+        const char* lanOnly = options.lanState           ? "--lan-state"
+                              : options.lanHost          ? "--lan-host"
+                              : options.lanPort          ? "--lan-port"
+                              : options.uiDir            ? "--ui-dir"
+                              : options.lanForgetClients ? "--lan-forget-clients"
+                                                         : nullptr;
+        if (lanOnly != nullptr) {
+            throw LaunchError("usage", std::string(lanOnly) + " needs --lan");
+        }
+    } else {
+        if (!options.lanState || options.lanState->empty()) {
+            throw LaunchError("usage", "--lan needs --lan-state <dir>");
+        }
+        if (lexicallyInside(*options.lanState, options.session)) {
+            throw LaunchError("usage", "--lan-state must not be inside the session bundle");
+        }
     }
     if (options.fakeCallbackNanos && options.device != kFakeDevice) {
         throw LaunchError("usage", "--fake-callback-nanos needs --device fake");
@@ -862,19 +939,46 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
             return *served;
         };
         protocol::IxTransport transport;
+        // LAN mode: the second, TLS listener (docs/schemas/protocol-lan-v0.md).
+        protocol::IxTransport lanTransport;
+        if (options.lan) {
+            protocol::LanOptions lan;
+            lan.transport = &lanTransport;
+            lan.stateDir = *options.lanState;
+            lan.host = options.lanHost.value_or("0.0.0.0");
+            lan.port = options.lanPort.value_or(0);
+            lan.uiDir = options.uiDir;
+            lan.forgetClients = options.lanForgetClients;
+            serverOptions.lan = std::move(lan);
+        }
         protocol::ProtocolServer server(transport, *served, serverOptions);
         host.attachPublisher(server.realtime(), server.events());
         server.start();
 
         // The launcher handshake: exactly one line, and nothing else on out.
-        out << jcs::canonicalize(Value(Object{{"schema", Value(std::string(kReadySchema))},
-                                              {"port", Value(static_cast<double>(server.port()))},
-                                              {"token", Value(server.token())},
-                                              {"mcpToken", Value(server.mcpToken())},
-                                              {"sessionId", Value(server.sessionId())},
-                                              {"pid", Value(static_cast<double>(processId()))},
-                                              {"about", protocol::aboutJson()}}))
-            << "\n";
+        Object readyFields{{"schema", Value(std::string(kReadySchema))},
+                           {"port", Value(static_cast<double>(server.port()))},
+                           {"token", Value(server.token())},
+                           {"mcpToken", Value(server.mcpToken())},
+                           {"sessionId", Value(server.sessionId())},
+                           {"pid", Value(static_cast<double>(processId()))},
+                           {"about", protocol::aboutJson()}};
+        // With --lan, one more member (protocol-lan-v0.md, Opt-in).
+        if (const std::optional<protocol::LanReady> lan = server.lanReady()) {
+            json::Array origins;
+            for (const std::string& origin : lan->origins) {
+                origins.push_back(Value(origin));
+            }
+            Object fields{{"port", Value(static_cast<double>(lan->port))},
+                          {"origins", Value(std::move(origins))},
+                          {"fingerprint", Value(lan->fingerprint)}};
+            if (lan->pairingCode && lan->pairingExpiresInMs) {
+                fields.emplace_back("pairingCode", Value(*lan->pairingCode));
+                fields.emplace_back("pairingExpiresInMs", Value(static_cast<double>(*lan->pairingExpiresInMs)));
+            }
+            readyFields.emplace_back("lan", Value(std::move(fields)));
+        }
+        out << jcs::canonicalize(Value(std::move(readyFields))) << "\n";
         out.flush();
 
         // --test-wedge: no stop flag, so neither stdin EOF nor SIGTERM ends it.
@@ -897,6 +1001,8 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
         host.shutdown();
         return 0;
     } catch (const LaunchError& error) {
+        writeError(err, error.code(), error.what());
+    } catch (const protocol::LanLaunchError& error) {
         writeError(err, error.code(), error.what());
     } catch (const session::SessionError& error) {
         writeError(err, error.code(), error.what());

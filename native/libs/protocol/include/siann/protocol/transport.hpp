@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 
 namespace siann::protocol {
@@ -25,6 +26,8 @@ struct HttpRequest {
     std::string path;  // without the query string
     Headers headers;
     std::string body;
+    // The peer's address as the transport saw it (empty when unknown), for logs only.
+    std::string remoteAddress{};
 };
 
 struct HttpResponse {
@@ -52,6 +55,17 @@ struct Listening {
     std::uint16_t port = 0;  // the bound port, also when 0 was requested
 };
 
+// The LAN listener (docs/schemas/protocol-lan-v0.md, The LAN listener): TLS only,
+// with the certificate and its key from memory, and its limits. A connection over
+// a limit is refused or closed; nothing is queued for it. The TLS handshake has a
+// 10 second deadline (IXWebSocket v13's, off the accept loop).
+struct TlsListenOptions {
+    std::string certificatePem;
+    std::string privateKeyPem;
+    std::size_t maxConnections = 32;
+    std::uint64_t maxMessageBytes = 4ull * 1024 * 1024;
+};
+
 class Transport {
 public:
     virtual ~Transport() = default;
@@ -60,6 +74,13 @@ public:
     virtual void setHandlers(TransportHandlers handlers) = 0;
     // Port 0 picks a free port. Throws std::runtime_error when it cannot bind.
     virtual Listening listen(const std::string& host, std::uint16_t port) = 0;
+    // As listen, speaking TLS only. A transport without TLS throws std::runtime_error.
+    virtual Listening listenTls(const std::string& host, std::uint16_t port, const TlsListenOptions& tls) {
+        (void)host;
+        (void)port;
+        (void)tls;
+        throw std::runtime_error("this transport has no TLS listener");
+    }
     // Closes every connection and stops listening; no handler runs afterwards.
     virtual void stop() = 0;
     // send, sendBinary and close are ignored for a connection that is already closed.
