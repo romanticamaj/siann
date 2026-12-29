@@ -716,7 +716,7 @@ const engineBridge = bridge?.engine;
 const engineState = new EngineStateStore(engineBridge ?? null);
 const loss = new LossWatch(() => ({
   commands: client.unansweredAtLoss(),
-  gesture: gestures.active,
+  gesture: gestures.active || gestures.openAtLoss,
   recording: recordStore.getSnapshot()?.recording === true,
   jobs: exporting && ['queued', 'running'].includes(exporting.getSnapshot().job.state) ? 1 : 0,
 }));

@@ -93,13 +93,22 @@ export class GestureController {
   // holds at their last value.
   readonly #endingNow = new Set<Active>();
   readonly #held = new Set<Pick<Active, 'target' | 'field'>>();
+  // A gesture was open when the connection was last lost (cleared once it is
+  // connected again).
+  #openAtLoss = false;
 
   constructor(options: GestureControllerOptions) {
     this.#client = options.client;
     this.#schedule = options.schedule;
     options.client.subscribe(() => {
-      if (this.#client.getState().status === 'connected') return;
-      if (this.#active) this.#abandon(this.#active, false);
+      if (this.#client.getState().status === 'connected') {
+        this.#openAtLoss = false;
+        return;
+      }
+      if (this.#active) {
+        this.#openAtLoss = true;
+        this.#abandon(this.#active, false);
+      }
       this.#passesEnded(() => true);
     });
     options.client.onEvent?.('automation.pass_ended', (event) => {
@@ -115,6 +124,14 @@ export class GestureController {
   // True from begin() until the gesture's end is answered or it is cancelled.
   get active(): boolean {
     return this.#active !== null;
+  }
+
+  // True when a gesture was open as the connection was lost, until it is
+  // connected again: the controller abandons the gesture before a later
+  // subscriber of the client (the disconnect banner's loss watch) asks, so
+  // `active` is already false then.
+  get openAtLoss(): boolean {
+    return this.#openAtLoss;
   }
 
   // gesture.hold requests the engine has answered (the e2e tests count the

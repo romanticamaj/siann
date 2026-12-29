@@ -254,6 +254,10 @@ function servedBy(result: unknown, sessionId: string | null): boolean {
   return result !== null && typeof result === 'object' && (result as { sessionId?: unknown }).sessionId === sessionId;
 }
 
+// The requests that commit a revision: one unanswered at a loss may be
+// missing (the disconnect banner, model/loss-report.ts).
+const COMMITTING: ReadonlySet<string> = new Set(['command.execute', 'gesture.end']);
+
 function seqOf(text: string): bigint | null {
   return /^\d{1,20}$/.test(text) ? BigInt(text) : null;
 }
@@ -398,7 +402,7 @@ export class SessionClient {
     };
     socket.onclose = () => {
       if (this.#connection !== connection) return;
-      this.#unansweredAtLoss = [...connection.pending.values()].filter((p) => p.sent.method === 'command.execute').length;
+      this.#unansweredAtLoss = [...connection.pending.values()].filter((p) => COMMITTING.has(p.sent.method)).length;
       this.#drop(connection);
       this.#connection = null;
       this.#update({ status: 'disconnected' });
@@ -406,8 +410,8 @@ export class SessionClient {
     };
   }
 
-  // How many command.execute requests were unanswered when the connection
-  // was last lost (the disconnect banner's sentence, model/loss-report.ts).
+  // How many command.execute and gesture.end requests (each commits a
+  // revision) were unanswered when the connection was last lost (the disconnect banner's sentence, model/loss-report.ts).
   unansweredAtLoss(): number {
     return this.#unansweredAtLoss;
   }
