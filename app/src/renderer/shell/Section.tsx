@@ -70,7 +70,7 @@ export function Section({ part, testId, title, summary, open, onToggle, plus, ch
           onToggle(false);
         }}
       >
-        <Icon name="chev" small mark="ch" />
+        <Icon name="chev" small chevron />
         {title}
         <SectionSummary summary={summary} />
       </button>
